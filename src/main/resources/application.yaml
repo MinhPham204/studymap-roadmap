@@ -1,0 +1,91 @@
+server:
+  port: 8083
+  servlet:
+    context-path: /road-map
+
+# gRPC Server Configuration
+grpc:
+  server:
+    port: 9083
+    security:
+      enabled: false # plaintext for dev environment
+  client:
+    profile-service:
+      address: ${PROFILE_GRPC_ADDRESS:static://profile-service:9082}
+      negotiationType: PLAINTEXT
+    storage-service:
+      address: ${STORAGE_GRPC_ADDRESS:static://storage-service:9088}
+      negotiationType: PLAINTEXT
+      deadline: ${STORAGE_GRPC_DEADLINE_MS:5000}
+
+
+#springdoc:
+#  swagger-ui:
+#    path: /swagger-ui.html
+#  api-docs:
+#    path: /api-docs
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html
+  api-docs:
+    path: /api-docs
+
+spring:
+  application:
+    name: roadmap-service
+  servlet:
+    multipart:
+      max-file-size: 5MB
+      max-request-size: 5MB
+  boot:
+    admin:
+      client:
+        url: ${SPRING_BOOT_ADMIN_URL:http://localhost:8095}
+        instance:
+          service-url: ${ROADMAP_SERVICE_URL:http://localhost:8083/road-map}
+          name: roadmap-service
+  cache:
+    type: redis
+  data:
+    mongodb:
+      uri: ${MONGODB_URL}
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6382}
+      timeout: 5000ms
+      database: 0
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,env,loggers
+  endpoint:
+    health:
+      show-details: always
+
+notification:
+  stream:
+    key: ${NOTIFICATION_STREAM_KEY:notification_stream}
+
+open:
+  api:
+    title: Roadmap service
+    version: 1.0.0
+    description: This is api docs for roadmap service
+    serverUrl: ${GATEWAY_URL:http://localhost:8090}/roadmap
+    serverName: roadmap service
+app:
+  storage-service:
+    base-url: ${STORAGE_REST_URL:http://storage-service:8088/storage}
+    internal-api-key: ${STORAGE_INTERNAL_API_KEY:changeme-local-dev-only}
+  profile-service:
+    base-url: ${PROFILE_REST_URL:http://profile-service:8082/profile}
+    internal-api-key: ${PROFILE_INTERNAL_API_KEY:changeme-local-dev-only}
+  payment-service:
+    base-url: ${PAYMENT_REST_URL:http://payment-service:8087/payment}
+  redis:
+    stream:
+      key: ${REDIS_STREAM_KEY:roadmap-document-updates}
+      consumer-group: ${REDIS_CONSUMER_GROUP:roadmap-group}
+      consumer-name: ${REDIS_CONSUMER_NAME:roadmap-consumer-${random.uuid}}

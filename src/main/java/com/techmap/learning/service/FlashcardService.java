@@ -1,0 +1,502 @@
+package com.techmap.learning.service;
+
+import com.techmap.learning.dto.flashcard.FlashcardDtos;
+import com.techmap.learning.entity.FlashcardSet;
+import com.techmap.learning.entity.FlashcardStudySession;
+import com.techmap.learning.exception.AppException;
+import com.techmap.learning.exception.ErrorCode;
+import com.techmap.learning.repository.FlashcardSetRepository;
+import com.techmap.learning.repository.FlashcardStudySessionRepository;
+import com.techmap.roadmap.entity.RoadMap;
+import com.techmap.roadmap.enums.ERoadMapPermission;
+import com.techmap.roadmap.repository.impl.RoadMapRepository;
+import lombok.AccessLevel;
+import lombok.RequiredArgsConstructor;
+import lombok.experimental.FieldDefaults;
+import org.apache.poi.ss.usermodel.DataFormatter;
+import org.apache.poi.ss.usermodel.Row;
+import org.apache.poi.ss.usermodel.Sheet;
+import org.apache.poi.ss.usermodel.Workbook;
+import org.apache.poi.ss.usermodel.WorkbookFactory;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
+import org.springframework.web.multipart.MultipartFile;
+
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.UUID;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+
+@Service
+@RequiredArgsConstructor
+@FieldDefaults(level = AccessLevel.PRIVATE, makeFinal = true)
+public class FlashcardService {
+
+  static int MAX_IMPORT_ROWS = 500;
+
+  FlashcardSetRepository setRepository;
+  FlashcardStudySessionRepository sessionRepository;
+  RoadMapRepository roadMapRepository;
+
+  @Transactional
+  public FlashcardDtos.SetResponse createSet(FlashcardDtos.CreateSetRequest request, String teacherId) {
+    validateSchedule(request.getStartDate(), request.getEndDate());
+    validateTeacherRoadmapAccess(request.getRoadmapId(), teacherId);
+    FlashcardSet set = FlashcardSet.builder()
+        .title(request.getTitle().trim())
+        .description(trimToNull(request.getDescription()))
+        .teacherId(teacherId)
+        .roadmapId(trimToNull(request.getRoadmapId()))
+        .nodeId(trimToNull(request.getNodeId()))
+        .visible(Boolean.TRUE.equals(request.getVisible()))
+        .startDate(request.getStartDate())
+        .endDate(request.getEndDate())
+        .build();
+    return toSetResponse(setRepository.save(set), null);
+  }
+
+  @Transactional(readOnly = true)
+  public List<FlashcardDtos.SetResponse> getTeacherSets(String teacherId, String roadmapId) {
+    List<FlashcardSet> sets = StringUtils.hasText(roadmapId)
+        ? setRepository.findByTeacherIdAndRoadmapIdAndDeletedFalseOrderByCreatedAtDesc(teacherId, roadmapId)
+        : setRepository.findByTeacherIdAndDeletedFalseOrderByCreatedAtDesc(teacherId);
+    return sets.stream().map(set -> toSetResponse(set, null)).toList();
+  }
+
+  @Transactional(readOnly = true)
+  public FlashcardDtos.SetResponse getTeacherSet(String setId, String teacherId) {
+    FlashcardSet set = findSet(setId);
+    validateOwnership(set, teacherId);
+    return toSetResponse(set, null);
+  }
+
+  @Transactional
+  public FlashcardDtos.SetResponse updateSet(
+      String setId, FlashcardDtos.UpdateSetRequest request, String teacherId) {
+    FlashcardSet set = findSet(setId);
+    validateOwnership(set, teacherId);
+    String nextRoadmapId = request.getRoadmapId() != null ? request.getRoadmapId() : set.getRoadmapId();
+    validateTeacherRoadmapAccess(nextRoadmapId, teacherId);
+    LocalDateTime nextStart = request.getStartDate() != null ? request.getStartDate() : set.getStartDate();
+    LocalDateTime nextEnd = request.getEndDate() != null ? request.getEndDate() : set.getEndDate();
+    validateSchedule(nextStart, nextEnd);
+    if (request.getTitle() != null) set.setTitle(request.getTitle().trim());
+    if (request.getDescription() != null) set.setDescription(trimToNull(request.getDescription()));
+    if (request.getRoadmapId() != null) set.setRoadmapId(trimToNull(request.getRoadmapId()));
+    if (request.getNodeId() != null) set.setNodeId(trimToNull(request.getNodeId()));
+    if (request.getStartDate() != null) set.setStartDate(request.getStartDate());
+    if (request.getEndDate() != null) set.setEndDate(request.getEndDate());
+    return toSetResponse(setRepository.save(set), null);
+  }
+
+  @Transactional
+  public FlashcardDtos.SetResponse toggleVisibility(String setId, boolean visible, String teacherId) {
+    FlashcardSet set = findSet(setId);
+    validateOwnership(set, teacherId);
+    if (visible && (set.getCards() == null || set.getCards().isEmpty())) {
+      throw new AppException(ErrorCode.INVALID_REQUEST);
+    }
+    set.setVisible(visible);
+    return toSetResponse(setRepository.save(set), null);
+  }
+
+  @Transactional
+  public void deleteSet(String setId, String teacherId) {
+    FlashcardSet set = findSet(setId);
+    validateOwnership(set, teacherId);
+    set.setDeleted(true);
+    set.setDeletedAt(LocalDateTime.now());
+    set.setDeletedBy(teacherId);
+    setRepository.save(set);
+  }
+
+  @Transactional
+  public FlashcardDtos.SetResponse addCard(
+      String setId, FlashcardDtos.CardRequest request, String teacherId) {
+    FlashcardSet set = editableSet(setId, teacherId);
+    List<FlashcardSet.Card> cards = mutableCards(set);
+    cards.add(FlashcardSet.Card.builder()
+        .id(UUID.randomUUID().toString())
+        .frontContent(request.getFrontContent().trim())
+        .backContent(request.getBackContent().trim())
+        .hint(trimToNull(request.getHint()))
+        .orderIndex(cards.size())
+        .build());
+    return toSetResponse(setRepository.save(set), null);
+  }
+
+  @Transactional
+  public FlashcardDtos.SetResponse updateCard(
+      String setId, String cardId, FlashcardDtos.CardRequest request, String teacherId) {
+    FlashcardSet set = editableSet(setId, teacherId);
+    FlashcardSet.Card card = findCard(set, cardId);
+    card.setFrontContent(request.getFrontContent().trim());
+    card.setBackContent(request.getBackContent().trim());
+    card.setHint(trimToNull(request.getHint()));
+    return toSetResponse(setRepository.save(set), null);
+  }
+
+  @Transactional
+  public FlashcardDtos.SetResponse deleteCard(String setId, String cardId, String teacherId) {
+    FlashcardSet set = editableSet(setId, teacherId);
+    boolean removed = mutableCards(set).removeIf(card -> Objects.equals(card.getId(), cardId));
+    if (!removed) throw new AppException(ErrorCode.FLASHCARD_CARD_NOT_FOUND);
+    normalizeOrder(set.getCards());
+    return toSetResponse(setRepository.save(set), null);
+  }
+
+  @Transactional
+  public FlashcardDtos.SetResponse reorderCards(
+      String setId, FlashcardDtos.ReorderRequest request, String teacherId) {
+    FlashcardSet set = editableSet(setId, teacherId);
+    Map<String, FlashcardSet.Card> byId = set.getCards().stream()
+        .collect(Collectors.toMap(FlashcardSet.Card::getId, Function.identity()));
+    if (request.getCardIds().size() != byId.size()
+        || !byId.keySet().equals(new LinkedHashSet<>(request.getCardIds()))) {
+      throw new AppException(ErrorCode.INVALID_REQUEST);
+    }
+    List<FlashcardSet.Card> ordered = new ArrayList<>();
+    request.getCardIds().forEach(id -> ordered.add(byId.get(id)));
+    normalizeOrder(ordered);
+    set.setCards(ordered);
+    return toSetResponse(setRepository.save(set), null);
+  }
+
+  @Transactional
+  public FlashcardDtos.ImportResponse importCards(
+      String setId, MultipartFile file, boolean replace, String teacherId) {
+    FlashcardSet set = editableSet(setId, teacherId);
+    List<String> errors = new ArrayList<>();
+    List<FlashcardSet.Card> imported = parseImport(file, errors);
+    if (imported.isEmpty()) {
+      throw new AppException(ErrorCode.FLASHCARD_IMPORT_INVALID);
+    }
+    if (replace) set.setCards(new ArrayList<>());
+    List<FlashcardSet.Card> target = mutableCards(set);
+    Set<String> existingPairs = target.stream()
+        .map(card -> duplicateKey(card.getFrontContent(), card.getBackContent()))
+        .collect(Collectors.toSet());
+    int importedCount = 0;
+    for (FlashcardSet.Card card : imported) {
+      if (!existingPairs.add(duplicateKey(card.getFrontContent(), card.getBackContent()))) {
+        errors.add("Skipped duplicate card: " + card.getFrontContent());
+        continue;
+      }
+      card.setOrderIndex(target.size());
+      target.add(card);
+      importedCount++;
+    }
+    FlashcardSet saved = setRepository.save(set);
+    return FlashcardDtos.ImportResponse.builder()
+        .importedCount(importedCount)
+        .skippedCount(errors.size())
+        .errors(errors)
+        .flashcardSet(toSetResponse(saved, null))
+        .build();
+  }
+
+  @Transactional(readOnly = true)
+  public List<FlashcardDtos.SetResponse> getAvailableSets(String studentId) {
+    List<String> roadmapIds = roadMapRepository.findByPermissions_UserIdAndIsDeletedFalse(studentId).stream()
+        .map(RoadMap::getId).filter(Objects::nonNull).distinct().toList();
+    if (roadmapIds.isEmpty()) return List.of();
+    LocalDateTime now = LocalDateTime.now();
+    return setRepository.findByRoadmapIdInAndVisibleTrueAndDeletedFalseOrderByCreatedAtDesc(roadmapIds).stream()
+        .filter(set -> (set.getStartDate() == null || !set.getStartDate().isAfter(now))
+            && (set.getEndDate() == null || !set.getEndDate().isBefore(now)))
+        .map(set -> toSetResponse(set, buildStudentSummary(set.getId(), studentId)))
+        .toList();
+  }
+
+  @Transactional
+  public FlashcardDtos.SessionResponse startSession(String setId, String studentId) {
+    FlashcardSet set = findSet(setId);
+    validateStudentAccess(set, studentId);
+    validateAvailable(set);
+    FlashcardStudySession session = sessionRepository
+        .findFirstBySetIdAndStudentIdAndStatusOrderByCreatedAtDesc(
+            setId, studentId, FlashcardStudySession.Status.IN_PROGRESS)
+        .orElseGet(() -> sessionRepository.save(FlashcardStudySession.builder()
+            .setId(setId).studentId(studentId).startedAt(LocalDateTime.now()).build()));
+    return toSessionResponse(session, set);
+  }
+
+  @Transactional(readOnly = true)
+  public FlashcardDtos.SessionResponse getSession(String sessionId, String studentId) {
+    FlashcardStudySession session = sessionRepository.findByIdAndStudentId(sessionId, studentId)
+        .orElseThrow(() -> new AppException(ErrorCode.FLASHCARD_SESSION_NOT_FOUND));
+    return toSessionResponse(session, findSet(session.getSetId()));
+  }
+
+  @Transactional
+  public FlashcardDtos.SessionResponse rateCard(
+      String sessionId, String cardId, FlashcardDtos.RateCardRequest request, String studentId) {
+    FlashcardStudySession session = sessionRepository.findByIdAndStudentId(sessionId, studentId)
+        .orElseThrow(() -> new AppException(ErrorCode.FLASHCARD_SESSION_NOT_FOUND));
+    if (session.getStatus() == FlashcardStudySession.Status.COMPLETED) {
+      throw new AppException(ErrorCode.INVALID_REQUEST);
+    }
+    FlashcardSet set = findSet(session.getSetId());
+    findCard(set, cardId);
+    FlashcardStudySession.CardProgress progress = session.getProgress().stream()
+        .filter(item -> Objects.equals(item.getCardId(), cardId))
+        .findFirst()
+        .orElseGet(() -> {
+          FlashcardStudySession.CardProgress item = FlashcardStudySession.CardProgress.builder()
+              .cardId(cardId).reviewCount(0).build();
+          session.getProgress().add(item);
+          return item;
+        });
+    progress.setRating(request.getRating());
+    progress.setReviewCount(progress.getReviewCount() + 1);
+    progress.setLastReviewedAt(LocalDateTime.now());
+    session.setCurrentIndex(Math.max(0, Math.min(request.getCurrentIndex(), set.getCards().size() - 1)));
+    return toSessionResponse(sessionRepository.save(session), set);
+  }
+
+  @Transactional
+  public FlashcardDtos.SessionResponse completeSession(String sessionId, String studentId) {
+    FlashcardStudySession session = sessionRepository.findByIdAndStudentId(sessionId, studentId)
+        .orElseThrow(() -> new AppException(ErrorCode.FLASHCARD_SESSION_NOT_FOUND));
+    session.setStatus(FlashcardStudySession.Status.COMPLETED);
+    session.setCompletedAt(LocalDateTime.now());
+    return toSessionResponse(sessionRepository.save(session), findSet(session.getSetId()));
+  }
+
+  @Transactional(readOnly = true)
+  public FlashcardDtos.AnalyticsResponse analytics(String setId, String teacherId) {
+    FlashcardSet set = findSet(setId);
+    validateOwnership(set, teacherId);
+    List<FlashcardStudySession> sessions = sessionRepository.findBySetId(setId);
+    List<FlashcardStudySession.CardProgress> ratings = sessions.stream()
+        .flatMap(session -> session.getProgress().stream()).toList();
+    long remembered = ratings.stream().filter(p -> p.getRating() == FlashcardStudySession.Rating.REMEMBERED).count();
+    long hard = ratings.stream().filter(p -> p.getRating() == FlashcardStudySession.Rating.HARD).count();
+    long notYet = ratings.stream().filter(p -> p.getRating() == FlashcardStudySession.Rating.NOT_YET).count();
+    return FlashcardDtos.AnalyticsResponse.builder()
+        .totalSessions(sessions.size())
+        .completedSessions(sessions.stream().filter(s -> s.getStatus() == FlashcardStudySession.Status.COMPLETED).count())
+        .uniqueStudents(sessions.stream().map(FlashcardStudySession::getStudentId).distinct().count())
+        .totalRatings(ratings.size())
+        .rememberedRatings(remembered)
+        .hardRatings(hard)
+        .notYetRatings(notYet)
+        .rememberedRate(ratings.isEmpty() ? 0 : Math.round(remembered * 1000.0 / ratings.size()) / 10.0)
+        .build();
+  }
+
+  private FlashcardSet editableSet(String setId, String teacherId) {
+    FlashcardSet set = findSet(setId);
+    validateOwnership(set, teacherId);
+    if (Boolean.TRUE.equals(set.getVisible())) throw new AppException(ErrorCode.INVALID_REQUEST);
+    return set;
+  }
+
+  private FlashcardSet findSet(String setId) {
+    return setRepository.findByIdAndDeletedFalse(setId)
+        .orElseThrow(() -> new AppException(ErrorCode.FLASHCARD_SET_NOT_FOUND));
+  }
+
+  private FlashcardSet.Card findCard(FlashcardSet set, String cardId) {
+    return set.getCards().stream().filter(card -> Objects.equals(card.getId(), cardId)).findFirst()
+        .orElseThrow(() -> new AppException(ErrorCode.FLASHCARD_CARD_NOT_FOUND));
+  }
+
+  private List<FlashcardSet.Card> mutableCards(FlashcardSet set) {
+    if (set.getCards() == null) set.setCards(new ArrayList<>());
+    return set.getCards();
+  }
+
+  private void validateOwnership(FlashcardSet set, String teacherId) {
+    if (!Objects.equals(set.getTeacherId(), teacherId)) {
+      throw new AppException(ErrorCode.FLASHCARD_SET_NOT_OWNED);
+    }
+  }
+
+  private void validateTeacherRoadmapAccess(String roadmapId, String teacherId) {
+    if (!StringUtils.hasText(roadmapId)) return;
+    RoadMap roadmap = roadMapRepository.findByIdAndIsDeletedFalse(roadmapId)
+        .orElseThrow(() -> new AppException(ErrorCode.INVALID_REQUEST));
+    boolean allowed = Objects.equals(roadmap.getOwnerId(), teacherId)
+        || roadmap.getPermissions().stream().anyMatch(permission -> Objects.equals(permission.getUserId(), teacherId)
+            && (permission.getPermission() == ERoadMapPermission.EDIT
+                || permission.getPermission() == ERoadMapPermission.OWNER));
+    if (!allowed) throw new AppException(ErrorCode.ACCESS_DENIED);
+  }
+
+  private void validateStudentAccess(FlashcardSet set, String studentId) {
+    if (!StringUtils.hasText(set.getRoadmapId())) throw new AppException(ErrorCode.ACCESS_DENIED);
+    RoadMap roadmap = roadMapRepository.findByIdAndIsDeletedFalse(set.getRoadmapId())
+        .orElseThrow(() -> new AppException(ErrorCode.ACCESS_DENIED));
+    boolean allowed = roadmap.getPermissions().stream()
+        .anyMatch(permission -> Objects.equals(permission.getUserId(), studentId));
+    if (!allowed) throw new AppException(ErrorCode.ACCESS_DENIED);
+  }
+
+  private void validateAvailable(FlashcardSet set) {
+    LocalDateTime now = LocalDateTime.now();
+    if (!Boolean.TRUE.equals(set.getVisible()) || set.getCards().isEmpty()
+        || (set.getStartDate() != null && set.getStartDate().isAfter(now))
+        || (set.getEndDate() != null && set.getEndDate().isBefore(now))) {
+      throw new AppException(ErrorCode.FLASHCARD_SET_NOT_AVAILABLE);
+    }
+  }
+
+  private void validateSchedule(LocalDateTime start, LocalDateTime end) {
+    if (start != null && end != null && !start.isBefore(end)) {
+      throw new AppException(ErrorCode.INVALID_SCHEDULE);
+    }
+  }
+
+  private FlashcardDtos.SetResponse toSetResponse(FlashcardSet set, FlashcardDtos.SessionSummary summary) {
+    List<FlashcardDtos.CardResponse> cards = set.getCards() == null ? List.of() : set.getCards().stream()
+        .sorted(Comparator.comparing(FlashcardSet.Card::getOrderIndex, Comparator.nullsLast(Integer::compareTo)))
+        .map(card -> FlashcardDtos.CardResponse.builder()
+            .id(card.getId()).frontContent(card.getFrontContent()).backContent(card.getBackContent())
+            .hint(card.getHint()).orderIndex(card.getOrderIndex()).build())
+        .toList();
+    String roadmapName = StringUtils.hasText(set.getRoadmapId())
+        ? roadMapRepository.findByIdAndIsDeletedFalse(set.getRoadmapId()).map(RoadMap::getName).orElse("") : "";
+    return FlashcardDtos.SetResponse.builder()
+        .id(set.getId()).title(set.getTitle()).description(set.getDescription()).teacherId(set.getTeacherId())
+        .roadmapId(set.getRoadmapId()).roadmapName(roadmapName).nodeId(set.getNodeId()).visible(set.getVisible())
+        .startDate(set.getStartDate()).endDate(set.getEndDate()).createdAt(set.getCreatedAt())
+        .updatedAt(set.getUpdatedAt()).cards(cards).cardCount(cards.size()).progress(summary).build();
+  }
+
+  private FlashcardDtos.SessionResponse toSessionResponse(FlashcardStudySession session, FlashcardSet set) {
+    List<FlashcardDtos.ProgressResponse> progress = session.getProgress().stream()
+        .map(item -> FlashcardDtos.ProgressResponse.builder().cardId(item.getCardId()).rating(item.getRating())
+            .reviewCount(item.getReviewCount()).lastReviewedAt(item.getLastReviewedAt()).build()).toList();
+    return FlashcardDtos.SessionResponse.builder()
+        .id(session.getId()).setId(session.getSetId()).studentId(session.getStudentId()).status(session.getStatus())
+        .currentIndex(session.getCurrentIndex()).startedAt(session.getStartedAt()).completedAt(session.getCompletedAt())
+        .progress(progress).flashcardSet(toSetResponse(set, null)).build();
+  }
+
+  private FlashcardDtos.SessionSummary buildStudentSummary(String setId, String studentId) {
+    List<FlashcardStudySession> sessions = sessionRepository.findBySetIdAndStudentId(setId, studentId);
+    FlashcardStudySession active = sessions.stream()
+        .filter(session -> session.getStatus() == FlashcardStudySession.Status.IN_PROGRESS).findFirst().orElse(null);
+    FlashcardStudySession latest = active != null ? active : sessions.stream()
+        .max(Comparator.comparing(FlashcardStudySession::getCreatedAt, Comparator.nullsFirst(LocalDateTime::compareTo)))
+        .orElse(null);
+    int reviewed = latest == null ? 0 : latest.getProgress().size();
+    int remembered = latest == null ? 0 : (int) latest.getProgress().stream()
+        .filter(item -> item.getRating() == FlashcardStudySession.Rating.REMEMBERED).count();
+    return FlashcardDtos.SessionSummary.builder().started(!sessions.isEmpty())
+        .completed(sessions.stream().anyMatch(s -> s.getStatus() == FlashcardStudySession.Status.COMPLETED))
+        .reviewedCards(reviewed).rememberedCards(remembered)
+        .activeSessionId(active != null ? active.getId() : null).build();
+  }
+
+  private List<FlashcardSet.Card> parseImport(MultipartFile file, List<String> errors) {
+    if (file == null || file.isEmpty() || file.getSize() > 5 * 1024 * 1024) {
+      throw new AppException(ErrorCode.FLASHCARD_IMPORT_INVALID);
+    }
+    String name = Objects.requireNonNullElse(file.getOriginalFilename(), "").toLowerCase();
+    try {
+      if (name.endsWith(".csv")) return parseCsv(file, errors);
+      if (name.endsWith(".xlsx") || name.endsWith(".xls")) return parseWorkbook(file, errors);
+    } catch (Exception exception) {
+      throw new AppException(ErrorCode.FLASHCARD_IMPORT_INVALID);
+    }
+    throw new AppException(ErrorCode.FLASHCARD_IMPORT_INVALID);
+  }
+
+  private List<FlashcardSet.Card> parseWorkbook(MultipartFile file, List<String> errors) throws Exception {
+    List<FlashcardSet.Card> cards = new ArrayList<>();
+    try (Workbook workbook = WorkbookFactory.create(file.getInputStream())) {
+      Sheet sheet = workbook.getSheetAt(0);
+      DataFormatter formatter = new DataFormatter();
+      int lastRow = Math.min(sheet.getLastRowNum(), MAX_IMPORT_ROWS);
+      for (int index = 1; index <= lastRow; index++) {
+        Row row = sheet.getRow(index);
+        if (row == null) continue;
+        addImportedCard(cards, errors, index + 1, formatter.formatCellValue(row.getCell(0)),
+            formatter.formatCellValue(row.getCell(1)), formatter.formatCellValue(row.getCell(2)));
+      }
+      if (sheet.getLastRowNum() > MAX_IMPORT_ROWS) errors.add("Only the first 500 data rows were imported.");
+    }
+    return cards;
+  }
+
+  private List<FlashcardSet.Card> parseCsv(MultipartFile file, List<String> errors) throws Exception {
+    List<FlashcardSet.Card> cards = new ArrayList<>();
+    try (BufferedReader reader = new BufferedReader(
+        new InputStreamReader(file.getInputStream(), StandardCharsets.UTF_8))) {
+      String line;
+      int row = 0;
+      while ((line = reader.readLine()) != null && row <= MAX_IMPORT_ROWS) {
+        row++;
+        if (row == 1) continue;
+        List<String> values = parseCsvLine(line);
+        addImportedCard(cards, errors, row, valueAt(values, 0), valueAt(values, 1), valueAt(values, 2));
+      }
+      if (line != null) errors.add("Only the first 500 data rows were imported.");
+    }
+    return cards;
+  }
+
+  private List<String> parseCsvLine(String line) {
+    List<String> values = new ArrayList<>();
+    StringBuilder current = new StringBuilder();
+    boolean quoted = false;
+    for (int i = 0; i < line.length(); i++) {
+      char ch = line.charAt(i);
+      if (ch == '"' && quoted && i + 1 < line.length() && line.charAt(i + 1) == '"') {
+        current.append('"'); i++;
+      } else if (ch == '"') {
+        quoted = !quoted;
+      } else if (ch == ',' && !quoted) {
+        values.add(current.toString()); current.setLength(0);
+      } else current.append(ch);
+    }
+    values.add(current.toString());
+    return values;
+  }
+
+  private void addImportedCard(
+      List<FlashcardSet.Card> cards, List<String> errors, int row, String front, String back, String hint) {
+    front = front == null ? "" : front.trim();
+    back = back == null ? "" : back.trim();
+    if (front.isBlank() && back.isBlank()) return;
+    if (front.isBlank() || back.isBlank()) {
+      errors.add("Row " + row + ": Front and Back are required."); return;
+    }
+    if (front.length() > 4000 || back.length() > 4000 || (hint != null && hint.length() > 1000)) {
+      errors.add("Row " + row + ": Content exceeds the allowed length."); return;
+    }
+    cards.add(FlashcardSet.Card.builder().id(UUID.randomUUID().toString()).frontContent(front)
+        .backContent(back).hint(trimToNull(hint)).orderIndex(cards.size()).build());
+  }
+
+  private void normalizeOrder(List<FlashcardSet.Card> cards) {
+    for (int index = 0; index < cards.size(); index++) cards.get(index).setOrderIndex(index);
+  }
+
+  private String duplicateKey(String front, String back) {
+    return front.trim().toLowerCase() + "\u0000" + back.trim().toLowerCase();
+  }
+
+  private String trimToNull(String value) {
+    return StringUtils.hasText(value) ? value.trim() : null;
+  }
+
+  private String valueAt(List<String> values, int index) {
+    return index < values.size() ? values.get(index) : "";
+  }
+}

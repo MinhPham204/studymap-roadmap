@@ -1,0 +1,57 @@
+syntax = "proto3";
+
+package profile;
+
+option java_multiple_files = true;
+option java_package = "com.memap.grpc.profile";
+option java_outer_classname = "ProfileLookupProto";
+
+// Service for lightweight profile lookups
+service ProfileLookupService {
+  // Single user profile lookup
+  rpc GetUserProfile(GetUserProfileRequest) returns (UserProfileResponse);
+
+  // Batch user profiles lookup
+  rpc GetUserProfiles(GetUserProfilesRequest) returns (UserProfilesResponse);
+
+  // Lookup user by email
+  rpc GetUserByEmail(GetUserByEmailRequest) returns (UserProfileResponse);
+}
+
+// Request message for single user profile lookup
+message GetUserProfileRequest {
+  string user_id = 1;
+}
+
+// Response message for single user profile lookup
+message UserProfileResponse {
+  string user_id = 1;
+  string display_name = 2;
+  string email = 3;
+  string avatar_url = 4;
+  bool found = 5;
+  string role = 6;  // User role: STUDENT, TEACHER, ADMIN
+}
+
+// Request message for batch user profiles lookup
+message GetUserProfilesRequest {
+  repeated string user_ids = 1;
+}
+
+// Response message for batch user profiles lookup
+message UserProfilesResponse {
+  map<string, UserProfileData> profiles = 1;  // user_id -> profile data mapping
+}
+
+// Profile data for batch response
+message UserProfileData {
+  string display_name = 1;
+  string email = 2;
+  string avatar_url = 3;
+  string role = 4;  // User role: STUDENT, TEACHER, ADMIN
+}
+
+// Request message for user lookup by email
+message GetUserByEmailRequest {
+  string email = 1;
+}

@@ -1,0 +1,623 @@
+{
+  "info": {
+    "_postman_id": "roadmap-service-collection",
+    "name": "Roadmap Service API",
+    "description": "API collection for Roadmap Service - Learning roadmap management system",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:8083/road-map",
+      "type": "string"
+    },
+    {
+      "key": "accessToken",
+      "value": "YOUR_ACCESS_TOKEN_HERE",
+      "type": "string"
+    },
+    {
+      "key": "roadmapId",
+      "value": "ROADMAP_ID_HERE",
+      "type": "string"
+    },
+    {
+      "key": "userId",
+      "value": "USER_UUID_HERE",
+      "type": "string"
+    }
+  ],
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{accessToken}}",
+        "type": "string"
+      }
+    ]
+  },
+  "item": [
+    {
+      "name": "1. Roadmap Management",
+      "item": [
+        {
+          "name": "Create Roadmap",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Java Backend Developer Roadmap\",\n  \"description\": \"Complete path to become a Java backend developer\",\n  \"roadmapCategoryId\": \"category-uuid-here\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/roadmap",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "roadmap"]
+            },
+            "description": "Create a new roadmap"
+          }
+        },
+        {
+          "name": "Get Roadmap by ID",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/roadmap/{{roadmapId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "roadmap", "{{roadmapId}}"]
+            },
+            "description": "Retrieve a specific roadmap by its ID"
+          }
+        },
+        {
+          "name": "Get My Roadmaps",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/roadmap/my-roadmap?page=1&size=10&scope=ALL&search=",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "roadmap", "my-roadmap"],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "size",
+                  "value": "10"
+                },
+                {
+                  "key": "scope",
+                  "value": "ALL",
+                  "description": "PRIVATE, PUBLIC, GROUP, ALL"
+                },
+                {
+                  "key": "search",
+                  "value": "",
+                  "description": "Search by name"
+                }
+              ]
+            },
+            "description": "Get all roadmaps owned by the authenticated user"
+          }
+        },
+        {
+          "name": "Get Accessible Roadmaps",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/roadmap/accessible?page=1&size=10&search=",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "roadmap", "accessible"],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "size",
+                  "value": "10"
+                },
+                {
+                  "key": "search",
+                  "value": ""
+                }
+              ]
+            },
+            "description": "Get all roadmaps the user has access to (owned + shared)"
+          }
+        },
+        {
+          "name": "Delete Roadmap",
+          "request": {
+            "method": "DELETE",
+            "url": {
+              "raw": "{{baseUrl}}/api/roadmap/{{roadmapId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "roadmap", "{{roadmapId}}"]
+            },
+            "description": "Soft delete a roadmap (owner only)"
+          }
+        },
+        {
+          "name": "Update Node",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"nodeId\": \"node-1\",\n  \"label\": \"Learn Java Basics\",\n  \"content\": \"Introduction to Java programming\",\n  \"nodeType\": \"TOPIC\",\n  \"resources\": [],\n  \"style\": {\n    \"backgroundColor\": \"#ffffff\",\n    \"width\": 200,\n    \"height\": 100\n  },\n  \"status\": \"PENDING\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/roadmap/node/{{roadmapId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "roadmap", "node", "{{roadmapId}}"]
+            },
+            "description": "Update or add a node to the roadmap"
+          }
+        },
+        {
+          "name": "Update Node Status",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"nodeId\": \"node-1\",\n  \"status\": \"IN_PROGRESS\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/roadmap/node/status/{{roadmapId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "roadmap", "node", "status", "{{roadmapId}}"]
+            },
+            "description": "Update only the status of a node. Status: PENDING, IN_PROGRESS, DONE, SKIP"
+          }
+        },
+        {
+          "name": "Update Edge",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"edgeId\": \"edge-1\",\n  \"source\": \"node-1\",\n  \"target\": \"node-2\",\n  \"style\": {\n    \"stroke\": \"#000000\",\n    \"strokeWidth\": 2\n  }\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/roadmap/edge/{{roadmapId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "roadmap", "edge", "{{roadmapId}}"]
+            },
+            "description": "Update or add an edge to the roadmap"
+          }
+        },
+        {
+          "name": "Update Roadmap Info",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Updated Roadmap Name\",\n  \"description\": \"Updated description\",\n  \"roadmapCategoryId\": \"new-category-id\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/roadmap/info/{{roadmapId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "roadmap", "info", "{{roadmapId}}"]
+            },
+            "description": "Update roadmap metadata (name, description, category)"
+          }
+        },
+        {
+          "name": "Upload Media",
+          "request": {
+            "method": "POST",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": ""
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/roadmap/media/upload/{{roadmapId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "roadmap", "media", "upload", "{{roadmapId}}"]
+            },
+            "description": "Upload a file to a roadmap"
+          }
+        },
+        {
+          "name": "Download Media",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/roadmap/media/download/{{roadmapId}}/filename.pdf",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "roadmap", "media", "download", "{{roadmapId}}", "filename.pdf"]
+            },
+            "description": "Download a file from a roadmap"
+          }
+        },
+        {
+          "name": "Get Roadmap Permissions (Legacy)",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/roadmap/{{roadmapId}}/permissions",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "roadmap", "{{roadmapId}}", "permissions"]
+            },
+            "description": "Get all users who have access to a roadmap (from RoadMapController)"
+          }
+        },
+        {
+          "name": "Update Roadmap Image",
+          "request": {
+            "method": "PATCH",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": ""
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/roadmap/image/{{roadmapId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "roadmap", "image", "{{roadmapId}}"]
+            },
+            "description": "Update the thumbnail/cover image of a roadmap"
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. Access Permission Management",
+      "item": [
+        {
+          "name": "Update Roadmap Scope",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"scope\": \"GROUP\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/roadmap/scope/{{roadmapId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "roadmap", "scope", "{{roadmapId}}"]
+            },
+            "description": "Change the visibility/scope of a roadmap. Scope: PRIVATE, PUBLIC, GROUP"
+          }
+        },
+        {
+          "name": "Add User Permission",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"userId\": \"72bdc8c5-a76d-4f5c-ab9a-5d099a5e70b7\",\n  \"permission\": \"VIEW\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/roadmap/scope/user/{{roadmapId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "roadmap", "scope", "user", "{{roadmapId}}"]
+            },
+            "description": "Grant a user permission to access a roadmap. Permission: VIEW, EDIT"
+          }
+        },
+        {
+          "name": "Remove User Permission",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"userId\": \"72bdc8c5-a76d-4f5c-ab9a-5d099a5e70b7\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/roadmap/scope/user/{{roadmapId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "roadmap", "scope", "user", "{{roadmapId}}"]
+            },
+            "description": "Remove a user's access to a roadmap"
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. Role-Based Permission CRUD",
+      "item": [
+        {
+          "name": "Add Teacher",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"userId\": \"72bdc8c5-a76d-4f5c-ab9a-5d099a5e70b7\",\n  \"permission\": \"EDIT\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/roadmap/{{roadmapId}}/teachers",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "roadmap", "{{roadmapId}}", "teachers"]
+            },
+            "description": "Add a user as a teacher to a roadmap. Only owner can perform this action."
+          }
+        },
+        {
+          "name": "Add Student",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"userId\": \"72bdc8c5-a76d-4f5c-ab9a-5d099a5e70b7\",\n  \"permission\": \"VIEW\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/roadmap/{{roadmapId}}/students",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "roadmap", "{{roadmapId}}", "students"]
+            },
+            "description": "Add a user as a student to a roadmap. Only owner can perform this action."
+          }
+        },
+        {
+          "name": "Get Permissions by Role (All)",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/roadmap/{{roadmapId}}/permissions",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "roadmap", "{{roadmapId}}", "permissions"]
+            },
+            "description": "Get all users with permissions for this roadmap"
+          }
+        },
+        {
+          "name": "Get Permissions by Role (Teachers Only)",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/roadmap/{{roadmapId}}/permissions?role=TEACHER",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "roadmap", "{{roadmapId}}", "permissions"],
+              "query": [
+                {
+                  "key": "role",
+                  "value": "TEACHER"
+                }
+              ]
+            },
+            "description": "Get only teachers for this roadmap"
+          }
+        },
+        {
+          "name": "Get Permissions by Role (Students Only)",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/roadmap/{{roadmapId}}/permissions?role=STUDENT",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "roadmap", "{{roadmapId}}", "permissions"],
+              "query": [
+                {
+                  "key": "role",
+                  "value": "STUDENT"
+                }
+              ]
+            },
+            "description": "Get only students for this roadmap"
+          }
+        },
+        {
+          "name": "Update User Role",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"role\": \"TEACHER\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/roadmap/{{roadmapId}}/permissions/{{userId}}/role",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "roadmap", "{{roadmapId}}", "permissions", "{{userId}}", "role"]
+            },
+            "description": "Change a user's role (e.g., promote STUDENT to TEACHER). Role: STUDENT, TEACHER"
+          }
+        },
+        {
+          "name": "Remove Teacher",
+          "request": {
+            "method": "DELETE",
+            "url": {
+              "raw": "{{baseUrl}}/api/roadmap/{{roadmapId}}/teachers/{{userId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "roadmap", "{{roadmapId}}", "teachers", "{{userId}}"]
+            },
+            "description": "Remove a teacher from this roadmap. Only owner can perform this action."
+          }
+        },
+        {
+          "name": "Remove Student",
+          "request": {
+            "method": "DELETE",
+            "url": {
+              "raw": "{{baseUrl}}/api/roadmap/{{roadmapId}}/students/{{userId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "roadmap", "{{roadmapId}}", "students", "{{userId}}"]
+            },
+            "description": "Remove a student from this roadmap. Only owner can perform this action."
+          }
+        }
+      ]
+    },
+    {
+      "name": "4. Progress Tracking",
+      "item": [
+        {
+          "name": "Get Tracking Progress",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/roadmap-tracking-progress/{{roadmapId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "roadmap-tracking-progress", "{{roadmapId}}"]
+            },
+            "description": "Get all node tracking status for the current user"
+          }
+        },
+        {
+          "name": "Get Node Status",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/roadmap-tracking-progress/{{roadmapId}}/node-1",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "roadmap-tracking-progress", "{{roadmapId}}", "node-1"]
+            },
+            "description": "Get the status of a specific node"
+          }
+        },
+        {
+          "name": "Update Node Tracking",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"nodeId\": \"node-1\",\n  \"status\": \"DONE\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/roadmap-tracking-progress/{{roadmapId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "roadmap-tracking-progress", "{{roadmapId}}"]
+            },
+            "description": "Update the status of a node. Status: PENDING, IN_PROGRESS, DONE, SKIP"
+          }
+        },
+        {
+          "name": "Reset Progress",
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{baseUrl}}/api/roadmap-tracking-progress/reset/{{roadmapId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "roadmap-tracking-progress", "reset", "{{roadmapId}}"]
+            },
+            "description": "Reset all nodes to PENDING status"
+          }
+        },
+        {
+          "name": "Mark All Done",
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{baseUrl}}/api/roadmap-tracking-progress/done/{{roadmapId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "roadmap-tracking-progress", "done", "{{roadmapId}}"]
+            },
+            "description": "Mark all nodes as DONE"
+          }
+        }
+      ]
+    },
+    {
+      "name": "5. Resource Management",
+      "item": [
+        {
+          "name": "Upload File Resource",
+          "request": {
+            "method": "POST",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": ""
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/roadmap/resource/upload/file/{{roadmapId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "roadmap", "resource", "upload", "file", "{{roadmapId}}"]
+            },
+            "description": "Upload a file resource for a roadmap"
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,33 @@
+services:
+  roadmap-service:
+    build: . # build image từ Dockerfile hiện tại
+    container_name: roadmap-service
+    ports:
+      - "8083:8083" # map cổng host:container (REST API)
+      - "9083:9083" # gRPC server port
+      - "8099:8099"
+    env_file:
+      - ./.env # load toàn bộ biến môi trường từ file .env
+    environment:
+      - NOTIFICATION_SERVICE_URL=${NOTIFICATION_SERVICE_URL:-http://notification-service:8091/notification}
+      - INTERNAL_API_KEY=${INTERNAL_API_KEY:-changeme-local-dev-only}
+    volumes:
+      - roadmap-files:/data/roadmap/files
+    healthcheck:
+      test: [ "CMD", "curl", "-f", "http://localhost:8083/road-map/actuator/health" ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    restart: always
+    networks:
+      - memap-shared-network
+
+networks:
+  memap-shared-network:
+    name: spring-boot_memap-network
+    driver: bridge
+
+volumes:
+  roadmap-files:
+    driver: local

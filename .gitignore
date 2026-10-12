@@ -1,0 +1,68 @@
+HELP.md
+target/
+.mvn/wrapper/maven-wrapper.jar
+!**/src/main/**/target/
+!**/src/test/**/target/
+
+### STS ###
+.apt_generated
+.classpath
+.factorypath
+.project
+.settings
+.springBeans
+.sts4-cache
+
+### IntelliJ IDEA ###
+.idea
+*.iws
+*.iml
+*.ipr
+
+### NetBeans ###
+/nbproject/private/
+/nbbuild/
+/dist/
+/nbdist/
+/.nb-gradle/
+build/
+!**/src/main/**/build/
+!**/src/test/**/build/
+
+### VS Code ###
+.vscode/
+### Env file ###
+.env
+.gitnexus
+
+# AI coding assistants / agent tooling (keep private)
+.claude/
+.codex/
+.agents/
+.cursor/
+.cursorrules
+.windsurf/
+.aider*
+.continue/
+.roo/
+.codeium/
+.gemini/
+.playwright-mcp/
+.mcp.json
+.gitnexus
+openspec/
+CLAUDE.md
+CLAUDE.local.md
+AGENTS.md
+GEMINI.md
+skills-lock.json
+
+# agent prompt files
+.github/prompts/
+.github/chatmodes/
+.github/copilot-instructions.md
+
+# seed data / DB dumps (contain user data — keep private)
+roadmap_service.js
+seed_*.js
+*.mongodb.js

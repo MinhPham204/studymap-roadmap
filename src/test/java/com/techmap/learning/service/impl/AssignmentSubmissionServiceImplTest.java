@@ -1,0 +1,425 @@
+package com.techmap.learning.service.impl;
+
+import com.memap.grpc.profile.UserProfileData;
+import com.techmap.learning.dto.request.assignment.GradeSubmissionRequest;
+import com.techmap.learning.dto.request.assignment.SubmitAssignmentRequest;
+import com.techmap.learning.dto.response.assignment.AssignmentSubmissionFileResponse;
+import com.techmap.learning.dto.response.assignment.AssignmentSubmissionResponse;
+import com.techmap.learning.entity.Assignment;
+import com.techmap.learning.entity.AssignmentSubmission;
+import com.techmap.learning.enums.EAssignmentType;
+import com.techmap.learning.enums.ESubmissionStatus;
+import com.techmap.learning.mapper.AssignmentSubmissionMapper;
+import com.techmap.learning.repository.impl.AssignmentRepository;
+import com.techmap.learning.repository.impl.AssignmentSubmissionRepository;
+import com.techmap.roadmap.entity.RoadMap;
+import com.techmap.roadmap.entity.RoadMapAccessPermission;
+import com.techmap.roadmap.enums.ERoadMapPermission;
+import com.techmap.roadmap.grpc.client.IProfileGrpcClient;
+import com.techmap.roadmap.grpc.client.IStorageGrpcClient;
+import com.techmap.roadmap.repository.impl.RoadMapRepository;
+import com.techmap.shared.exception.AppException;
+import com.techmap.shared.exception.ErrorCode;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.InjectMocks;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
+import org.springframework.security.oauth2.jwt.Jwt;
+
+import java.util.List;
+import java.util.Optional;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+@ExtendWith(MockitoExtension.class)
+class AssignmentSubmissionServiceImplTest {
+
+    @Mock
+    private AssignmentRepository assignmentRepository;
+
+    @Mock
+    private AssignmentSubmissionRepository assignmentSubmissionRepository;
+
+    @Mock
+    private AssignmentSubmissionMapper assignmentSubmissionMapper;
+
+    @Mock
+    private RoadMapRepository roadMapRepository;
+
+    @Mock
+    private IStorageGrpcClient storageGrpcClient;
+
+    @Mock
+    private IProfileGrpcClient profileGrpcClient;
+
+    @InjectMocks
+    private AssignmentSubmissionServiceImpl assignmentSubmissionService;
+
+    @AfterEach
+    void tearDown() {
+        SecurityContextHolder.clearContext();
+    }
+
+    @Test
+    void submit_createsPendingSubmissionForVisibleAssignment() {
+        authenticate("student-1", "Student One", "ROLE_STUDENT");
+
+        Assignment assignment = Assignment.builder()
+                .roadmapId("roadmap-1")
+                .type(EAssignmentType.TEXT_SUBMISSION)
+                .visible(true)
+                .build();
+        assignment.setId("assignment-1");
+
+        RoadMap roadmap = accessibleRoadmap("teacher-1", "student-1");
+        roadmap.setId("roadmap-1");
+
+        SubmitAssignmentRequest request = SubmitAssignmentRequest.builder()
+                .textContent("My reflection")
+                .fileIds(List.of("file-1", "file-2"))
+                .build();
+
+        AssignmentSubmissionResponse response = AssignmentSubmissionResponse.builder()
+                .id("submission-1")
+                .assignmentId("assignment-1")
+                .studentId("student-1")
+                .studentName("Student One")
+                .status(ESubmissionStatus.PENDING)
+                .build();
+
+        when(assignmentRepository.findByIdAndIsDeletedFalse("assignment-1")).thenReturn(Optional.of(assignment));
+        when(roadMapRepository.findByIdAndIsDeletedFalse("roadmap-1")).thenReturn(Optional.of(roadmap));
+        when(assignmentSubmissionRepository.findByAssignmentIdAndStudentId("assignment-1", "student-1"))
+                .thenReturn(Optional.empty());
+        when(assignmentSubmissionRepository.save(any(AssignmentSubmission.class))).thenAnswer(invocation -> {
+            AssignmentSubmission saved = invocation.getArgument(0);
+            saved.setId("submission-1");
+            return saved;
+        });
+        when(assignmentSubmissionMapper.toAssignmentSubmissionResponse(any(AssignmentSubmission.class)))
+                .thenReturn(response);
+        when(profileGrpcClient.getUserProfiles(List.of("student-1"))).thenReturn(java.util.Map.of(
+                "student-1",
+                UserProfileData.newBuilder()
+                        .setDisplayName("Student One")
+                        .setAvatarUrl("https://cdn.example/avatar-student-1.png")
+                        .build()));
+
+        AssignmentSubmissionResponse result = assignmentSubmissionService.submit("assignment-1", request);
+
+        ArgumentCaptor<AssignmentSubmission> captor = ArgumentCaptor.forClass(AssignmentSubmission.class);
+        verify(assignmentSubmissionRepository).save(captor.capture());
+
+        AssignmentSubmission saved = captor.getValue();
+        assertThat(saved.getAssignmentId()).isEqualTo("assignment-1");
+        assertThat(saved.getRoadmapId()).isEqualTo("roadmap-1");
+        assertThat(saved.getStudentId()).isEqualTo("student-1");
+        assertThat(saved.getStudentName()).isEqualTo("Student One");
+        assertThat(saved.getTextContent()).isEqualTo("My reflection");
+        assertThat(saved.getFileIds()).containsExactly("file-1", "file-2");
+        assertThat(saved.getStatus()).isEqualTo(ESubmissionStatus.PENDING);
+        assertThat(saved.getSubmittedAt()).isNotNull();
+        assertThat(result.getStudentProfile()).isNotNull();
+        assertThat(result.getStudentProfile().getAvatarUrl()).isEqualTo("https://cdn.example/avatar-student-1.png");
+        assertThat(result.getStatus()).isEqualTo(ESubmissionStatus.PENDING);
+    }
+
+    @Test
+    void getMySubmission_enrichesResolvedFilesAndFallsBackGracefully() {
+        authenticate("student-1", "Student One", "ROLE_STUDENT");
+
+        Assignment assignment = Assignment.builder()
+                .roadmapId("roadmap-1")
+                .type(EAssignmentType.FILE_UPLOAD)
+                .visible(true)
+                .build();
+        assignment.setId("assignment-1");
+
+        RoadMap roadmap = accessibleRoadmap("teacher-1", "student-1");
+        roadmap.setId("roadmap-1");
+
+        AssignmentSubmission submission = AssignmentSubmission.builder()
+                .assignmentId("assignment-1")
+                .roadmapId("roadmap-1")
+                .studentId("student-1")
+                .studentName("Student One")
+                .fileIds(List.of("file-1", "missing-file"))
+                .status(ESubmissionStatus.PENDING)
+                .build();
+
+        AssignmentSubmissionResponse mappedResponse = AssignmentSubmissionResponse.builder()
+                .id("submission-1")
+                .assignmentId("assignment-1")
+                .roadmapId("roadmap-1")
+                .studentId("student-1")
+                .studentName("Student One")
+                .status(ESubmissionStatus.PENDING)
+                .build();
+
+        when(assignmentRepository.findByIdAndIsDeletedFalse("assignment-1")).thenReturn(Optional.of(assignment));
+        when(roadMapRepository.findByIdAndIsDeletedFalse("roadmap-1")).thenReturn(Optional.of(roadmap));
+        when(assignmentSubmissionRepository.findByAssignmentIdAndStudentId("assignment-1", "student-1"))
+                .thenReturn(Optional.of(submission));
+        when(assignmentSubmissionMapper.toAssignmentSubmissionResponse(submission)).thenReturn(mappedResponse);
+        when(storageGrpcClient.getFilesByIds(List.of("file-1", "missing-file"))).thenReturn(List.of(
+                AssignmentSubmissionFileResponse.builder()
+                        .fileId("file-1")
+                        .name("stored-file-1.pdf")
+                        .originalName("report.pdf")
+                        .contentType("application/pdf")
+                        .size(2048L)
+                        .downloadUrl("http://storage/file/file-1/download")
+                        .build()));
+        when(profileGrpcClient.getUserProfiles(List.of("student-1"))).thenReturn(java.util.Map.of(
+                "student-1",
+                UserProfileData.newBuilder()
+                        .setDisplayName("Student One")
+                        .setAvatarUrl("https://cdn.example/avatar-student-1.png")
+                        .build()));
+
+        AssignmentSubmissionResponse result = assignmentSubmissionService.getMySubmission("assignment-1");
+
+        assertThat(result.getFiles()).hasSize(1);
+        assertThat(result.getFiles().getFirst().getFileId()).isEqualTo("file-1");
+        assertThat(result.getStudentProfile()).isNotNull();
+        assertThat(result.getStudentProfile().getAvatarUrl()).isEqualTo("https://cdn.example/avatar-student-1.png");
+    }
+
+    @Test
+    void getMySubmission_returnsSubmissionWhenStorageLookupFails() {
+        authenticate("student-1", "Student One", "ROLE_STUDENT");
+
+        Assignment assignment = Assignment.builder()
+                .roadmapId("roadmap-1")
+                .type(EAssignmentType.FILE_UPLOAD)
+                .visible(true)
+                .build();
+        assignment.setId("assignment-1");
+
+        RoadMap roadmap = accessibleRoadmap("teacher-1", "student-1");
+        roadmap.setId("roadmap-1");
+
+        AssignmentSubmission submission = AssignmentSubmission.builder()
+                .assignmentId("assignment-1")
+                .roadmapId("roadmap-1")
+                .studentId("student-1")
+                .fileIds(List.of("file-1"))
+                .status(ESubmissionStatus.PENDING)
+                .build();
+
+        AssignmentSubmissionResponse mappedResponse = AssignmentSubmissionResponse.builder()
+                .assignmentId("assignment-1")
+                .roadmapId("roadmap-1")
+                .studentId("student-1")
+                .studentName("Student One")
+                .status(ESubmissionStatus.PENDING)
+                .build();
+
+        when(assignmentRepository.findByIdAndIsDeletedFalse("assignment-1")).thenReturn(Optional.of(assignment));
+        when(roadMapRepository.findByIdAndIsDeletedFalse("roadmap-1")).thenReturn(Optional.of(roadmap));
+        when(assignmentSubmissionRepository.findByAssignmentIdAndStudentId("assignment-1", "student-1"))
+                .thenReturn(Optional.of(submission));
+        when(assignmentSubmissionMapper.toAssignmentSubmissionResponse(submission)).thenReturn(mappedResponse);
+        when(storageGrpcClient.getFilesByIds(List.of("file-1"))).thenReturn(List.of());
+        when(profileGrpcClient.getUserProfiles(List.of("student-1"))).thenReturn(java.util.Collections.emptyMap());
+
+        AssignmentSubmissionResponse result = assignmentSubmissionService.getMySubmission("assignment-1");
+
+        assertThat(result.getFiles()).isEmpty();
+        assertThat(result.getStudentProfile()).isNotNull();
+        assertThat(result.getStudentProfile().getDisplayName()).isEqualTo("Student One");
+        assertThat(result.getStudentProfile().getAvatarUrl()).isEmpty();
+    }
+
+    @Test
+    void submit_rejectsHiddenAssignmentsForStudents() {
+        authenticate("student-1", "Student One", "ROLE_STUDENT");
+
+        Assignment assignment = Assignment.builder()
+                .roadmapId("roadmap-1")
+                .type(EAssignmentType.TEXT_SUBMISSION)
+                .visible(false)
+                .build();
+        assignment.setId("assignment-1");
+
+        RoadMap roadmap = accessibleRoadmap("teacher-1", "student-1");
+        roadmap.setId("roadmap-1");
+
+        when(assignmentRepository.findByIdAndIsDeletedFalse("assignment-1")).thenReturn(Optional.of(assignment));
+        when(roadMapRepository.findByIdAndIsDeletedFalse("roadmap-1")).thenReturn(Optional.of(roadmap));
+
+        assertThatThrownBy(() -> assignmentSubmissionService.submit(
+                "assignment-1",
+                SubmitAssignmentRequest.builder().textContent("Hidden work").build()))
+                .isInstanceOfSatisfying(AppException.class,
+                        exception -> assertThat(exception.getErrorCode()).isEqualTo(ErrorCode.ASSIGNMENT_NOT_FOUND));
+        verify(assignmentSubmissionRepository, never()).save(any(AssignmentSubmission.class));
+    }
+
+    @Test
+    void submit_blocksDuplicateStudentSubmission() {
+        authenticate("student-1", "Student One", "ROLE_STUDENT");
+
+        Assignment assignment = Assignment.builder()
+                .roadmapId("roadmap-1")
+                .type(EAssignmentType.TEXT_SUBMISSION)
+                .visible(true)
+                .build();
+        assignment.setId("assignment-1");
+
+        RoadMap roadmap = accessibleRoadmap("teacher-1", "student-1");
+        roadmap.setId("roadmap-1");
+
+        when(assignmentRepository.findByIdAndIsDeletedFalse("assignment-1")).thenReturn(Optional.of(assignment));
+        when(roadMapRepository.findByIdAndIsDeletedFalse("roadmap-1")).thenReturn(Optional.of(roadmap));
+        when(assignmentSubmissionRepository.findByAssignmentIdAndStudentId("assignment-1", "student-1"))
+                .thenReturn(Optional.of(new AssignmentSubmission()));
+
+        assertThatThrownBy(() -> assignmentSubmissionService.submit(
+                "assignment-1",
+                SubmitAssignmentRequest.builder().textContent("Second try").build()))
+                .isInstanceOfSatisfying(AppException.class,
+                        exception -> assertThat(exception.getErrorCode())
+                                .isEqualTo(ErrorCode.ASSIGNMENT_SUBMISSION_DUPLICATE));
+        verify(assignmentSubmissionRepository, never()).save(any(AssignmentSubmission.class));
+    }
+
+    @Test
+    void getSubmissions_usesBatchStorageLookupForAttachmentMetadata() {
+        authenticate("teacher-1", "Teacher One", "ROLE_TEACHER");
+
+        Assignment assignment = Assignment.builder()
+                .roadmapId("roadmap-1")
+                .teacherId("teacher-1")
+                .type(EAssignmentType.FILE_UPLOAD)
+                .visible(true)
+                .build();
+        assignment.setId("assignment-1");
+
+        AssignmentSubmission submissionOne = AssignmentSubmission.builder()
+                .assignmentId("assignment-1")
+                .studentId("student-1")
+                .fileIds(List.of("file-1", "file-2"))
+                .status(ESubmissionStatus.PENDING)
+                .build();
+        AssignmentSubmission submissionTwo = AssignmentSubmission.builder()
+                .assignmentId("assignment-1")
+                .studentId("student-2")
+                .fileIds(List.of("file-2"))
+                .status(ESubmissionStatus.PENDING)
+                .build();
+
+        when(assignmentRepository.findByIdAndIsDeletedFalse("assignment-1")).thenReturn(Optional.of(assignment));
+        when(assignmentSubmissionRepository
+                .findByAssignmentIdAndIsDeletedFalse(org.mockito.ArgumentMatchers.eq("assignment-1"), any()))
+                .thenReturn(new PageImpl<>(List.of(submissionOne, submissionTwo)));
+        when(assignmentSubmissionMapper.toAssignmentSubmissionResponse(submissionOne)).thenReturn(
+                AssignmentSubmissionResponse.builder().assignmentId("assignment-1").studentId("student-1")
+                        .studentName("Student One").build());
+        when(assignmentSubmissionMapper.toAssignmentSubmissionResponse(submissionTwo)).thenReturn(
+                AssignmentSubmissionResponse.builder().assignmentId("assignment-1").studentId("student-2")
+                        .studentName("Student Two").build());
+        when(storageGrpcClient.getFilesByIds(List.of("file-1", "file-2"))).thenReturn(List.of(
+                AssignmentSubmissionFileResponse.builder().fileId("file-1").name("one.pdf").build(),
+                AssignmentSubmissionFileResponse.builder().fileId("file-2").name("two.pdf").build()));
+        when(profileGrpcClient.getUserProfiles(List.of("student-1", "student-2"))).thenReturn(java.util.Map.of(
+                "student-1",
+                UserProfileData.newBuilder().setDisplayName("Student One").setAvatarUrl("avatar-1").build(),
+                "student-2",
+                UserProfileData.newBuilder().setDisplayName("Student Two").setAvatarUrl("avatar-2").build()));
+
+        var result = assignmentSubmissionService.getSubmissions("assignment-1", 1, 10);
+
+        verify(storageGrpcClient).getFilesByIds(List.of("file-1", "file-2"));
+        verify(profileGrpcClient).getUserProfiles(List.of("student-1", "student-2"));
+        assertThat(result.getData()).hasSize(2);
+        assertThat(result.getData().get(0).getFiles()).hasSize(2);
+        assertThat(result.getData().get(1).getFiles()).hasSize(1);
+        assertThat(result.getData().get(0).getStudentProfile().getAvatarUrl()).isEqualTo("avatar-1");
+    }
+
+    @Test
+    void gradeSubmission_marksSubmissionAsGraded() {
+        authenticate("teacher-1", "Teacher One", "ROLE_TEACHER");
+
+        Assignment assignment = Assignment.builder()
+                .roadmapId("roadmap-1")
+                .teacherId("teacher-1")
+                .type(EAssignmentType.TEXT_SUBMISSION)
+                .visible(true)
+                .build();
+        assignment.setId("assignment-1");
+
+        AssignmentSubmission submission = AssignmentSubmission.builder()
+                .assignmentId("assignment-1")
+                .status(ESubmissionStatus.PENDING)
+                .build();
+        submission.setId("submission-1");
+
+        AssignmentSubmissionResponse response = AssignmentSubmissionResponse.builder()
+                .id("submission-1")
+                .assignmentId("assignment-1")
+                .grade(95)
+                .feedback("Great job")
+                .status(ESubmissionStatus.GRADED)
+                .build();
+
+        when(assignmentRepository.findByIdAndIsDeletedFalse("assignment-1")).thenReturn(Optional.of(assignment));
+        when(assignmentSubmissionRepository.findById("submission-1")).thenReturn(Optional.of(submission));
+        when(assignmentSubmissionRepository.save(any(AssignmentSubmission.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+        when(assignmentSubmissionMapper.toAssignmentSubmissionResponse(any(AssignmentSubmission.class)))
+                .thenReturn(response);
+
+        AssignmentSubmissionResponse result = assignmentSubmissionService.gradeSubmission(
+                "assignment-1",
+                "submission-1",
+                new GradeSubmissionRequest(95, "Great job"));
+
+        ArgumentCaptor<AssignmentSubmission> captor = ArgumentCaptor.forClass(AssignmentSubmission.class);
+        verify(assignmentSubmissionRepository).save(captor.capture());
+
+        assertThat(captor.getValue().getGrade()).isEqualTo(95);
+        assertThat(captor.getValue().getFeedback()).isEqualTo("Great job");
+        assertThat(captor.getValue().getStatus()).isEqualTo(ESubmissionStatus.GRADED);
+        assertThat(result.getStatus()).isEqualTo(ESubmissionStatus.GRADED);
+    }
+
+    private RoadMap accessibleRoadmap(String ownerId, String userId) {
+        return RoadMap.builder()
+                .ownerId(ownerId)
+                .permissions(List.of(
+                        RoadMapAccessPermission.builder()
+                                .userId(userId)
+                                .permission(ERoadMapPermission.VIEW)
+                                .build()))
+                .build();
+    }
+
+    private void authenticate(String userId, String name, String role) {
+        Jwt jwt = Jwt.withTokenValue("token")
+                .header("alg", "none")
+                .subject(userId)
+                .claim("name", name)
+                .build();
+
+        JwtAuthenticationToken authentication = new JwtAuthenticationToken(
+                jwt,
+                List.of(new SimpleGrantedAuthority(role)));
+
+        SecurityContextHolder.getContext().setAuthentication(authentication);
+    }
+}

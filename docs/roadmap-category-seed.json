@@ -1,0 +1,50 @@
+[
+  {
+    "_id": "cat-1",
+    "name": "IT",
+    "description": "General information technology roadmap category.",
+    "created_date": { "$date": "2026-03-23T00:00:00.000Z" },
+    "updated_date": { "$date": "2026-03-23T00:00:00.000Z" },
+    "is_deleted": false
+  },
+  {
+    "_id": "cat-backend",
+    "name": "Backend",
+    "description": "Roadmaps for backend engineering, APIs, databases, and distributed systems.",
+    "created_date": { "$date": "2026-03-23T00:00:00.000Z" },
+    "updated_date": { "$date": "2026-03-23T00:00:00.000Z" },
+    "is_deleted": false
+  },
+  {
+    "_id": "cat-frontend",
+    "name": "Frontend",
+    "description": "Roadmaps for web UI engineering, accessibility, performance, and design systems.",
+    "created_date": { "$date": "2026-03-23T00:00:00.000Z" },
+    "updated_date": { "$date": "2026-03-23T00:00:00.000Z" },
+    "is_deleted": false
+  },
+  {
+    "_id": "cat-devops",
+    "name": "DevOps",
+    "description": "Roadmaps for CI/CD, infrastructure, observability, and deployment operations.",
+    "created_date": { "$date": "2026-03-23T00:00:00.000Z" },
+    "updated_date": { "$date": "2026-03-23T00:00:00.000Z" },
+    "is_deleted": false
+  },
+  {
+    "_id": "cat-data",
+    "name": "Data Engineering",
+    "description": "Roadmaps for data pipelines, warehousing, analytics, and processing platforms.",
+    "created_date": { "$date": "2026-03-23T00:00:00.000Z" },
+    "updated_date": { "$date": "2026-03-23T00:00:00.000Z" },
+    "is_deleted": false
+  },
+  {
+    "_id": "cat-mobile",
+    "name": "Mobile",
+    "description": "Roadmaps for Android, iOS, cross-platform development, and mobile architecture.",
+    "created_date": { "$date": "2026-03-23T00:00:00.000Z" },
+    "updated_date": { "$date": "2026-03-23T00:00:00.000Z" },
+    "is_deleted": false
+  }
+]
