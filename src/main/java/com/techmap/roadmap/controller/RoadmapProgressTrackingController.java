@@ -6,6 +6,9 @@ import com.techmap.roadmap.dto.response.roadmap.NodeTrackingResponse;
 import com.techmap.roadmap.dto.response.roadmap.RoadmapTrackingProgressResponse;
 import com.techmap.roadmap.service.INodeProgressTrackingService;
 import com.techmap.shared.utils.AuthenticationUtil;
+import com.techmap.shared.exception.AppException;
+import com.techmap.shared.exception.ErrorCode;
+import jakarta.validation.Valid;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.AccessLevel;
@@ -57,7 +60,7 @@ public class RoadmapProgressTrackingController {
         @PatchMapping("/{roadmapId}")
         public ApiResponse<Boolean> updateNodeTracking(
                         @PathVariable String roadmapId,
-                        @RequestBody NodeTrackingUpdateRequest request) {
+                        @Valid @RequestBody NodeTrackingUpdateRequest request) {
 
                 String userId = AuthenticationUtil.getUserIdFromToken();
 
@@ -85,15 +88,10 @@ public class RoadmapProgressTrackingController {
         /*
          * Mark toàn bộ node = DONE
          */
-        @Operation(summary = "Mark all done", description = "Set all node status to DONE for current user")
+        @Operation(summary = "Retired bulk completion", description = "Always returns HTTP 410; completion requires learning evidence", deprecated = true)
         @PostMapping("/done/{roadmapId}")
         public ApiResponse<Boolean> markAllDone(@PathVariable String roadmapId) {
 
-                String userId = AuthenticationUtil.getUserIdFromToken();
-
-                return ApiResponse.<Boolean>builder()
-                                .message("All nodes marked as DONE")
-                                .result(trackingService.markAllDone(roadmapId, userId))
-                                .build();
+                throw new AppException(ErrorCode.BULK_COMPLETION_RETIRED);
         }
 }

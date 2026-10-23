@@ -1,6 +1,9 @@
 package com.techmap.shared.exception;
 
 import com.fasterxml.jackson.databind.exc.InvalidFormatException;
+import com.techmap.classes.ClassController;
+import com.techmap.classes.ClassGroupController;
+import com.techmap.classes.ClassAnnouncementController;
 import com.techmap.learning.controller.AssignmentQueryController;
 import com.techmap.learning.controller.StudentAssignmentController;
 import com.techmap.learning.controller.TeacherAssignmentController;
@@ -22,6 +25,9 @@ import org.springframework.web.bind.annotation.ControllerAdvice;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 
 @ControllerAdvice(name = "sharedGlobalExceptionHandler", assignableTypes = {
+    ClassController.class,
+    ClassGroupController.class,
+    ClassAnnouncementController.class,
     RoadMapController.class,
     RoadMapAccessPermissionController.class,
     RoadmapCategoryController.class,

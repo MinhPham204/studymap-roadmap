@@ -8,6 +8,8 @@ import com.techmap.roadmap.enums.ENodeStatus;
 import com.techmap.roadmap.mapper.RoadmapMapper;
 import com.techmap.roadmap.repository.impl.RoadmapUserNodeStatusRepository;
 import com.techmap.roadmap.service.INodeProgressTrackingService;
+import com.techmap.shared.exception.AppException;
+import com.techmap.shared.exception.ErrorCode;
 import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
 import lombok.experimental.FieldDefaults;
@@ -46,6 +48,13 @@ public class NodeProgressTrackingService implements INodeProgressTrackingService
     @Override
     public boolean updateTracking(String roadmapId, String userId, NodeTrackingUpdateRequest request) {
 
+        if (request == null || request.getNodeId() == null || request.getNodeId().isBlank() || request.getStatus() == null) {
+            throw new AppException(ErrorCode.METHOD_ARGUMENT_NOT_VALID);
+        }
+        if (request.getStatus() == ENodeStatus.DONE) {
+            throw new AppException(ErrorCode.COMPLETION_EVIDENCE_REQUIRED);
+        }
+
         NodeProgressTracking progress = progressRepo.findByUserIdAndRoadmapIdAndNodeId(userId, roadmapId,
                 request.getNodeId());
 
@@ -80,15 +89,6 @@ public class NodeProgressTrackingService implements INodeProgressTrackingService
 
     @Override
     public boolean markAllDone(String roadmapId, String userId) {
-
-        List<NodeProgressTracking> progressList = progressRepo.findAllByUserIdAndRoadmapId(userId, roadmapId);
-
-        if (progressList.isEmpty())
-            return false;
-
-        progressList.forEach(p -> p.setTrackingStatus(ENodeStatus.DONE));
-        progressRepo.saveAll(progressList);
-
-        return true;
+        throw new AppException(ErrorCode.BULK_COMPLETION_RETIRED);
     }
 }
