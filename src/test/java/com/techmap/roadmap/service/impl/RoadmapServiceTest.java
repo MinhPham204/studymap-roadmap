@@ -21,9 +21,9 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 
 import java.util.Collections;
 import java.util.List;
@@ -57,19 +57,14 @@ class RoadmapServiceTest {
     }
 
     private void setUpJwtAuthentication(String userId) {
-        Jwt jwt = mock(Jwt.class);
-        when(jwt.getSubject()).thenReturn(userId);
-        when(jwt.getTokenValue()).thenReturn("test-token");
-        UsernamePasswordAuthenticationToken auth = new UsernamePasswordAuthenticationToken(jwt, null, Collections.emptyList());
+        Jwt jwt = Jwt.withTokenValue("test-token").header("alg", "RS256").subject(userId).build();
+        JwtAuthenticationToken auth = new JwtAuthenticationToken(jwt, Collections.emptyList());
         SecurityContextHolder.getContext().setAuthentication(auth);
     }
 
     private CreateRoadMapRequest minimalRequest(String categoryId) {
-        CreateRoadMapRequest request = mock(CreateRoadMapRequest.class);
-        when(request.getRoadmapCategoryId()).thenReturn(categoryId);
-        when(request.getTeacherIds()).thenReturn(List.of());
-        when(request.getStudentIds()).thenReturn(List.of());
-        return request;
+        return CreateRoadMapRequest.builder().roadmapCategoryId(categoryId)
+                .teacherIds(List.of()).studentIds(List.of()).build();
     }
 
     // Task 5.1: limit exactly reached → ROADMAP_LIMIT_EXCEEDED thrown
