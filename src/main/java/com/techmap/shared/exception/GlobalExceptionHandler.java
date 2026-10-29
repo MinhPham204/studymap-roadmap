@@ -14,6 +14,8 @@ import com.techmap.roadmap.controller.RoadmapCategoryController;
 import com.techmap.roadmap.controller.RoadmapInteractionController;
 import com.techmap.roadmap.controller.RoadmapNoteController;
 import com.techmap.roadmap.controller.RoadmapProgressTrackingController;
+import com.techmap.roadmap.controller.RoadmapDraftController;
+import com.techmap.roadmap.controller.RoadmapVersionController;
 import com.techmap.shared.dto.ApiResponse;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.ResponseEntity;
@@ -35,6 +37,8 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
     RoadmapNoteController.class,
     RoadmapGlossaryController.class,
     RoadmapProgressTrackingController.class,
+    RoadmapDraftController.class,
+    RoadmapVersionController.class,
     AssignmentQueryController.class,
     TeacherAssignmentController.class,
     StudentAssignmentController.class

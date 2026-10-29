@@ -358,7 +358,7 @@ public class RoadmapService implements IRoadMapService {
         @CacheEvict(value = "roadmaps", key = "#roadmapId")
         public Boolean updateStatusOfNode(String roadmapId, NodeStatusRequest nodeStatusRequest) {
                 NodeProgressTracking tracking = nodeStatusRepo
-                                .findByUserIdAndRoadmapIdAndNodeId(
+                                .findByUserIdAndRoadmapIdAndNodeIdAndAllocationIdIsNull(
                                                 AuthenticationUtil.getUserIdFromToken(),
                                                 roadmapId,
                                                 nodeStatusRequest.getNodeId());
@@ -477,7 +477,7 @@ public class RoadmapService implements IRoadMapService {
                 RoadMap roadMap = RoadmapContext.getRoadmap();
 
                 String userId = AuthenticationUtil.getUserIdFromToken();
-                boolean hasVisited = nodeStatusRepo.existsNodeProgressTrackingByUserIdAndRoadmapId(
+                boolean hasVisited = nodeStatusRepo.existsNodeProgressTrackingByUserIdAndRoadmapIdAndAllocationIdIsNull(
                                 userId,
                                 roadMap.getId());
                 if (!hasVisited) {
@@ -495,7 +495,7 @@ public class RoadmapService implements IRoadMapService {
 
                 // Fetch all per-user tracking records and build a nodeId -> status lookup map
                 Map<String, ENodeStatus> trackingMap = nodeStatusRepo
-                                .findAllByUserIdAndRoadmapId(userId, roadMap.getId())
+                                .findAllByUserIdAndRoadmapIdAndAllocationIdIsNull(userId, roadMap.getId())
                                 .stream()
                                 .collect(Collectors.toMap(
                                                 NodeProgressTracking::getNodeId,

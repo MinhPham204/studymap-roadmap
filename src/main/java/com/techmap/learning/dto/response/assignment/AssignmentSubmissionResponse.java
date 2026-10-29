@@ -18,6 +18,10 @@ public class AssignmentSubmissionResponse {
   String id;
   String assignmentId;
   String roadmapId;
+  String allocationId;
+  String roadmapVersionId;
+  String logicalActivityId;
+  String placementId;
   String studentId;
   String studentName;
   UserProfileInfo studentProfile;

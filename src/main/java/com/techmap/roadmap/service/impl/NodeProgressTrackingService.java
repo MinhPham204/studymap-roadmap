@@ -4,6 +4,8 @@ import com.techmap.roadmap.dto.request.roadmap.NodeTrackingUpdateRequest;
 import com.techmap.roadmap.dto.response.roadmap.NodeTrackingResponse;
 import com.techmap.roadmap.dto.response.roadmap.RoadmapTrackingProgressResponse;
 import com.techmap.roadmap.entity.NodeProgressTracking;
+import com.techmap.classes.ClassRoadmapAllocation;
+import com.techmap.classes.ClassRoadmapAllocationService;
 import com.techmap.roadmap.enums.ENodeStatus;
 import com.techmap.roadmap.mapper.RoadmapMapper;
 import com.techmap.roadmap.repository.impl.RoadmapUserNodeStatusRepository;
@@ -28,10 +30,11 @@ public class NodeProgressTrackingService implements INodeProgressTrackingService
 
     RoadmapUserNodeStatusRepository progressRepo;
     RoadmapMapper roadmapMapper;
+    ClassRoadmapAllocationService allocations;
 
     @Override
     public RoadmapTrackingProgressResponse getTracking(String roadmapId, String userId) {
-        List<NodeProgressTracking> trackings = progressRepo.findAllByUserIdAndRoadmapId(userId, roadmapId);
+        List<NodeProgressTracking> trackings = progressRepo.findAllByUserIdAndRoadmapIdAndAllocationIdIsNull(userId, roadmapId);
         List<NodeTrackingResponse> trackingResponses = trackings.stream().map(
                 t -> roadmapMapper.toNodeTrackingResponse(t)).toList();
         return RoadmapTrackingProgressResponse.builder().roadmapId(roadmapId).nodeTrackingStatus(trackingResponses)
@@ -39,10 +42,40 @@ public class NodeProgressTrackingService implements INodeProgressTrackingService
     }
 
     @Override
+    public RoadmapTrackingProgressResponse getTracking(String roadmapId, String userId, String allocationId) {
+        if (allocationId == null || allocationId.isBlank()) return getTracking(roadmapId, userId);
+        ClassRoadmapAllocation allocation = allocations.requireLearnerAllocationForRoadmap(allocationId, roadmapId, userId);
+        List<NodeProgressTracking> trackings = progressRepo.findAllByUserIdAndRoadmapIdAndAllocationIdAndRoadmapVersionId(
+                userId, roadmapId, allocationId, allocation.getRoadmapVersionId());
+        List<NodeTrackingResponse> trackingResponses = trackings.stream().map(roadmapMapper::toNodeTrackingResponse).toList();
+        return RoadmapTrackingProgressResponse.builder().roadmapId(roadmapId).allocationId(allocationId)
+                .roadmapVersionId(allocation.getRoadmapVersionId()).nodeTrackingStatus(trackingResponses).build();
+    }
+
+    @Override
+    public RoadmapTrackingProgressResponse getTrackingVersion(String roadmapId, String userId, String allocationId,
+                                                               String roadmapVersionId) {
+        ClassRoadmapAllocation allocation = allocations.requireHistoricalLearnerVersion(
+                allocationId, roadmapId, roadmapVersionId, userId);
+        List<NodeProgressTracking> trackings = progressRepo.findAllByUserIdAndRoadmapIdAndAllocationIdAndRoadmapVersionId(
+                userId, roadmapId, allocation.getId(), roadmapVersionId);
+        List<NodeTrackingResponse> trackingResponses = trackings.stream().map(roadmapMapper::toNodeTrackingResponse).toList();
+        return RoadmapTrackingProgressResponse.builder().roadmapId(roadmapId).allocationId(allocationId)
+                .roadmapVersionId(roadmapVersionId).nodeTrackingStatus(trackingResponses).build();
+    }
+
+    @Override
     public NodeTrackingResponse getStatusOfANode(String roadmapId, String userId, String nodeId) {
-        NodeProgressTracking nodeProgressTracking = progressRepo.findByUserIdAndNodeIdAndRoadmapId(userId, nodeId,
-                roadmapId);
+        NodeProgressTracking nodeProgressTracking = progressRepo.findByUserIdAndRoadmapIdAndNodeIdAndAllocationIdIsNull(userId, roadmapId, nodeId);
         return roadmapMapper.toNodeTrackingResponse(nodeProgressTracking);
+    }
+
+    @Override
+    public NodeTrackingResponse getStatusOfANode(String roadmapId, String userId, String nodeId, String allocationId) {
+        if (allocationId == null || allocationId.isBlank()) return getStatusOfANode(roadmapId, userId, nodeId);
+        ClassRoadmapAllocation allocation = allocations.requireLearnerAllocationForRoadmap(allocationId, roadmapId, userId);
+        return roadmapMapper.toNodeTrackingResponse(progressRepo.findByUserIdAndRoadmapIdAndNodeIdAndAllocationIdAndRoadmapVersionId(
+                userId, roadmapId, nodeId, allocation.getId(), allocation.getRoadmapVersionId()));
     }
 
     @Override
@@ -55,8 +88,12 @@ public class NodeProgressTrackingService implements INodeProgressTrackingService
             throw new AppException(ErrorCode.COMPLETION_EVIDENCE_REQUIRED);
         }
 
-        NodeProgressTracking progress = progressRepo.findByUserIdAndRoadmapIdAndNodeId(userId, roadmapId,
-                request.getNodeId());
+        ClassRoadmapAllocation allocation = request.getAllocationId() == null || request.getAllocationId().isBlank()
+                ? null : allocations.requireLearnerAllocationForRoadmap(request.getAllocationId(), roadmapId, userId);
+        NodeProgressTracking progress = allocation == null
+                ? progressRepo.findByUserIdAndRoadmapIdAndNodeIdAndAllocationIdIsNull(userId, roadmapId, request.getNodeId())
+                : progressRepo.findByUserIdAndRoadmapIdAndNodeIdAndAllocationIdAndRoadmapVersionId(
+                        userId, roadmapId, request.getNodeId(), allocation.getId(), allocation.getRoadmapVersionId());
 
         if (progress == null) {
             progress = NodeProgressTracking.builder()
@@ -64,6 +101,8 @@ public class NodeProgressTrackingService implements INodeProgressTrackingService
                     .roadmapId(roadmapId)
                     .nodeId(request.getNodeId())
                     .userId(userId)
+                    .allocationId(allocation == null ? null : allocation.getId())
+                    .roadmapVersionId(allocation == null ? null : allocation.getRoadmapVersionId())
                     .build();
         }
 
@@ -76,7 +115,7 @@ public class NodeProgressTrackingService implements INodeProgressTrackingService
     @Override
     public boolean resetTracking(String roadmapId, String userId) {
 
-        List<NodeProgressTracking> progressList = progressRepo.findAllByUserIdAndRoadmapId(userId, roadmapId);
+        List<NodeProgressTracking> progressList = progressRepo.findAllByUserIdAndRoadmapIdAndAllocationIdIsNull(userId, roadmapId);
 
         if (progressList.isEmpty())
             return false;
@@ -84,6 +123,18 @@ public class NodeProgressTrackingService implements INodeProgressTrackingService
         progressList.forEach(p -> p.setTrackingStatus(ENodeStatus.PENDING));
         progressRepo.saveAll(progressList);
 
+        return true;
+    }
+
+    @Override
+    public boolean resetTracking(String roadmapId, String userId, String allocationId) {
+        if (allocationId == null || allocationId.isBlank()) return resetTracking(roadmapId, userId);
+        ClassRoadmapAllocation allocation = allocations.requireLearnerAllocationForRoadmap(allocationId, roadmapId, userId);
+        List<NodeProgressTracking> progressList = progressRepo.findAllByUserIdAndRoadmapIdAndAllocationIdAndRoadmapVersionId(
+                userId, roadmapId, allocationId, allocation.getRoadmapVersionId());
+        if (progressList.isEmpty()) return false;
+        progressList.forEach(progress -> progress.setTrackingStatus(ENodeStatus.PENDING));
+        progressRepo.saveAll(progressList);
         return true;
     }
 

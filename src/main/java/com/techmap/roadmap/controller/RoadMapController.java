@@ -12,6 +12,8 @@ import com.techmap.roadmap.dto.response.roadmap.UpdateImageResponse;
 import com.techmap.roadmap.enums.EAccessStatusRoadmap;
 import com.techmap.roadmap.enums.ECreationSource;
 import com.techmap.roadmap.service.IRoadMapService;
+import com.techmap.roadmap.service.impl.RoadmapDuplicationService;
+import com.techmap.roadmap.config.aop.annotation.RequireEditAccess;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -32,6 +34,7 @@ import java.util.List;
 @Tag(name = "Roadmap controller")
 public class RoadMapController {
         IRoadMapService roadmapService;
+        RoadmapDuplicationService roadmapDuplicationService;
 
         /*
          * This controller is used for save new roadmap.
@@ -42,6 +45,19 @@ public class RoadMapController {
         public ApiResponse<CreateRoadMapResponse> createRoadMap(
                         @Valid @RequestBody CreateRoadMapRequest roadmapRequest) {
                 return ApiResponse.<CreateRoadMapResponse>builder().result(roadmapService.create(roadmapRequest))
+                                .build();
+        }
+
+        @Operation(summary = "Duplicate roadmap", description = "Create a new private roadmap from the source Draft or current Published snapshot")
+        @PreAuthorize("hasRole('TEACHER')")
+        @RequireEditAccess(roadmapIdParam = "roadmapId")
+        @PostMapping("/{roadmapId}/duplicate")
+        public ApiResponse<CreateRoadMapResponse> duplicateRoadmap(
+                        @PathVariable String roadmapId,
+                        @Valid @RequestBody DuplicateRoadmapRequest request) {
+                return ApiResponse.<CreateRoadMapResponse>builder()
+                                .result(roadmapDuplicationService.duplicate(roadmapId, request,
+                                                com.techmap.roadmap.utils.AuthenticationUtil.getUserIdFromToken()))
                                 .build();
         }
 

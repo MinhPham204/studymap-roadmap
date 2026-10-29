@@ -1,6 +1,7 @@
 package com.techmap.learning.service.impl;
 
 import com.techmap.learning.dto.request.assignment.CreateAssignmentRequest;
+import com.techmap.learning.dto.request.DuplicateContentRequest;
 import com.techmap.learning.dto.request.assignment.UpdateAssignmentFileUrlRequest;
 import com.techmap.learning.dto.request.assignment.UpdateAssignmentRequest;
 import com.techmap.learning.dto.response.assignment.AssignmentResponse;
@@ -9,11 +10,19 @@ import com.techmap.learning.enums.EAssignmentType;
 import com.techmap.learning.mapper.AssignmentMapper;
 import com.techmap.learning.repository.impl.AssignmentRepository;
 import com.techmap.learning.service.IAssignmentService;
+import com.techmap.learning.service.RoadmapAssetMutationGuard;
+import com.techmap.roadmap.entity.RoadmapActivityAttachment;
+import com.techmap.classes.ClassRoadmapAllocation;
+import com.techmap.classes.ClassRoadmapAllocationService;
+import com.techmap.classes.ClassActivityPlacement;
+import com.techmap.classes.ClassActivityPlacementService;
+import com.techmap.classes.ClassRoadmapAllocation;
 import com.techmap.roadmap.dto.response.PageResponse;
 import com.techmap.roadmap.entity.RoadMap;
 import com.techmap.roadmap.entity.RoadMapAccessPermission;
 import com.techmap.roadmap.enums.ERoadMapPermission;
 import com.techmap.roadmap.repository.impl.RoadMapRepository;
+import com.techmap.roadmap.service.impl.RoadmapVersionService;
 import com.techmap.shared.exception.AppException;
 import com.techmap.shared.exception.ErrorCode;
 import com.techmap.shared.utils.AuthenticationUtil;
@@ -48,6 +57,22 @@ public class AssignmentServiceImpl implements IAssignmentService {
   RoadMapRepository roadMapRepository;
   com.techmap.learning.repository.impl.AssignmentSubmissionRepository assignmentSubmissionRepository;
   AssignmentMapper assignmentMapper;
+  ClassRoadmapAllocationService allocations;
+  ClassActivityPlacementService classActivityPlacementService;
+  RoadmapVersionService roadmapVersionService;
+  RoadmapAssetMutationGuard assetMutationGuard;
+
+  @Override
+  public AssignmentResponse duplicateAssignment(String id, DuplicateContentRequest request) {
+    Assignment source = getOwnedAssignment(id);
+    if (request == null || !org.springframework.util.StringUtils.hasText(request.title())) {
+      throw new AppException(ErrorCode.METHOD_ARGUMENT_NOT_VALID);
+    }
+    Assignment copy = Assignment.builder().title(request.title().trim()).description(source.getDescription())
+        .type(source.getType()).teacherId(AuthenticationUtil.getUserIdFromToken())
+        .fileUrl(source.getFileUrl()).visible(false).build();
+    return assignmentMapper.toAssignmentResponse(assignmentRepository.save(copy));
+  }
 
   @Override
   public AssignmentResponse createAssignment(String roadmapId, CreateAssignmentRequest request) {
@@ -58,6 +83,12 @@ public class AssignmentServiceImpl implements IAssignmentService {
     Assignment assignment = assignmentMapper.toAssignment(request);
     assignment.setRoadmapId(roadmap.getId());
     assignment.setTeacherId(teacherId);
+    if (request.allocationId() != null && !request.allocationId().isBlank()) {
+      ClassRoadmapAllocation allocation = allocations.requireTeacherAllocation(request.allocationId(), teacherId);
+      if (!Objects.equals(allocation.getRoadmapId(), roadmap.getId())) throw new AppException(ErrorCode.CANNOT_ACCESS_RESOURCE);
+      assignment.setAllocationId(allocation.getId());
+      assignment.setRoadmapVersionId(allocation.getRoadmapVersionId());
+    }
 
     Assignment saved = assignmentRepository.save(assignment);
     return assignmentMapper.toAssignmentResponse(saved);
@@ -66,6 +97,8 @@ public class AssignmentServiceImpl implements IAssignmentService {
   @Override
   public AssignmentResponse updateAssignment(String id, UpdateAssignmentRequest request) {
     Assignment assignment = getOwnedAssignment(id);
+    if (!assetMutationGuard.isMutable(RoadmapActivityAttachment.AssetType.ASSIGNMENT, id))
+      throw new AppException(ErrorCode.LEARNING_ASSET_IMMUTABLE);
 
     if (request.title() != null && !request.title().isBlank()) {
       assignment.setTitle(request.title());
@@ -89,6 +122,8 @@ public class AssignmentServiceImpl implements IAssignmentService {
   @Override
   public AssignmentResponse updateFileUrl(String id, UpdateAssignmentFileUrlRequest request) {
     Assignment assignment = getOwnedAssignment(id);
+    if (!assetMutationGuard.isMutable(RoadmapActivityAttachment.AssetType.ASSIGNMENT, id))
+      throw new AppException(ErrorCode.LEARNING_ASSET_IMMUTABLE);
 
     if (assignment.getType() != EAssignmentType.FILE_UPLOAD) {
       throw new AppException(ErrorCode.ASSIGNMENT_TYPE_MISMATCH);
@@ -101,6 +136,8 @@ public class AssignmentServiceImpl implements IAssignmentService {
   @Override
   public void deleteAssignment(String id) {
     Assignment assignment = getOwnedAssignment(id);
+    if (!assetMutationGuard.isMutable(RoadmapActivityAttachment.AssetType.ASSIGNMENT, id))
+      throw new AppException(ErrorCode.LEARNING_ASSET_IMMUTABLE);
     assignment.setIsDeleted(true);
     assignmentRepository.save(assignment);
   }
@@ -111,7 +148,14 @@ public class AssignmentServiceImpl implements IAssignmentService {
     Assignment assignment = assignmentRepository.findByIdAndIsDeletedFalse(id)
         .orElseThrow(() -> new AppException(ErrorCode.ASSIGNMENT_NOT_FOUND));
 
-    RoadMap roadmap = getAccessibleRoadmap(assignment.getRoadmapId());
+    RoadMap roadmap;
+    if (assignment.getAllocationId() != null && AuthenticationUtil.hasRole("STUDENT")) {
+      allocations.requireLearnerAllocationForRoadmap(assignment.getAllocationId(), assignment.getRoadmapId(), AuthenticationUtil.getUserIdFromToken());
+      roadmap = roadMapRepository.findByIdAndIsDeletedFalse(assignment.getRoadmapId())
+          .orElseThrow(() -> new AppException(ErrorCode.ROADMAP_NOT_EXISTED));
+    } else {
+      roadmap = getAccessibleRoadmap(assignment.getRoadmapId());
+    }
     if (AuthenticationUtil.hasRole("STUDENT") && !assignment.isVisible()) {
       throw new AppException(ErrorCode.ASSIGNMENT_NOT_FOUND);
     }
@@ -147,12 +191,24 @@ public class AssignmentServiceImpl implements IAssignmentService {
   @Override
   @Transactional(readOnly = true)
   public PageResponse<AssignmentResponse> getMyAssignments(String roadmapId, int page, int size) {
+    return getMyAssignments(roadmapId, page, size, null);
+  }
+
+  @Override
+  @Transactional(readOnly = true)
+  public PageResponse<AssignmentResponse> getMyAssignments(String roadmapId, int page, int size, String allocationId) {
     String teacherId = AuthenticationUtil.getUserIdFromToken();
     Pageable pageable = PageRequest.of(page - 1, size, Sort.by(Sort.Direction.DESC, "createdDate"));
 
-    Page<Assignment> assignments = (roadmapId != null && !roadmapId.isBlank())
-        ? assignmentRepository.findByTeacherIdAndRoadmapIdAndIsDeletedFalse(teacherId, roadmapId, pageable)
-        : assignmentRepository.findByTeacherIdAndIsDeletedFalse(teacherId, pageable);
+    Page<Assignment> assignments;
+    if (allocationId != null && !allocationId.isBlank()) {
+      allocations.requireTeacherAllocation(allocationId, teacherId);
+      assignments = assignmentRepository.findByTeacherIdAndAllocationIdAndIsDeletedFalse(teacherId, allocationId, pageable);
+    } else {
+      assignments = (roadmapId != null && !roadmapId.isBlank())
+          ? assignmentRepository.findByTeacherIdAndRoadmapIdAndIsDeletedFalse(teacherId, roadmapId, pageable)
+          : assignmentRepository.findByTeacherIdAndIsDeletedFalse(teacherId, pageable);
+    }
 
     return toPageResponse(assignments, page, size, null, true);
   }
@@ -160,8 +216,50 @@ public class AssignmentServiceImpl implements IAssignmentService {
   @Override
   @Transactional(readOnly = true)
   public PageResponse<AssignmentResponse> getStudentWorkspace(String roadmapId, int page, int size) {
+    return getStudentWorkspace(roadmapId, page, size, null);
+  }
+
+  @Override
+  @Transactional(readOnly = true)
+  public PageResponse<AssignmentResponse> getStudentWorkspace(String roadmapId, int page, int size, String allocationId) {
+    return getStudentWorkspace(roadmapId, page, size, allocationId, null);
+  }
+
+  @Override
+  @Transactional(readOnly = true)
+  public PageResponse<AssignmentResponse> getStudentWorkspace(String roadmapId, int page, int size, String allocationId,
+      String roadmapVersionId) {
     String studentId = AuthenticationUtil.getUserIdFromToken();
     Pageable pageable = PageRequest.of(page - 1, size, Sort.by(Sort.Direction.ASC, "endDate"));
+
+    if (allocationId != null && !allocationId.isBlank()) {
+      ClassRoadmapAllocation allocation = allocations.requireLearnerAllocation(allocationId, studentId);
+      if (roadmapId != null && !roadmapId.isBlank() && !Objects.equals(roadmapId, allocation.getRoadmapId())) {
+        throw new AppException(ErrorCode.CANNOT_ACCESS_RESOURCE);
+      }
+      RoadMap roadmap = roadMapRepository.findByIdAndIsDeletedFalse(allocation.getRoadmapId())
+          .orElseThrow(() -> new AppException(ErrorCode.ROADMAP_NOT_EXISTED));
+      if (roadmapVersionId == null || roadmapVersionId.isBlank()) {
+        return getCurrentPublishedAssignmentsForAllocation(allocation, roadmap.getName(), studentId, page, size, pageable);
+      }
+      String versionToRead = roadmapVersionId == null || roadmapVersionId.isBlank()
+          ? allocation.getRoadmapVersionId() : roadmapVersionId;
+      if (!Objects.equals(versionToRead, allocation.getRoadmapVersionId())) {
+        allocations.requireHistoricalLearnerVersion(allocationId, allocation.getRoadmapId(), versionToRead, studentId);
+      }
+      List<Assignment> assignments = assignmentRepository.findByAllocationIdAndRoadmapVersionIdAndVisibleTrueAndIsDeletedFalse(
+          allocationId, versionToRead, Sort.by(Sort.Direction.ASC, "endDate"));
+      int start = Math.min((page - 1) * size, assignments.size());
+      int end = Math.min(start + size, assignments.size());
+      Page<Assignment> assignmentPage = new PageImpl<>(assignments.subList(start, end), pageable, assignments.size());
+      return toPageResponse(assignmentPage, page, size, assignment -> {
+        AssignmentResponse response = assignmentMapper.toAssignmentResponse(assignment);
+        enrichAssignmentResponse(response, assignment, roadmap.getName());
+        assignmentSubmissionRepository.findByAssignmentIdAndStudentIdAndIsDeletedFalse(assignment.getId(), studentId)
+            .ifPresent(submission -> enrichStudentSubmissionState(response, submission));
+        return response;
+      }, false);
+    }
 
     List<RoadMap> accessibleRoadmaps = roadMapRepository.findByPermissions_UserIdAndIsDeletedFalse(studentId);
     if (roadmapId != null && !roadmapId.isBlank()) {
@@ -209,6 +307,42 @@ public class AssignmentServiceImpl implements IAssignmentService {
       AssignmentResponse response = assignmentMapper.toAssignmentResponse(assignment);
       enrichAssignmentResponse(response, assignment, roadmapNames.get(assignment.getRoadmapId()));
       enrichStudentSubmissionState(response, submissionsByAssignmentId.get(assignment.getId()));
+      return response;
+    }, false);
+  }
+
+  private PageResponse<AssignmentResponse> getCurrentPublishedAssignmentsForAllocation(ClassRoadmapAllocation allocation,
+      String roadmapName, String studentId, int page, int size, Pageable pageable) {
+    var published = roadmapVersionService.getCurrent(allocation.getRoadmapId());
+    java.util.Set<String> assignmentIds = new java.util.LinkedHashSet<>();
+    List<ClassActivityPlacement> placements = classActivityPlacementService.listForLearner(
+        allocation.getClassId(), allocation.getId(), studentId);
+    java.util.Set<String> overriddenActivities = placements.stream().filter(ClassActivityPlacement::isOverridesSharedActivity)
+        .map(ClassActivityPlacement::getLogicalActivityId).collect(java.util.stream.Collectors.toSet());
+    if (published.attachments() != null) {
+      published.attachments().stream()
+          .filter(item -> item.getAssetType() == RoadmapActivityAttachment.AssetType.ASSIGNMENT)
+          .filter(item -> !overriddenActivities.contains(item.getLogicalActivityId()))
+          .map(RoadmapActivityAttachment::getAssetId).forEach(assignmentIds::add);
+    }
+    placements.stream().filter(item -> item.getAssetType() == RoadmapActivityAttachment.AssetType.ASSIGNMENT)
+        .map(ClassActivityPlacement::getAssetId).forEach(assignmentIds::add);
+    List<Assignment> assignments = assignmentIds.stream().map(id -> assignmentRepository.findByIdAndIsDeletedFalse(id).orElse(null))
+        .filter(Objects::nonNull)
+        .peek(item -> item.setRoadmapId(allocation.getRoadmapId()))
+        .sorted(java.util.Comparator.comparing(Assignment::getEndDate,
+            java.util.Comparator.nullsLast(java.util.Comparator.naturalOrder())))
+        .toList();
+    int start = Math.min(pageable.getOffset() > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) pageable.getOffset(), assignments.size());
+    int end = Math.min(start + size, assignments.size());
+    Page<Assignment> assignmentPage = new PageImpl<>(assignments.subList(start, end), pageable, assignments.size());
+    return toPageResponse(assignmentPage, page, size, assignment -> {
+      AssignmentResponse response = assignmentMapper.toAssignmentResponse(assignment);
+      response.setAllocationId(allocation.getId());
+      response.setRoadmapVersionId(null);
+      enrichAssignmentResponse(response, assignment, roadmapName);
+      assignmentSubmissionRepository.findByAssignmentIdAndStudentIdAndIsDeletedFalse(assignment.getId(), studentId)
+          .ifPresent(submission -> enrichStudentSubmissionState(response, submission));
       return response;
     }, false);
   }
@@ -305,11 +439,12 @@ public class AssignmentServiceImpl implements IAssignmentService {
       return "UPCOMING";
     }
 
-    if (submission != null && submission.getFeedback() != null && !submission.getFeedback().isBlank()) {
+    if (submission != null && (submission.getStatus() == com.techmap.learning.enums.ESubmissionStatus.GRADED
+        || submission.getFeedback() != null && !submission.getFeedback().isBlank())) {
       return "REVIEWED";
     }
 
-    if (submission != null) {
+    if (submission != null && submission.getSubmittedAt() != null) {
       return "SUBMITTED";
     }
 

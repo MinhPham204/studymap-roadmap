@@ -12,7 +12,7 @@ import java.util.Optional;
 @Repository
 public interface AssignmentSubmissionRepository extends BaseRepository<AssignmentSubmission, String> {
 
-  Optional<AssignmentSubmission> findByAssignmentIdAndStudentId(String assignmentId, String studentId);
+  List<AssignmentSubmission> findByAssignmentIdAndStudentIdOrderBySubmissionRoundDescSubmittedAtDesc(String assignmentId, String studentId);
 
   Optional<AssignmentSubmission> findByAssignmentIdAndStudentIdAndIsDeletedFalse(String assignmentId, String studentId);
 

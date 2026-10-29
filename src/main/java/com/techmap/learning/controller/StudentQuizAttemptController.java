@@ -58,11 +58,12 @@ public class StudentQuizAttemptController {
   @PostMapping("/quizzes/{quizId}/attempts/start")
   @ResponseStatus(HttpStatus.CREATED)
   public ApiResponse<QuizAttemptStatusResponse> startAttempt(
-      @PathVariable String quizId) {
+      @PathVariable String quizId,
+      @RequestParam(required = false) String allocationId) {
     String studentId = AuthenticationUtil.getUserIdFromToken();
     String studentName = AuthenticationUtil.getUserNameFromToken();
 
-    QuizAttemptStatusResponse response = quizAttemptService.startAttemptWithQuestions(quizId, studentId, studentName);
+    QuizAttemptStatusResponse response = quizAttemptService.startAttemptWithQuestions(quizId, studentId, studentName, allocationId);
     return ApiResponse.<QuizAttemptStatusResponse>builder()
         .code(1000)
         .message("Quiz attempt started successfully")
@@ -115,10 +116,14 @@ public class StudentQuizAttemptController {
    */
   @GetMapping("/quiz-attempts/active")
   public ApiResponse<GetQuizAttemptActiveResponse> getActiveAttemptByQuizId(
-      @RequestParam String quizId) {
+      @RequestParam String quizId,
+      @RequestParam(required = false) String allocationId,
+      @RequestParam(required = false) String roadmapVersionId) {
     String studentId = AuthenticationUtil.getUserIdFromToken();
 
-    GetQuizAttemptActiveResponse response = quizAttemptService.getActiveAttempt(quizId, studentId);
+    GetQuizAttemptActiveResponse response = roadmapVersionId == null || roadmapVersionId.isBlank()
+        ? quizAttemptService.getActiveAttempt(quizId, studentId, allocationId)
+        : quizAttemptService.getHistoricalActiveAttempt(quizId, studentId, allocationId, roadmapVersionId);
     return ApiResponse.<GetQuizAttemptActiveResponse>builder()
         .code(1000)
         .message("Active attempt check completed")
@@ -199,9 +204,10 @@ public class StudentQuizAttemptController {
    */
   @GetMapping("/quizzes/{quizId}/attempts/my")
   public ApiResponse<List<QuizAttemptSummaryResponse>> getMyAttemptsForQuiz(
-      @PathVariable String quizId) {
+      @PathVariable String quizId,
+      @RequestParam(required = false) String allocationId) {
     String studentId = AuthenticationUtil.getUserIdFromToken();
-    List<QuizAttemptSummaryResponse> result = quizAttemptService.getStudentAttemptsForQuiz(quizId, studentId);
+    List<QuizAttemptSummaryResponse> result = quizAttemptService.getStudentAttemptsForQuiz(quizId, studentId, allocationId);
     return ApiResponse.<List<QuizAttemptSummaryResponse>>builder()
         .code(1000)
         .message("Attempts retrieved successfully")
@@ -217,10 +223,11 @@ public class StudentQuizAttemptController {
    */
   @GetMapping("/quizzes/{quizId}/attempts/count")
   public ApiResponse<Map<String, Object>> getAttemptCount(
-      @PathVariable String quizId) {
+      @PathVariable String quizId,
+      @RequestParam(required = false) String allocationId) {
     String studentId = AuthenticationUtil.getUserIdFromToken();
 
-    int count = quizAttemptService.getAttemptCount(quizId, studentId);
+    int count = quizAttemptService.getAttemptCount(quizId, studentId, allocationId);
     return ApiResponse.<Map<String, Object>>builder()
         .code(1000)
         .message("Attempt count retrieved successfully")

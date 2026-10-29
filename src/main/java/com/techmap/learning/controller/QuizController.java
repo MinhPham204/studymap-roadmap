@@ -2,6 +2,7 @@ package com.techmap.learning.controller;
 
 import com.techmap.learning.dto.ApiResponse;
 import com.techmap.learning.dto.request.CreateQuizRequest;
+import com.techmap.learning.dto.request.DuplicateContentRequest;
 import com.techmap.learning.dto.request.QuizFilterParams;
 import com.techmap.learning.dto.request.ToggleVisibilityRequest;
 import com.techmap.learning.dto.request.UpdateQuizRequest;
@@ -62,6 +63,15 @@ public class QuizController {
                                 .message("Quiz created successfully")
                                 .result(response)
                                 .build();
+        }
+
+        @PostMapping("/{quizId}/duplicate")
+        public ApiResponse<QuizDetailResponse> duplicateQuiz(@PathVariable String quizId,
+                        @Valid @RequestBody DuplicateContentRequest request) {
+                return ApiResponse.<QuizDetailResponse>builder().code(1000)
+                                .message("Quiz copied to a new draft asset")
+                                .result(quizService.duplicateQuiz(quizId, request,
+                                                AuthenticationUtil.getUserIdFromToken())).build();
         }
 
         /**

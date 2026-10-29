@@ -1,6 +1,7 @@
 package com.techmap.learning.controller;
 
 import com.techmap.learning.dto.request.assignment.CreateAssignmentRequest;
+import com.techmap.learning.dto.request.DuplicateContentRequest;
 import com.techmap.learning.dto.request.assignment.GradeSubmissionRequest;
 import com.techmap.learning.dto.request.assignment.UpdateAssignmentFileUrlRequest;
 import com.techmap.learning.dto.request.assignment.UpdateAssignmentRequest;
@@ -53,6 +54,14 @@ public class TeacherAssignmentController {
         .build();
   }
 
+  @Operation(summary = "Copy assignment into a new reusable draft asset")
+  @PostMapping("/assignment/{id}/duplicate")
+  public ApiResponse<AssignmentResponse> duplicateAssignment(@PathVariable String id,
+      @Valid @RequestBody DuplicateContentRequest request) {
+    return ApiResponse.<AssignmentResponse>builder().result(assignmentService.duplicateAssignment(id, request))
+        .message("Assignment copied to a new draft asset").build();
+  }
+
   @Operation(summary = "Update assignment metadata")
   @PutMapping("/assignment/{id}")
   public ApiResponse<AssignmentResponse> updateAssignment(
@@ -86,10 +95,11 @@ public class TeacherAssignmentController {
   @GetMapping("/assignment/my-assignments")
   public ApiResponse<PageResponse<AssignmentResponse>> getMyAssignments(
       @RequestParam(value = "roadmapId", required = false) String roadmapId,
+      @RequestParam(value = "allocationId", required = false) String allocationId,
       @RequestParam(value = "page", defaultValue = "1") int page,
       @RequestParam(value = "size", defaultValue = "10") int size) {
     return ApiResponse.<PageResponse<AssignmentResponse>>builder()
-        .result(assignmentService.getMyAssignments(roadmapId, page, size))
+        .result(assignmentService.getMyAssignments(roadmapId, page, size, allocationId))
         .build();
   }
 
