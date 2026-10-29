@@ -14,5 +14,6 @@ public interface IAssignmentSubmissionService {
     AssignmentSubmissionResponse gradeSubmission(String assignmentId, String subId, GradeSubmissionRequest request);
 
     AssignmentSubmissionResponse getMySubmission(String assignmentId);
+    AssignmentSubmissionResponse getMySubmission(String assignmentId, String allocationId);
 }
 

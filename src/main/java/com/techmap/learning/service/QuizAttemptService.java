@@ -158,6 +158,9 @@ public interface QuizAttemptService {
    */
   Page<QuizAttemptSummaryResponse> getQuizAttempts(String quizId, String teacherId, Pageable pageable);
 
+  /** Get submitted attempts with answer details for teacher analytics. */
+  List<QuizAttemptResponse> getQuizResults(String quizId, String teacherId);
+
   /**
    * Get performance statistics for a quiz (teacher view).
    * <p>
@@ -213,6 +216,7 @@ public interface QuizAttemptService {
    * @return QuizAttemptStatusResponse with quiz, questions, and attempt metadata
    */
   QuizAttemptStatusResponse startAttemptWithQuestions(String quizId, String studentId, String studentName);
+  QuizAttemptStatusResponse startAttemptWithQuestions(String quizId, String studentId, String studentName, String allocationId);
 
   /**
    * Auto-save attempt progress (answers, flagged questions).
@@ -242,6 +246,12 @@ public interface QuizAttemptService {
    * @return attempt count
    */
   int getAttemptCount(String quizId, String studentId);
+  int getAttemptCount(String quizId, String studentId, String allocationId);
+
+  GetQuizAttemptActiveResponse getActiveAttempt(String quizId, String studentId, String allocationId);
+  GetQuizAttemptActiveResponse getHistoricalActiveAttempt(String quizId, String studentId, String allocationId, String roadmapVersionId);
+
+  List<QuizAttemptSummaryResponse> getStudentAttemptsForQuiz(String quizId, String studentId, String allocationId);
 
   /**
    * Get the full attempt status including quiz info, student-safe questions,

@@ -11,4 +11,5 @@ public class NodeTrackingUpdateRequest {
     private String nodeId;
     @NotNull
     private ENodeStatus status;
+    private String allocationId;
 }

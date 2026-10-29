@@ -12,6 +12,8 @@ import java.util.List;
 @FieldDefaults(level = AccessLevel.PRIVATE)
 public class RoadmapTrackingProgressResponse {
     String roadmapId;
+    String allocationId;
+    String roadmapVersionId;
     List<NodeTrackingResponse> nodeTrackingStatus;
 }
 

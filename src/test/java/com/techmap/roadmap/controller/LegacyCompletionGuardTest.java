@@ -39,6 +39,7 @@ class LegacyCompletionGuardTest {
             JwtAuthenticationEntryPoint.class, GlobalExceptionHandler.class})
     static class Config {
         @Bean RoadmapUserNodeStatusRepository repository() { return mock(RoadmapUserNodeStatusRepository.class); }
+        @Bean com.techmap.classes.ClassRoadmapAllocationService allocations() { return mock(com.techmap.classes.ClassRoadmapAllocationService.class); }
         @Bean RoadmapMapper mapper() { return mock(RoadmapMapper.class); }
         @Bean com.fasterxml.jackson.databind.ObjectMapper objectMapper() { return new com.fasterxml.jackson.databind.ObjectMapper().findAndRegisterModules(); }
     }
@@ -112,15 +113,15 @@ class LegacyCompletionGuardTest {
         assertThat(captured.getAllValues()).allSatisfy(p -> assertThat(p.getUserId()).isEqualTo("caller"));
     }
     @Test void progressReadsRemainAvailableWithoutWrites() throws Exception {
-        when(repository.findAllByUserIdAndRoadmapId("caller", "r1")).thenReturn(List.of());
+        when(repository.findAllByUserIdAndRoadmapIdAndAllocationIdIsNull("caller", "r1")).thenReturn(List.of());
         mvc.perform(get(BASE + "/r1").with(as("STUDENT"))).andExpect(status().isOk())
                 .andExpect(jsonPath("$.result.roadmapId").value("r1"));
-        verify(repository).findAllByUserIdAndRoadmapId("caller", "r1");
+        verify(repository).findAllByUserIdAndRoadmapIdAndAllocationIdIsNull("caller", "r1");
         verifyNoMoreInteractions(repository);
     }
     @Test void resetStillSetsExistingRecordsToPending() throws Exception {
         var record = NodeProgressTracking.builder().userId("caller").roadmapId("r1").nodeId("n1").trackingStatus(ENodeStatus.DONE).build();
-        when(repository.findAllByUserIdAndRoadmapId("caller", "r1")).thenReturn(List.of(record));
+        when(repository.findAllByUserIdAndRoadmapIdAndAllocationIdIsNull("caller", "r1")).thenReturn(List.of(record));
         mvc.perform(post(BASE + "/reset/r1").with(as("STUDENT"))).andExpect(status().isOk())
                 .andExpect(jsonPath("$.result").value(true));
         assertThat(record.getTrackingStatus()).isEqualTo(ENodeStatus.PENDING);

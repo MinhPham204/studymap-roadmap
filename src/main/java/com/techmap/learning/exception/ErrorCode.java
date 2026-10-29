@@ -90,6 +90,7 @@ public enum ErrorCode {
     // Certificate related errors
     CERTIFICATE_NOT_FOUND(3601, "Certificate not found", HttpStatus.NOT_FOUND),
     CERTIFICATE_NOT_EARNED(3602, "Certificate has not been earned yet", HttpStatus.BAD_REQUEST),
+    LEARNING_ASSET_IMMUTABLE(3620, "This learning asset is attached to Published content or a class allocation. Duplicate it to make changes.", HttpStatus.CONFLICT),
     ;
 
     ErrorCode(int code, String message, HttpStatusCode statusCode) {
