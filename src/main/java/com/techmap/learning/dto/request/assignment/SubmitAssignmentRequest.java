@@ -17,6 +17,8 @@ public class SubmitAssignmentRequest {
 
   List<String> fileIds;
 
+  String allocationId;
+
   @AssertTrue(message = "At least one of textContent or fileIds must be provided")
   public boolean isAtLeastOnePresent() {
     return (textContent != null && !textContent.isBlank())

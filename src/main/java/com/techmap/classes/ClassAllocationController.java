@@ -10,7 +10,7 @@ import java.util.List;
 import static com.techmap.classes.AllocationDtos.*;
 
 @RestController
-@RequestMapping("/api/classes/{classId}/allocations")
+@RequestMapping("/api/classes/{classId}/legacy-allocations")
 @RequiredArgsConstructor
 @PreAuthorize("hasAnyRole('TEACHER', 'STUDENT')")
 public class ClassAllocationController {

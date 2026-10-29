@@ -6,6 +6,7 @@ import com.techmap.learning.controller.QuizAttemptController;
 import com.techmap.learning.controller.QuizController;
 import com.techmap.learning.controller.StudentQuizAttemptController;
 import com.techmap.learning.controller.StudentQuizController;
+import com.techmap.learning.controller.FlashcardTeacherController;
 import com.techmap.learning.dto.ApiResponse;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
@@ -23,7 +24,8 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
         QuestionController.class,
         QuizAttemptController.class,
         StudentQuizController.class,
-        StudentQuizAttemptController.class
+        StudentQuizAttemptController.class,
+        FlashcardTeacherController.class
 })
 @Slf4j
 public class GlobalExceptionHandler {

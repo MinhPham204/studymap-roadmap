@@ -1,0 +1,191 @@
+package com.techmap.classes;
+
+import com.techmap.learning.entity.Assignment;
+import com.techmap.learning.entity.Quiz;
+import com.techmap.learning.entity.FlashcardSet;
+import com.techmap.roadmap.entity.RoadmapActivityAttachment;
+import com.techmap.roadmap.entity.RoadmapPublishedCurrent;
+import com.techmap.roadmap.service.impl.RoadmapVersionService;
+import com.techmap.shared.exception.AppException;
+import com.techmap.shared.exception.ErrorCode;
+import lombok.RequiredArgsConstructor;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Criteria;
+import org.springframework.data.mongodb.core.query.Query;
+import org.springframework.stereotype.Service;
+
+import java.time.Instant;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.Objects;
+import java.util.UUID;
+import org.springframework.data.mongodb.core.FindAndModifyOptions;
+import org.springframework.data.mongodb.core.query.Update;
+
+@Service
+@RequiredArgsConstructor
+public class ClassActivityPlacementService {
+    private final MongoTemplate mongo;
+    private final ClassRoadmapAllocationService allocations;
+    private final RoadmapVersionService versions;
+
+    public ClassActivityPlacement place(String classId, String allocationId,
+            ClassActivityPlacementRequest request, String teacherId) {
+        ClassRoadmapAllocation allocation = allocations.requireTeacherAllocation(allocationId, teacherId);
+        if (!Objects.equals(classId, allocation.getClassId())) throw new AppException(ErrorCode.CANNOT_ACCESS_RESOURCE);
+        if (request.assetType() == RoadmapActivityAttachment.AssetType.FLASHCARD)
+            throw new AppException(ErrorCode.METHOD_ARGUMENT_NOT_VALID);
+        var published = versions.getCurrent(allocation.getRoadmapId());
+        if (request.scope() == RoadmapActivityAttachment.Scope.NODE
+                && (request.nodeId() == null || published.nodes() == null || published.nodes().stream()
+                .noneMatch(node -> Objects.equals(node.getNodeId(), request.nodeId())))) {
+            throw new AppException(ErrorCode.METHOD_ARGUMENT_NOT_VALID);
+        }
+        if (request.scope() == RoadmapActivityAttachment.Scope.ROADMAP && request.nodeId() != null) {
+            throw new AppException(ErrorCode.METHOD_ARGUMENT_NOT_VALID);
+        }
+        assertOwnedSupportedAsset(request.assetType(), request.assetId(), teacherId);
+        ClassActivityPlacement placement = ClassActivityPlacement.builder().allocationId(allocationId)
+                .logicalActivityId(UUID.randomUUID().toString())
+                .roadmapId(allocation.getRoadmapId()).scope(request.scope())
+                .nodeId(request.scope() == RoadmapActivityAttachment.Scope.NODE ? request.nodeId() : null)
+                .assetType(request.assetType()).assetId(request.assetId())
+                .position(request.position() == null ? 0 : request.position()).createdBy(teacherId)
+                .createdAt(Instant.now()).updatedAt(Instant.now()).active(true).events(List.of()).build();
+        return mongo.save(placement);
+    }
+
+    public ClassActivityPlacement replaceAsset(String classId, String allocationId, String placementId,
+            PatchClassActivityPlacementRequest request, String teacherId) {
+        ClassRoadmapAllocation allocation = allocations.requireTeacherAllocation(allocationId, teacherId);
+        if (!Objects.equals(classId, allocation.getClassId())) throw new AppException(ErrorCode.CANNOT_ACCESS_RESOURCE);
+        Query placementQuery = Query.query(Criteria.where("_id").is(placementId)
+                .and("allocationId").is(allocationId).and("active").is(true));
+        ClassActivityPlacement current = mongo.findOne(placementQuery, ClassActivityPlacement.class);
+        if (current == null) throw new AppException(ErrorCode.CANNOT_ACCESS_RESOURCE);
+        if (current.getEvents() != null && current.getEvents().stream()
+                .anyMatch(event -> Objects.equals(event.getRequestId(), request.requestId()))) return current;
+        if (!Objects.equals(current.getAssetId(), request.expectedAssetId())) throw new AppException(ErrorCode.DRAFT_PUBLISHED_CONFLICT);
+        var published = versions.getCurrent(allocation.getRoadmapId());
+        if (current.getScope() == RoadmapActivityAttachment.Scope.NODE
+                && (published.nodes() == null || published.nodes().stream()
+                .noneMatch(node -> Objects.equals(node.getNodeId(), current.getNodeId())))) {
+            throw new AppException(ErrorCode.METHOD_ARGUMENT_NOT_VALID);
+        }
+        assertOwnedSupportedAsset(current.getAssetType(), request.newAssetId(), teacherId);
+        Instant now = Instant.now();
+        var event = ClassActivityPlacement.ChangeEvent.builder().requestId(request.requestId())
+                .eventType("PLACEMENT_ASSET_REPLACED").oldAssetId(current.getAssetId())
+                .newAssetId(request.newAssetId()).actorId(teacherId).createdAt(now).deliveryStatus("PENDING").build();
+        Update update = new Update().set("assetId", request.newAssetId()).set("updatedAt", now)
+                .push("events", event);
+        ClassActivityPlacement saved = mongo.findAndModify(Query.query(Criteria.where("_id").is(placementId)
+                        .and("allocationId").is(allocationId).and("assetId").is(request.expectedAssetId())
+                        .and("active").is(true)), update, FindAndModifyOptions.options().returnNew(true),
+                ClassActivityPlacement.class);
+        if (saved == null) throw new AppException(ErrorCode.DRAFT_PUBLISHED_CONFLICT);
+        return saved;
+    }
+
+    public ClassActivityPlacement overridePublishedActivity(String classId, String allocationId,
+            String logicalActivityId, OverridePublishedActivityRequest request, String teacherId) {
+        ClassRoadmapAllocation allocation = allocations.requireTeacherAllocation(allocationId, teacherId);
+        if (!Objects.equals(classId, allocation.getClassId())) throw new AppException(ErrorCode.CANNOT_ACCESS_RESOURCE);
+        if (request.assetType() == RoadmapActivityAttachment.AssetType.FLASHCARD)
+            throw new AppException(ErrorCode.METHOD_ARGUMENT_NOT_VALID);
+        var published = versions.getCurrent(allocation.getRoadmapId());
+        RoadmapActivityAttachment shared = published.attachments() == null ? null : published.attachments().stream()
+                .filter(item -> Objects.equals(logicalActivityId, item.getLogicalActivityId()))
+                .findFirst().orElse(null);
+        if (shared == null || shared.getAssetType() != request.assetType()
+                || !Objects.equals(shared.getAssetId(), request.expectedAssetId())) {
+            throw new AppException(ErrorCode.DRAFT_PUBLISHED_CONFLICT);
+        }
+        if (shared.getScope() == RoadmapActivityAttachment.Scope.NODE && (published.nodes() == null
+                || published.nodes().stream().noneMatch(node -> Objects.equals(shared.getNodeId(), node.getNodeId())))) {
+            throw new AppException(ErrorCode.METHOD_ARGUMENT_NOT_VALID);
+        }
+        assertOwnedSupportedAsset(request.assetType(), request.newAssetId(), teacherId);
+        Instant now = Instant.now();
+        Query existingQuery = Query.query(Criteria.where("allocationId").is(allocationId)
+                .and("logicalActivityId").is(logicalActivityId).and("overridesSharedActivity").is(true)
+                .and("active").is(true));
+        ClassActivityPlacement existing = mongo.findOne(existingQuery, ClassActivityPlacement.class);
+        if (existing != null) {
+            if (existing.getEvents() != null && existing.getEvents().stream()
+                    .anyMatch(event -> Objects.equals(event.getRequestId(), request.requestId()))) return existing;
+            if (!Objects.equals(existing.getAssetId(), request.expectedAssetId()))
+                throw new AppException(ErrorCode.DRAFT_PUBLISHED_CONFLICT);
+            var event = ClassActivityPlacement.ChangeEvent.builder().requestId(request.requestId())
+                    .eventType("SHARED_ACTIVITY_OVERRIDDEN").oldAssetId(existing.getAssetId())
+                    .newAssetId(request.newAssetId()).actorId(teacherId).createdAt(now).deliveryStatus("PENDING").build();
+            ClassActivityPlacement saved = mongo.findAndModify(Query.query(Criteria.where("_id").is(existing.getId())
+                            .and("assetId").is(request.expectedAssetId()).and("active").is(true)),
+                    new Update().set("assetId", request.newAssetId()).set("updatedAt", now).push("events", event),
+                    FindAndModifyOptions.options().returnNew(true), ClassActivityPlacement.class);
+            if (saved == null) throw new AppException(ErrorCode.DRAFT_PUBLISHED_CONFLICT);
+            return saved;
+        }
+        var event = ClassActivityPlacement.ChangeEvent.builder().requestId(request.requestId())
+                .eventType("SHARED_ACTIVITY_OVERRIDDEN").oldAssetId(request.expectedAssetId())
+                .newAssetId(request.newAssetId()).actorId(teacherId).createdAt(now).deliveryStatus("PENDING").build();
+        ClassActivityPlacement override = ClassActivityPlacement.builder().allocationId(allocationId)
+                // Mongo's _id index makes the first override atomic even when two first-write requests race.
+                .id(overrideId(allocationId, logicalActivityId))
+                .logicalActivityId(logicalActivityId).overridesSharedActivity(true).roadmapId(allocation.getRoadmapId())
+                .scope(shared.getScope()).nodeId(shared.getNodeId()).assetType(shared.getAssetType())
+                .assetId(request.newAssetId()).position(shared.getPosition()).createdBy(teacherId)
+                .createdAt(now).updatedAt(now).active(true).events(new java.util.ArrayList<>(List.of(event))).build();
+        try { return mongo.insert(override); }
+        catch (org.springframework.dao.DuplicateKeyException race) {
+            throw new AppException(ErrorCode.DRAFT_PUBLISHED_CONFLICT);
+        }
+    }
+
+    public List<ClassActivityPlacement> listForTeacher(String classId, String allocationId, String teacherId) {
+        ClassRoadmapAllocation allocation = allocations.requireTeacherAllocation(allocationId, teacherId);
+        if (!Objects.equals(classId, allocation.getClassId())) throw new AppException(ErrorCode.CANNOT_ACCESS_RESOURCE);
+        return applyPublishedResolutions(mongo.find(Query.query(Criteria.where("allocationId").is(allocationId).and("active").is(true)),
+                ClassActivityPlacement.class), allocation.getRoadmapId(), allocationId);
+    }
+
+    public List<ClassActivityPlacement> listForLearner(String classId, String allocationId, String studentId) {
+        ClassRoadmapAllocation allocation = allocations.requireLearnerAllocation(allocationId, studentId);
+        if (!Objects.equals(classId, allocation.getClassId())) throw new AppException(ErrorCode.CANNOT_ACCESS_RESOURCE);
+        return applyPublishedResolutions(mongo.find(Query.query(Criteria.where("allocationId").is(allocationId).and("active").is(true)),
+                ClassActivityPlacement.class), allocation.getRoadmapId(), allocationId);
+    }
+
+    private List<ClassActivityPlacement> applyPublishedResolutions(List<ClassActivityPlacement> placements,
+            String roadmapId, String allocationId) {
+        RoadmapPublishedCurrent current = mongo.findById(roadmapId, RoadmapPublishedCurrent.class);
+        if (current == null || current.getPlacementResolutions() == null || current.getPlacementResolutions().isEmpty()) return placements;
+        var byPlacement = current.getPlacementResolutions().stream().filter(r -> Objects.equals(allocationId, r.getAllocationId()))
+                .collect(java.util.stream.Collectors.toMap(RoadmapPublishedCurrent.PlacementResolution::getPlacementId, r -> r, (a, b) -> b));
+        return placements.stream().map(placement -> {
+            var resolution = byPlacement.get(placement.getId());
+            if (resolution == null) return placement;
+            if ("HIDE".equals(resolution.getAction())) return null;
+            if ("MOVE_TO_ROADMAP".equals(resolution.getAction())) {
+                placement.setScope(RoadmapActivityAttachment.Scope.ROADMAP); placement.setNodeId(null);
+            } else if ("MOVE_TO_NODE".equals(resolution.getAction())) {
+                placement.setScope(RoadmapActivityAttachment.Scope.NODE); placement.setNodeId(resolution.getTargetNodeId());
+            }
+            return placement;
+        }).filter(Objects::nonNull).toList();
+    }
+
+    private void assertOwnedSupportedAsset(RoadmapActivityAttachment.AssetType type, String assetId, String userId) {
+        boolean owned = switch (type) {
+            case QUIZ -> { Quiz asset = mongo.findById(assetId, Quiz.class); yield asset != null && Objects.equals(userId, asset.getTeacherId()); }
+            case ASSIGNMENT -> { Assignment asset = mongo.findById(assetId, Assignment.class); yield asset != null && Objects.equals(userId, asset.getTeacherId()); }
+            case FLASHCARD -> { FlashcardSet asset = mongo.findById(assetId, FlashcardSet.class); yield asset != null && Objects.equals(userId, asset.getTeacherId()); }
+        };
+        if (!owned) throw new AppException(ErrorCode.CANNOT_ACCESS_RESOURCE);
+    }
+
+    private String overrideId(String allocationId, String logicalActivityId) {
+        return UUID.nameUUIDFromBytes((allocationId + "\u0000" + logicalActivityId)
+                .getBytes(StandardCharsets.UTF_8)).toString();
+    }
+}

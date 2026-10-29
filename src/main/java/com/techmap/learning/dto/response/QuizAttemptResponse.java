@@ -31,6 +31,10 @@ public class QuizAttemptResponse {
   String studentId;
   String studentName;
   String quizId;
+  String allocationId;
+  String roadmapVersionId;
+  String logicalActivityId;
+  String placementId;
   String quizTitle;
   BigDecimal score;
   String completionTime; // Formatted: "8:30"

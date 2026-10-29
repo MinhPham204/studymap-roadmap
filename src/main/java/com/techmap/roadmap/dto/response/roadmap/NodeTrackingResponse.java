@@ -14,4 +14,6 @@ public class NodeTrackingResponse
 {
     String nodeId;
     ENodeStatus trackingStatus;
+    String allocationId;
+    String roadmapVersionId;
 }

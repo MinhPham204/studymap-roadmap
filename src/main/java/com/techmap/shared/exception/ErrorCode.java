@@ -50,13 +50,18 @@ public enum ErrorCode {
     CLASS_ANNOUNCEMENT_NOT_FOUND(1035, "Class announcement not found", HttpStatus.NOT_FOUND),
     BULK_COMPLETION_RETIRED(1036, "Bulk completion is no longer supported. Completion requires learning evidence.", HttpStatus.GONE),
     COMPLETION_EVIDENCE_REQUIRED(1037, "Completion is calculated from learning requirements and cannot be set manually.", HttpStatus.FORBIDDEN),
-    PUBLISHED_VERSION_NOT_FOUND(1038, "Published version not found", HttpStatus.NOT_FOUND),
-    ALLOCATION_NOT_FOUND(1039, "Allocation not found", HttpStatus.NOT_FOUND),
-    ALLOCATION_NOT_STARTED(1040, "Allocation has not started", HttpStatus.FORBIDDEN),
-    ALLOCATION_CONFLICT(1041, "Allocation changed; reload before saving", HttpStatus.CONFLICT),
-    STUDY_PLAN_REQUIRED(1042, "Teacher must configure learning activities first", HttpStatus.CONFLICT),
-    READING_TIME_REQUIRED(1043, "Read for at least 30 active seconds before confirming", HttpStatus.FORBIDDEN),
-    VIDEO_COVERAGE_REQUIRED(1044, "Watch at least two thirds of each related video before starting the quiz", HttpStatus.FORBIDDEN);
+    DRAFT_CHECKPOINT_NOT_CONFIRMED(1038, "Draft checkpoint was not confirmed as persisted. Publish was not created.", HttpStatus.CONFLICT),
+    ROADMAP_VERSION_NOT_FOUND(1039, "Published roadmap version was not found.", HttpStatus.NOT_FOUND),
+    DRAFT_PUBLISHED_CONFLICT(1040, "The current Published roadmap changed after this Draft was based on it. Review the changes before publishing.", HttpStatus.CONFLICT),
+    PLACEMENT_RECONCILIATION_REQUIRED(1041, "Resolve class-only activities on nodes removed from this Draft before publishing.", HttpStatus.CONFLICT),
+    LEARNING_ASSET_IMMUTABLE(1041, "This learning asset is attached to Published content or a class allocation. Duplicate it to make changes.", HttpStatus.CONFLICT),
+    PUBLISHED_VERSION_NOT_FOUND(1058, "Published version not found", HttpStatus.NOT_FOUND),
+    ALLOCATION_NOT_FOUND(1059, "Allocation not found", HttpStatus.NOT_FOUND),
+    ALLOCATION_NOT_STARTED(1060, "Allocation has not started", HttpStatus.FORBIDDEN),
+    ALLOCATION_CONFLICT(1061, "Allocation changed; reload before saving", HttpStatus.CONFLICT),
+    STUDY_PLAN_REQUIRED(1062, "Teacher must configure learning activities first", HttpStatus.CONFLICT),
+    READING_TIME_REQUIRED(1063, "Read for at least 30 active seconds before confirming", HttpStatus.FORBIDDEN),
+    VIDEO_COVERAGE_REQUIRED(1064, "Watch at least two thirds of each related video before starting the quiz", HttpStatus.FORBIDDEN);
 
     ErrorCode(int code, String message, HttpStatusCode statusCode) {
         this.code = code;

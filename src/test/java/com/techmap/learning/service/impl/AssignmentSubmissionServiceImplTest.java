@@ -7,13 +7,20 @@ import com.techmap.learning.dto.response.assignment.AssignmentSubmissionFileResp
 import com.techmap.learning.dto.response.assignment.AssignmentSubmissionResponse;
 import com.techmap.learning.entity.Assignment;
 import com.techmap.learning.entity.AssignmentSubmission;
+import com.techmap.learning.entity.LearningRedoRequirement;
 import com.techmap.learning.enums.EAssignmentType;
+import com.techmap.classes.ClassRoadmapAllocation;
+import com.techmap.classes.ClassRoadmapAllocationService;
+import com.techmap.classes.ClassActivityPlacement;
 import com.techmap.learning.enums.ESubmissionStatus;
 import com.techmap.learning.mapper.AssignmentSubmissionMapper;
+import com.techmap.learning.service.LearningRedoRequirementService;
 import com.techmap.learning.repository.impl.AssignmentRepository;
 import com.techmap.learning.repository.impl.AssignmentSubmissionRepository;
 import com.techmap.roadmap.entity.RoadMap;
 import com.techmap.roadmap.entity.RoadMapAccessPermission;
+import com.techmap.roadmap.entity.RoadmapActivityAttachment;
+import com.techmap.roadmap.entity.RoadmapPublishedCurrent;
 import com.techmap.roadmap.enums.ERoadMapPermission;
 import com.techmap.roadmap.grpc.client.IProfileGrpcClient;
 import com.techmap.roadmap.grpc.client.IStorageGrpcClient;
@@ -29,6 +36,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
@@ -65,6 +73,15 @@ class AssignmentSubmissionServiceImplTest {
     @Mock
     private IProfileGrpcClient profileGrpcClient;
 
+    @Mock
+    private ClassRoadmapAllocationService allocations;
+
+    @Mock
+    private MongoTemplate mongoTemplate;
+
+    @Mock
+    private LearningRedoRequirementService redoRequirements;
+
     @InjectMocks
     private AssignmentSubmissionServiceImpl assignmentSubmissionService;
 
@@ -79,7 +96,10 @@ class AssignmentSubmissionServiceImplTest {
 
         Assignment assignment = Assignment.builder()
                 .roadmapId("roadmap-1")
+                .title("Reflection")
+                .description("Explain one idea")
                 .type(EAssignmentType.TEXT_SUBMISSION)
+                .fileUrl("https://storage.example/assignment.pdf")
                 .visible(true)
                 .build();
         assignment.setId("assignment-1");
@@ -102,8 +122,14 @@ class AssignmentSubmissionServiceImplTest {
 
         when(assignmentRepository.findByIdAndIsDeletedFalse("assignment-1")).thenReturn(Optional.of(assignment));
         when(roadMapRepository.findByIdAndIsDeletedFalse("roadmap-1")).thenReturn(Optional.of(roadmap));
-        when(assignmentSubmissionRepository.findByAssignmentIdAndStudentId("assignment-1", "student-1"))
-                .thenReturn(Optional.empty());
+        when(assignmentSubmissionRepository.findByAssignmentIdAndStudentIdOrderBySubmissionRoundDescSubmittedAtDesc("assignment-1", "student-1"))
+                .thenReturn(List.of());
+        when(mongoTemplate.findById("roadmap-1", RoadmapPublishedCurrent.class)).thenReturn(
+                RoadmapPublishedCurrent.builder().roadmapId("roadmap-1").attachments(List.of(
+                        RoadmapActivityAttachment.builder().logicalActivityId("activity-1")
+                                .assetType(RoadmapActivityAttachment.AssetType.ASSIGNMENT)
+                                .assetId("assignment-1").scope(RoadmapActivityAttachment.Scope.ROADMAP).build()))
+                        .build());
         when(assignmentSubmissionRepository.save(any(AssignmentSubmission.class))).thenAnswer(invocation -> {
             AssignmentSubmission saved = invocation.getArgument(0);
             saved.setId("submission-1");
@@ -125,6 +151,12 @@ class AssignmentSubmissionServiceImplTest {
 
         AssignmentSubmission saved = captor.getValue();
         assertThat(saved.getAssignmentId()).isEqualTo("assignment-1");
+        assertThat(saved.getAssetId()).isEqualTo("assignment-1");
+        assertThat(saved.getLogicalActivityId()).isEqualTo("activity-1");
+        assertThat(saved.getAssignmentTitleSnapshot()).isEqualTo("Reflection");
+        assertThat(saved.getAssignmentDescriptionSnapshot()).isEqualTo("Explain one idea");
+        assertThat(saved.getAssignmentTypeSnapshot()).isEqualTo(EAssignmentType.TEXT_SUBMISSION.name());
+        assertThat(saved.getAssignmentFileUrlSnapshot()).isEqualTo("https://storage.example/assignment.pdf");
         assertThat(saved.getRoadmapId()).isEqualTo("roadmap-1");
         assertThat(saved.getStudentId()).isEqualTo("student-1");
         assertThat(saved.getStudentName()).isEqualTo("Student One");
@@ -135,6 +167,49 @@ class AssignmentSubmissionServiceImplTest {
         assertThat(result.getStudentProfile()).isNotNull();
         assertThat(result.getStudentProfile().getAvatarUrl()).isEqualTo("https://cdn.example/avatar-student-1.png");
         assertThat(result.getStatus()).isEqualTo(ESubmissionStatus.PENDING);
+    }
+
+    @Test
+    void submitWithRedoRequirementCreatesNewRoundWithoutChangingOldSubmission() {
+        authenticate("student-1", "Student One", "ROLE_STUDENT");
+        Assignment assignment = Assignment.builder().roadmapId("roadmap-1").allocationId("allocation-1")
+                .title("Updated work").description("New instructions").type(EAssignmentType.TEXT_SUBMISSION)
+                .visible(true).build();
+        assignment.setId("assignment-1");
+        ClassRoadmapAllocation allocation = new ClassRoadmapAllocation();
+        allocation.setId("allocation-1"); allocation.setRoadmapId("roadmap-1"); allocation.setRoadmapVersionId("current-v2");
+        ClassActivityPlacement placement = ClassActivityPlacement.builder().id("placement-1")
+                .logicalActivityId("activity-1").allocationId("allocation-1").assetId("assignment-1")
+                .assetType(RoadmapActivityAttachment.AssetType.ASSIGNMENT).active(true).build();
+        AssignmentSubmission old = AssignmentSubmission.builder().assignmentId("assignment-1").studentId("student-1")
+                .submissionRound(1).textContent("Original answer").submittedAt(new java.util.Date()).build();
+        old.setId("submission-old");
+        LearningRedoRequirement requirement = LearningRedoRequirement.builder().id("redo-1").build();
+        when(assignmentRepository.findByIdAndIsDeletedFalse("assignment-1")).thenReturn(Optional.of(assignment));
+        when(allocations.requireLearnerAllocationForRoadmap("allocation-1", "roadmap-1", "student-1")).thenReturn(allocation);
+        when(mongoTemplate.findOne(any(org.springframework.data.mongodb.core.query.Query.class), org.mockito.ArgumentMatchers.eq(ClassActivityPlacement.class)))
+                .thenReturn(placement);
+        when(redoRequirements.pending("allocation-1", "activity-1", "assignment-1", "student-1")).thenReturn(requirement);
+        when(assignmentSubmissionRepository.findByAssignmentIdAndStudentIdOrderBySubmissionRoundDescSubmittedAtDesc("assignment-1", "student-1"))
+                .thenReturn(List.of(old));
+        when(assignmentSubmissionRepository.save(any(AssignmentSubmission.class))).thenAnswer(invocation -> {
+            AssignmentSubmission saved = invocation.getArgument(0); saved.setId("submission-redo"); return saved;
+        });
+        when(assignmentSubmissionMapper.toAssignmentSubmissionResponse(any(AssignmentSubmission.class)))
+                .thenReturn(AssignmentSubmissionResponse.builder().build());
+        when(profileGrpcClient.getUserProfiles(List.of("student-1"))).thenReturn(java.util.Map.of());
+
+        assignmentSubmissionService.submit("assignment-1",
+                SubmitAssignmentRequest.builder().textContent("Revised answer").build());
+
+        ArgumentCaptor<AssignmentSubmission> captor = ArgumentCaptor.forClass(AssignmentSubmission.class);
+        verify(assignmentSubmissionRepository).save(captor.capture());
+        assertThat(captor.getValue().getSubmissionRound()).isEqualTo(2);
+        assertThat(captor.getValue().getRedoRequirementId()).isEqualTo("redo-1");
+        assertThat(captor.getValue().getTextContent()).isEqualTo("Revised answer");
+        assertThat(old.getSubmissionRound()).isEqualTo(1);
+        assertThat(old.getTextContent()).isEqualTo("Original answer");
+        verify(redoRequirements).complete("redo-1", "submission-redo");
     }
 
     @Test
@@ -171,8 +246,8 @@ class AssignmentSubmissionServiceImplTest {
 
         when(assignmentRepository.findByIdAndIsDeletedFalse("assignment-1")).thenReturn(Optional.of(assignment));
         when(roadMapRepository.findByIdAndIsDeletedFalse("roadmap-1")).thenReturn(Optional.of(roadmap));
-        when(assignmentSubmissionRepository.findByAssignmentIdAndStudentId("assignment-1", "student-1"))
-                .thenReturn(Optional.of(submission));
+        when(assignmentSubmissionRepository.findByAssignmentIdAndStudentIdOrderBySubmissionRoundDescSubmittedAtDesc("assignment-1", "student-1"))
+                .thenReturn(List.of(submission));
         when(assignmentSubmissionMapper.toAssignmentSubmissionResponse(submission)).thenReturn(mappedResponse);
         when(storageGrpcClient.getFilesByIds(List.of("file-1", "missing-file"))).thenReturn(List.of(
                 AssignmentSubmissionFileResponse.builder()
@@ -230,8 +305,8 @@ class AssignmentSubmissionServiceImplTest {
 
         when(assignmentRepository.findByIdAndIsDeletedFalse("assignment-1")).thenReturn(Optional.of(assignment));
         when(roadMapRepository.findByIdAndIsDeletedFalse("roadmap-1")).thenReturn(Optional.of(roadmap));
-        when(assignmentSubmissionRepository.findByAssignmentIdAndStudentId("assignment-1", "student-1"))
-                .thenReturn(Optional.of(submission));
+        when(assignmentSubmissionRepository.findByAssignmentIdAndStudentIdOrderBySubmissionRoundDescSubmittedAtDesc("assignment-1", "student-1"))
+                .thenReturn(List.of(submission));
         when(assignmentSubmissionMapper.toAssignmentSubmissionResponse(submission)).thenReturn(mappedResponse);
         when(storageGrpcClient.getFilesByIds(List.of("file-1"))).thenReturn(List.of());
         when(profileGrpcClient.getUserProfiles(List.of("student-1"))).thenReturn(java.util.Collections.emptyMap());
@@ -285,8 +360,8 @@ class AssignmentSubmissionServiceImplTest {
 
         when(assignmentRepository.findByIdAndIsDeletedFalse("assignment-1")).thenReturn(Optional.of(assignment));
         when(roadMapRepository.findByIdAndIsDeletedFalse("roadmap-1")).thenReturn(Optional.of(roadmap));
-        when(assignmentSubmissionRepository.findByAssignmentIdAndStudentId("assignment-1", "student-1"))
-                .thenReturn(Optional.of(new AssignmentSubmission()));
+        when(assignmentSubmissionRepository.findByAssignmentIdAndStudentIdOrderBySubmissionRoundDescSubmittedAtDesc("assignment-1", "student-1"))
+                .thenReturn(List.of(new AssignmentSubmission()));
 
         assertThatThrownBy(() -> assignmentSubmissionService.submit(
                 "assignment-1",
@@ -294,6 +369,73 @@ class AssignmentSubmissionServiceImplTest {
                 .isInstanceOfSatisfying(AppException.class,
                         exception -> assertThat(exception.getErrorCode())
                                 .isEqualTo(ErrorCode.ASSIGNMENT_SUBMISSION_DUPLICATE));
+        verify(assignmentSubmissionRepository, never()).save(any(AssignmentSubmission.class));
+    }
+
+    @Test
+    void canSubmitExistingUnfinishedWorkFromHistoricalVersionAfterSwitch() {
+        authenticate("student-1", "Student One", "ROLE_STUDENT");
+        Assignment assignment = Assignment.builder().roadmapId("roadmap-1").allocationId("allocation-1")
+                .roadmapVersionId("version-1").type(EAssignmentType.TEXT_SUBMISSION).visible(true).build();
+        assignment.setId("assignment-v1");
+        ClassRoadmapAllocation current = new ClassRoadmapAllocation();
+        current.setId("allocation-1"); current.setRoadmapId("roadmap-1"); current.setRoadmapVersionId("version-2");
+        AssignmentSubmission existing = AssignmentSubmission.builder().assignmentId("assignment-v1")
+                .studentId("student-1").studentName("Student One").allocationId("allocation-1")
+                .roadmapVersionId("version-1").textContent("saved before switch").fileIds(List.of()).build();
+        existing.setId("submission-v1");
+        when(assignmentRepository.findByIdAndIsDeletedFalse("assignment-v1")).thenReturn(Optional.of(assignment));
+        when(allocations.requireLearnerAllocationForRoadmap("allocation-1", "roadmap-1", "student-1")).thenReturn(current);
+        when(allocations.requireHistoricalLearnerVersion("allocation-1", "roadmap-1", "version-1", "student-1"))
+                .thenReturn(current);
+        when(assignmentSubmissionRepository.findByAssignmentIdAndStudentIdOrderBySubmissionRoundDescSubmittedAtDesc("assignment-v1", "student-1"))
+                .thenReturn(List.of(existing));
+        when(assignmentSubmissionRepository.save(any(AssignmentSubmission.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        when(assignmentSubmissionMapper.toAssignmentSubmissionResponse(any(AssignmentSubmission.class)))
+                .thenReturn(AssignmentSubmissionResponse.builder().assignmentId("assignment-v1").studentName("Student One").build());
+        when(profileGrpcClient.getUserProfiles(List.of("student-1"))).thenReturn(java.util.Map.of());
+
+        assignmentSubmissionService.submit("assignment-v1",
+                SubmitAssignmentRequest.builder().textContent("completed V1 response").build());
+
+        verify(assignmentSubmissionRepository).save(org.mockito.ArgumentMatchers.argThat(submission ->
+                "submission-v1".equals(submission.getId())
+                        && "version-1".equals(submission.getRoadmapVersionId())
+                        && "completed V1 response".equals(submission.getTextContent())));
+        verify(allocations).requireHistoricalLearnerVersion("allocation-1", "roadmap-1", "version-1", "student-1");
+    }
+
+    @Test
+    void historicalSubmitCannotCreateNewWorkOrResubmitCompletedWork() {
+        authenticate("student-1", "Student One", "ROLE_STUDENT");
+        Assignment assignment = Assignment.builder().roadmapId("roadmap-1").allocationId("allocation-1")
+                .roadmapVersionId("version-1").type(EAssignmentType.TEXT_SUBMISSION).visible(true).build();
+        assignment.setId("assignment-v1");
+        ClassRoadmapAllocation current = new ClassRoadmapAllocation();
+        current.setId("allocation-1"); current.setRoadmapId("roadmap-1"); current.setRoadmapVersionId("version-2");
+        when(assignmentRepository.findByIdAndIsDeletedFalse("assignment-v1")).thenReturn(Optional.of(assignment));
+        when(allocations.requireLearnerAllocationForRoadmap("allocation-1", "roadmap-1", "student-1")).thenReturn(current);
+        when(allocations.requireHistoricalLearnerVersion("allocation-1", "roadmap-1", "version-1", "student-1"))
+                .thenReturn(current);
+        when(assignmentSubmissionRepository.findByAssignmentIdAndStudentIdOrderBySubmissionRoundDescSubmittedAtDesc("assignment-v1", "student-1"))
+                .thenReturn(List.of());
+
+        assertThatThrownBy(() -> assignmentSubmissionService.submit("assignment-v1",
+                SubmitAssignmentRequest.builder().textContent("new work in old version").build()))
+                .isInstanceOfSatisfying(AppException.class,
+                        exception -> assertThat(exception.getErrorCode()).isEqualTo(ErrorCode.CANNOT_ACCESS_RESOURCE));
+        verify(assignmentSubmissionRepository, never()).save(any(AssignmentSubmission.class));
+
+        AssignmentSubmission submitted = AssignmentSubmission.builder().assignmentId("assignment-v1")
+                .studentId("student-1").allocationId("allocation-1").roadmapVersionId("version-1")
+                .submittedAt(new java.util.Date()).build();
+        submitted.setId("submission-v1");
+        when(assignmentSubmissionRepository.findByAssignmentIdAndStudentIdOrderBySubmissionRoundDescSubmittedAtDesc("assignment-v1", "student-1"))
+                .thenReturn(List.of(submitted));
+        assertThatThrownBy(() -> assignmentSubmissionService.submit("assignment-v1",
+                SubmitAssignmentRequest.builder().textContent("replace submitted work").build()))
+                .isInstanceOfSatisfying(AppException.class,
+                        exception -> assertThat(exception.getErrorCode()).isEqualTo(ErrorCode.CANNOT_ACCESS_RESOURCE));
         verify(assignmentSubmissionRepository, never()).save(any(AssignmentSubmission.class));
     }
 
@@ -360,6 +502,7 @@ class AssignmentSubmissionServiceImplTest {
                 .teacherId("teacher-1")
                 .type(EAssignmentType.TEXT_SUBMISSION)
                 .visible(true)
+                .endDate(new java.util.Date(System.currentTimeMillis() - 60_000))
                 .build();
         assignment.setId("assignment-1");
 

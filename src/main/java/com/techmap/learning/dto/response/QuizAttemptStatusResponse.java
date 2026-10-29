@@ -26,6 +26,10 @@ public class QuizAttemptStatusResponse {
   String attemptId;
   Integer attemptNumber;
   String attemptStatus; // "IN_PROGRESS", "SUBMITTED", "EXPIRED"
+  String allocationId;
+  String roadmapVersionId;
+  String logicalActivityId;
+  String placementId;
 
   QuizAvailableResponse quiz;
   List<QuestionAttemptResponse> questions;

@@ -12,6 +12,11 @@ import com.techmap.learning.repository.impl.AssignmentRepository;
 import com.techmap.learning.repository.impl.AssignmentSubmissionRepository;
 import com.memap.grpc.profile.UserProfileData;
 import com.techmap.learning.service.IAssignmentSubmissionService;
+import com.techmap.learning.service.LearningRedoRequirementService;
+import com.techmap.classes.ClassRoadmapAllocationService;
+import com.techmap.classes.ClassActivityPlacement;
+import com.techmap.roadmap.entity.RoadmapActivityAttachment;
+import com.techmap.roadmap.entity.RoadmapPublishedCurrent;
 import com.techmap.roadmap.dto.response.PageResponse;
 import com.techmap.roadmap.dto.response.interaction.UserProfileInfo;
 import com.techmap.roadmap.entity.RoadMap;
@@ -31,6 +36,9 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Criteria;
+import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -57,42 +65,89 @@ public class AssignmentSubmissionServiceImpl implements IAssignmentSubmissionSer
         IStorageGrpcClient storageGrpcClient;
         IProfileGrpcClient profileGrpcClient;
         com.techmap.classes.AllocationLearningAccess allocationAccess;
+        ClassRoadmapAllocationService allocations;
+        MongoTemplate mongoTemplate;
+        LearningRedoRequirementService redoRequirements;
 
         @Override
         public AssignmentSubmissionResponse submit(String assignmentId, SubmitAssignmentRequest request) {
                 Assignment assignment = assignmentRepository.findByIdAndIsDeletedFalse(assignmentId)
                                 .orElseThrow(() -> new AppException(ErrorCode.ASSIGNMENT_NOT_FOUND));
 
-                ensureRoadmapAccess(assignment.getRoadmapId());
+                String studentId = AuthenticationUtil.getUserIdFromToken();
+                com.techmap.classes.ClassRoadmapAllocation allocation = null;
+                String targetAllocationId = assignment.getAllocationId() != null ? assignment.getAllocationId() : request.getAllocationId();
+                if (targetAllocationId == null) ensureRoadmapAccess(assignment.getRoadmapId());
+                else allocation = allocations.requireLearnerAllocationForRoadmap(targetAllocationId, assignment.getRoadmapId(), studentId);
                 if (!assignment.isVisible()) {
                         throw new AppException(ErrorCode.ASSIGNMENT_NOT_FOUND);
                 }
-                ensureSubmissionWindowOpen(assignment);
-
-                return saveSubmission(assignment, request, null);
-        }
-
-        @Transactional
-        public AssignmentSubmissionResponse submitScoped(com.techmap.learning.entity.LearningScope scope, SubmitAssignmentRequest request) {
-                String userId = AuthenticationUtil.getUserIdFromToken();
-                return saveSubmission(allocationAccess.assignment(scope, userId, true), request, scope);
-        }
-
-        private AssignmentSubmissionResponse saveSubmission(Assignment assignment, SubmitAssignmentRequest request,
-                        com.techmap.learning.entity.LearningScope scope) {
-                String assignmentId = assignment.getId();
-
-                String studentId = AuthenticationUtil.getUserIdFromToken();
-                AssignmentSubmission submission = assignmentSubmissionRepository
-                                .findByAssignmentIdAndStudentId(assignmentId, studentId)
-                                .orElseGet(() -> AssignmentSubmission.builder()
+                ActivityIdentity activityIdentity = resolveActivityIdentity(assignment);
+                var redo = targetAllocationId == null ? null : redoRequirements.pending(
+                                targetAllocationId, activityIdentity.logicalActivityId(), assignmentId, studentId);
+                List<AssignmentSubmission> previousSubmissions = assignmentSubmissionRepository
+                                .findByAssignmentIdAndStudentIdOrderBySubmissionRoundDescSubmittedAtDesc(assignmentId, studentId);
+                AssignmentSubmission latestSubmission = previousSubmissions.isEmpty() ? null : previousSubmissions.get(0);
+                boolean startingRedo = redo != null;
+                AssignmentSubmission submission = startingRedo
+                                ? AssignmentSubmission.builder()
                                                 .assignmentId(assignmentId)
                                                 .roadmapId(assignment.getRoadmapId())
+                                                .allocationId(targetAllocationId)
+                                                .roadmapVersionId(assignment.getRoadmapVersionId() != null ? assignment.getRoadmapVersionId()
+                                                        : allocation == null ? null : allocation.getRoadmapVersionId())
+                                                .assetId(assignment.getId())
+                                                .logicalActivityId(activityIdentity.logicalActivityId())
+                                                .placementId(activityIdentity.placementId())
+                                                .assignmentTitleSnapshot(assignment.getTitle())
+                                                .assignmentDescriptionSnapshot(assignment.getDescription())
+                                                .assignmentTypeSnapshot(assignment.getType() == null ? null : assignment.getType().name())
+                                                .assignmentFileUrlSnapshot(assignment.getFileUrl())
                                                 .studentId(studentId)
                                                 .studentName(AuthenticationUtil.getUserNameFromToken())
-                                                .build());
+                                                .submissionRound(previousSubmissions.stream().map(AssignmentSubmission::getSubmissionRound)
+                                                        .filter(Objects::nonNull).mapToInt(Integer::intValue).max().orElse(0) + 1)
+                                                .redoRequirementId(redo.getId())
+                                                .build()
+                                : latestSubmission != null
+                                ? latestSubmission : AssignmentSubmission.builder()
+                                                .assignmentId(assignmentId)
+                                                .roadmapId(assignment.getRoadmapId())
+                                                .allocationId(targetAllocationId)
+                                                .roadmapVersionId(assignment.getRoadmapVersionId() != null ? assignment.getRoadmapVersionId()
+                                                        : allocation == null ? null : allocation.getRoadmapVersionId())
+                                                .assetId(assignment.getId())
+                                                .logicalActivityId(activityIdentity.logicalActivityId())
+                                                .placementId(activityIdentity.placementId())
+                                                .assignmentTitleSnapshot(assignment.getTitle())
+                                                .assignmentDescriptionSnapshot(assignment.getDescription())
+                                                .assignmentTypeSnapshot(assignment.getType() == null ? null : assignment.getType().name())
+                                                .assignmentFileUrlSnapshot(assignment.getFileUrl())
+                                                .studentId(studentId)
+                                                .studentName(AuthenticationUtil.getUserNameFromToken())
+                                                .build();
+
+                if (latestSubmission != null && !startingRedo && submission.getId() == null) {
+                        throw new AppException(ErrorCode.ASSIGNMENT_SUBMISSION_DUPLICATE);
+                }
+
+                if (allocation != null && assignment.getRoadmapVersionId() != null
+                        && !Objects.equals(allocation.getRoadmapVersionId(), assignment.getRoadmapVersionId())) {
+                        allocations.requireHistoricalLearnerVersion(assignment.getAllocationId(), assignment.getRoadmapId(),
+                                        assignment.getRoadmapVersionId(), studentId);
+                        if (submission.getId() == null || submission.getSubmittedAt() != null) {
+                                throw new AppException(ErrorCode.CANNOT_ACCESS_RESOURCE);
+                        }
+                }
+                if (!startingRedo && (submission.getSubmittedAt() != null || submission.getStatus() == ESubmissionStatus.GRADED)) {
+                        throw new AppException(ErrorCode.ASSIGNMENT_SUBMISSION_NOT_FOUND);
+                }
+                ensureSubmissionWindowOpen(assignment);
 
                 submission.setRoadmapId(assignment.getRoadmapId());
+                submission.setAllocationId(targetAllocationId);
+                submission.setRoadmapVersionId(assignment.getRoadmapVersionId() != null ? assignment.getRoadmapVersionId()
+                        : allocation == null ? null : allocation.getRoadmapVersionId());
                 submission.setStudentName(AuthenticationUtil.getUserNameFromToken());
                 submission.setTextContent(request.getTextContent());
                 submission.setFileIds(normalizeFileIds(request.getFileIds()));
@@ -100,15 +155,30 @@ public class AssignmentSubmissionServiceImpl implements IAssignmentSubmissionSer
                 submission.setGrade(null);
                 submission.setFeedback(null);
                 submission.setSubmittedAt(new Date());
-                submission.setScope(scope);
-                if (scope != null) {
-                        var deadline = allocationAccess.deadline(scope, null, studentId);
-                        submission.setEffectiveDeadline(deadline);
-                        submission.setLate(deadline != null && submission.getSubmittedAt().toInstant().isAfter(deadline));
-                }
 
-                return buildSubmissionResponse(assignmentSubmissionRepository.save(submission), false);
+
+                AssignmentSubmission saved = assignmentSubmissionRepository.save(submission);
+                redoRequirements.complete(saved.getRedoRequirementId(), saved.getId());
+                return buildSubmissionResponse(saved, false);
         }
+
+        private ActivityIdentity resolveActivityIdentity(Assignment assignment) {
+                if (assignment.getAllocationId() != null) {
+                        ClassActivityPlacement placement = mongoTemplate.findOne(Query.query(Criteria.where("allocationId").is(assignment.getAllocationId())
+                                .and("assetId").is(assignment.getId()).and("assetType").is(RoadmapActivityAttachment.AssetType.ASSIGNMENT)
+                                .and("active").is(true)), ClassActivityPlacement.class);
+                        if (placement != null) return new ActivityIdentity(placement.getLogicalActivityId(), placement.getId());
+                }
+                RoadmapPublishedCurrent published = mongoTemplate.findById(assignment.getRoadmapId(), RoadmapPublishedCurrent.class);
+                if (published == null || published.getAttachments() == null) return new ActivityIdentity(null, null);
+                return published.getAttachments().stream()
+                        .filter(attachment -> attachment.getAssetType() == RoadmapActivityAttachment.AssetType.ASSIGNMENT
+                                && assignment.getId().equals(attachment.getAssetId()))
+                        .findFirst().map(attachment -> new ActivityIdentity(attachment.getLogicalActivityId(), null))
+                        .orElseGet(() -> new ActivityIdentity(null, null));
+        }
+
+        private record ActivityIdentity(String logicalActivityId, String placementId) { }
 
         @Override
         @Transactional(readOnly = true)
@@ -179,15 +249,28 @@ public class AssignmentSubmissionServiceImpl implements IAssignmentSubmissionSer
         @Override
         @Transactional(readOnly = true)
         public AssignmentSubmissionResponse getMySubmission(String assignmentId) {
+                return getMySubmission(assignmentId, null);
+        }
+
+        @Override
+        @Transactional(readOnly = true)
+        public AssignmentSubmissionResponse getMySubmission(String assignmentId, String requestedAllocationId) {
                 Assignment assignment = assignmentRepository.findByIdAndIsDeletedFalse(assignmentId)
                                 .orElseThrow(() -> new AppException(ErrorCode.ASSIGNMENT_NOT_FOUND));
 
-                ensureRoadmapAccess(assignment.getRoadmapId());
                 String studentId = AuthenticationUtil.getUserIdFromToken();
+                String targetAllocationId = assignment.getAllocationId() != null ? assignment.getAllocationId() : requestedAllocationId;
+                if (targetAllocationId == null) ensureRoadmapAccess(assignment.getRoadmapId());
+                else allocations.requireLearnerAllocationForRoadmap(targetAllocationId, assignment.getRoadmapId(), studentId);
 
                 AssignmentSubmission submission = assignmentSubmissionRepository
-                                .findByAssignmentIdAndStudentId(assignmentId, studentId)
-                                .orElseThrow(() -> new AppException(ErrorCode.ASSIGNMENT_SUBMISSION_NOT_FOUND));
+                                .findByAssignmentIdAndStudentIdOrderBySubmissionRoundDescSubmittedAtDesc(assignmentId, studentId).stream()
+                                .filter(item -> targetAllocationId == null || Objects.equals(targetAllocationId, item.getAllocationId()))
+                                .findFirst().orElseThrow(() -> new AppException(ErrorCode.ASSIGNMENT_SUBMISSION_NOT_FOUND));
+                if (targetAllocationId != null) {
+                        allocations.requireHistoricalLearnerVersion(targetAllocationId, assignment.getRoadmapId(),
+                                        submission.getRoadmapVersionId(), studentId);
+                }
 
                 return buildSubmissionResponse(submission, false);
         }
@@ -196,14 +279,14 @@ public class AssignmentSubmissionServiceImpl implements IAssignmentSubmissionSer
                 return buildSubmissionResponse(
                                 submission,
                                 getFilesById(normalizeFileIds(submission.getFileIds())),
-                                getStudentProfiles(List.of(submission.getStudentId()), List.of(submission)),
+                                getStudentProfiles(Collections.singletonList(submission.getStudentId()), List.of(submission)),
                                 showGrade);
         }
 
         public AssignmentSubmissionResponse getScoped(com.techmap.learning.entity.LearningScope scope) {
                 String userId = AuthenticationUtil.getUserIdFromToken();
                 allocationAccess.assignment(scope, userId, false);
-                var submission = assignmentSubmissionRepository.findByAssignmentIdAndStudentId(scope.instanceId(), userId)
+                var submission = assignmentSubmissionRepository.findByAssignmentIdAndStudentIdAndIsDeletedFalse(scope.instanceId(), userId)
                         .orElseThrow(() -> new AppException(ErrorCode.ASSIGNMENT_SUBMISSION_NOT_FOUND));
                 return buildSubmissionResponse(submission, true);
         }
@@ -259,6 +342,11 @@ public class AssignmentSubmissionServiceImpl implements IAssignmentSubmissionSer
                 response.setStudentProfile(studentProfiles.getOrDefault(
                                 submission.getStudentId(),
                                 buildFallbackStudentProfile(submission)));
+                if ((response.getStudentProfile().getDisplayName() == null
+                                || response.getStudentProfile().getDisplayName().isBlank())
+                                && response.getStudentName() != null && !response.getStudentName().isBlank()) {
+                        response.getStudentProfile().setDisplayName(response.getStudentName());
+                }
                 return response;
         }
 
@@ -393,5 +481,42 @@ public class AssignmentSubmissionServiceImpl implements IAssignmentSubmissionSer
                 if (!hasViewAccess) {
                         throw new AppException(ErrorCode.CANNOT_ACCESS_RESOURCE);
                 }
+        }
+
+        public AssignmentSubmissionResponse submitScoped(com.techmap.learning.entity.LearningScope scope, SubmitAssignmentRequest request) {
+                String userId = AuthenticationUtil.getUserIdFromToken();
+                return saveSubmission(allocationAccess.assignment(scope, userId, true), request, scope);
+        }
+
+        private AssignmentSubmissionResponse saveSubmission(Assignment assignment, SubmitAssignmentRequest request,
+                        com.techmap.learning.entity.LearningScope scope) {
+                String assignmentId = assignment.getId();
+
+                String studentId = AuthenticationUtil.getUserIdFromToken();
+                AssignmentSubmission submission = assignmentSubmissionRepository
+                                .findByAssignmentIdAndStudentIdAndIsDeletedFalse(assignmentId, studentId)
+                                .orElseGet(() -> AssignmentSubmission.builder()
+                                                .assignmentId(assignmentId)
+                                                .roadmapId(assignment.getRoadmapId())
+                                                .studentId(studentId)
+                                                .studentName(AuthenticationUtil.getUserNameFromToken())
+                                                .build());
+
+                submission.setRoadmapId(assignment.getRoadmapId());
+                submission.setStudentName(AuthenticationUtil.getUserNameFromToken());
+                submission.setTextContent(request.getTextContent());
+                submission.setFileIds(normalizeFileIds(request.getFileIds()));
+                submission.setStatus(ESubmissionStatus.PENDING);
+                submission.setGrade(null);
+                submission.setFeedback(null);
+                submission.setSubmittedAt(new Date());
+                submission.setScope(scope);
+                if (scope != null) {
+                        var deadline = allocationAccess.deadline(scope, null, studentId);
+                        submission.setEffectiveDeadline(deadline);
+                        submission.setLate(deadline != null && submission.getSubmittedAt().toInstant().isAfter(deadline));
+                }
+
+                return buildSubmissionResponse(assignmentSubmissionRepository.save(submission), false);
         }
 }

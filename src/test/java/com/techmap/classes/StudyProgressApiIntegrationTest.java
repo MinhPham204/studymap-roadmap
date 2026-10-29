@@ -78,7 +78,7 @@ class StudyProgressApiIntegrationTest {
     }
     private StudyEvidenceService.Evidence beat(String key, Double position, boolean playing) { return beat(key, position, playing, UUID.randomUUID().toString()); }
     private StudyProgressService.Progress mine() { return progress.get(allocation.classId(), allocation.allocationId(), allocation.versionId(), "s1", "s1"); }
-    private String studyPath() { return "/api/classes/" + allocation.classId() + "/allocations/" + allocation.allocationId() + "/study/" + allocation.versionId(); }
+    private String studyPath() { return "/api/classes/" + allocation.classId() + "/legacy-allocations/" + allocation.allocationId() + "/study/" + allocation.versionId(); }
 
     @Test void documentRequiresThirtyActiveSecondsAndExplicitConfirmationWithIdempotentEvents() {
         configure(Set.of("LESSON:n1"));

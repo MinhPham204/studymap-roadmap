@@ -26,6 +26,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
+import java.util.List;
 
 
 /**
@@ -144,6 +145,19 @@ public class QuizAttemptController {
     return ApiResponse.<Page<QuizAttemptSummaryResponse>>builder()
         .code(1000)
         .message("Quiz attempts retrieved successfully")
+        .result(response)
+        .build();
+  }
+
+  /** Get submitted attempts, including answer details, for teacher analytics. */
+  @GetMapping("/quizzes/{quizId}/results")
+  @PreAuthorize("hasRole('TEACHER')")
+  public ApiResponse<List<QuizAttemptResponse>> getQuizResults(@PathVariable String quizId) {
+    String teacherId = AuthenticationUtil.getUserIdFromToken();
+    List<QuizAttemptResponse> response = quizAttemptService.getQuizResults(quizId, teacherId);
+    return ApiResponse.<List<QuizAttemptResponse>>builder()
+        .code(1000)
+        .message("Quiz results retrieved successfully")
         .result(response)
         .build();
   }

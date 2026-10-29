@@ -6,14 +6,19 @@ import com.techmap.roadmap.entity.Edge;
 import com.techmap.roadmap.entity.Node;
 import com.techmap.roadmap.entity.RoadMap;
 import com.techmap.roadmap.entity.RoadmapCategory;
+import com.techmap.roadmap.entity.RoadmapDraft;
+import com.techmap.roadmap.entity.RoadmapDraftCheckpoint;
+import com.techmap.roadmap.dto.response.roadmapcategory.RoadmapCategoryResponse;
 import com.techmap.roadmap.event.RoadmapStreamEvent;
 import com.techmap.roadmap.repository.impl.RoadmapCategoryRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.data.mongodb.core.query.Update;
+import org.springframework.data.mongodb.core.FindAndModifyOptions;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
@@ -109,6 +114,107 @@ public class RoadmapDocumentSyncService {
     log.info("Synced roadmap {} — {} nodes, {} edges",
         roadmapId, nodes.size(), edges.size());
     return true;
+  }
+
+  /** Persist a checkpoint into the isolated mutable Draft. Stale retries are idempotently ignored. */
+  public boolean applyDraftSnapshot(RoadmapStreamEvent event) {
+    if (event.getCheckpointId() == null || event.getCheckpointId().isBlank()
+        || event.getCheckpointSequence() == null) {
+      throw new IllegalArgumentException("Draft checkpoint identity and sequence are required");
+    }
+    long sequence;
+    try {
+      sequence = Long.parseLong(event.getCheckpointSequence());
+    } catch (NumberFormatException e) {
+      throw new IllegalArgumentException("Draft checkpoint sequence must be a positive integer", e);
+    }
+    if (sequence < 1) throw new IllegalArgumentException("Draft checkpoint sequence must be positive");
+
+    List<Node> nodes = parseNodes(event.getNodes());
+    List<Edge> edges = parseEdges(event.getEdges());
+    Map<String, Object> info = parseRoadmapInfo(event.getRoadmapInfo());
+
+    Query query = Query.query(Criteria.where("_id").is(event.getRoadmapId())
+        .and("checkpointSequence").lt(sequence));
+    Update update = new Update()
+        .set("nodes", nodes)
+        .set("edges", edges)
+        .set("checkpointSequence", sequence)
+        .set("checkpointId", event.getCheckpointId())
+        .set("updatedAt", java.time.Instant.now());
+    if (info != null) {
+      if (info.containsKey("name")) update.set("name", info.get("name"));
+      if (info.containsKey("description")) update.set("description", info.get("description"));
+      Object categoryValue = info.get("category");
+      if (categoryValue instanceof Map<?, ?> category) {
+        update.set("category", toCategoryResponse(category));
+      }
+    }
+
+    RoadmapDraft updated = mongoTemplate.findAndModify(query, update,
+        FindAndModifyOptions.options().returnNew(true), RoadmapDraft.class);
+    if (updated != null) {
+      stagePublishCheckpoint(event, sequence, nodes, edges, info);
+      log.info("Persisted Draft checkpoint {} ({}) for roadmap {}", event.getCheckpointId(), sequence,
+          event.getRoadmapId());
+      return true;
+    }
+
+    RoadmapDraft current = mongoTemplate.findById(event.getRoadmapId(), RoadmapDraft.class);
+    if (current == null) {
+      throw new IllegalStateException("Draft must be initialized before checkpoint persistence");
+    }
+    if (current.getCheckpointSequence() >= sequence) {
+      stagePublishCheckpoint(event, sequence, nodes, edges, info);
+      log.info("Ignored stale/duplicate Draft checkpoint {} ({}) for roadmap {}", event.getCheckpointId(),
+          sequence, event.getRoadmapId());
+      return true;
+    }
+    throw new IllegalStateException("Draft checkpoint could not be applied");
+  }
+
+  private void stagePublishCheckpoint(RoadmapStreamEvent event, long sequence, List<Node> nodes,
+      List<Edge> edges, Map<String, Object> info) {
+    String requestId = event.getPublishRequestId();
+    if (requestId == null || requestId.isBlank()) return;
+    String requestKey = event.getRoadmapId() + ":" + requestId;
+    if (mongoTemplate.exists(Query.query(Criteria.where("_id").is(requestKey)), RoadmapDraftCheckpoint.class)) return;
+
+    Object category = info == null ? null : info.get("category");
+    RoadmapDraftCheckpoint checkpoint = RoadmapDraftCheckpoint.builder()
+        .id(requestKey)
+        .roadmapId(event.getRoadmapId())
+        .publishRequestId(requestId)
+        .checkpointId(event.getCheckpointId())
+        .checkpointSequence(sequence)
+        .stateVector(event.getStateVector())
+        .basePublishEventId(java.util.Optional.ofNullable(mongoTemplate.findById(event.getRoadmapId(), RoadmapDraft.class))
+            .map(RoadmapDraft::getBasePublishEventId).orElse(null))
+        .name(info == null ? null : (String) info.get("name"))
+        .description(info == null ? null : (String) info.get("description"))
+        .nodes(nodes)
+        .edges(edges)
+        .attachments(java.util.Optional.ofNullable(mongoTemplate.findById(event.getRoadmapId(), RoadmapDraft.class))
+            .map(RoadmapDraft::getAttachments).orElse(List.of()))
+        .category(category instanceof Map<?, ?> map ? toCategoryResponse(map) : null)
+        .createdAt(java.time.Instant.now())
+        .build();
+    try {
+      mongoTemplate.insert(checkpoint);
+    } catch (DuplicateKeyException duplicateDelivery) {
+      // The first checkpoint staged for a publishRequestId is the one that Publish uses.
+    }
+  }
+
+  private RoadmapCategoryResponse toCategoryResponse(Map<?, ?> category) {
+    Object id = category.get("id");
+    Object name = category.get("name");
+    Object description = category.get("description");
+    return RoadmapCategoryResponse.builder()
+        .id(id == null ? null : id.toString())
+        .name(name == null ? null : name.toString())
+        .description(description == null ? null : description.toString())
+        .build();
   }
 
   private List<Node> parseNodes(String nodesJson) {

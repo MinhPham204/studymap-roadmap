@@ -29,6 +29,12 @@ public class Assignment extends BaseDocument {
   @Field("roadmap_id")
   String roadmapId;
 
+  @Field("allocation_id")
+  String allocationId;
+
+  @Field("roadmap_version_id")
+  String roadmapVersionId;
+
   @Field("teacher_id")
   String teacherId;
 

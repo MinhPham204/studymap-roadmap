@@ -16,4 +16,8 @@ public class RoadmapStreamEvent {
     private String edges; // JSON array of all edges
     private String roadmapInfo; // JSON object { name, description, category: { id, name, description } }
     private String timestamp; // ISO 8601
+    private String checkpointId;
+    private String checkpointSequence;
+    private String stateVector;
+    private String publishRequestId;
 }

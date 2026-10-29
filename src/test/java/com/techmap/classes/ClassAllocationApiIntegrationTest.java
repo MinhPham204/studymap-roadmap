@@ -54,6 +54,9 @@ class ClassAllocationApiIntegrationTest {
         @Bean(destroyMethod = "close") MongoClient client() { return MongoClients.create(System.getenv("C1_TEST_MONGO_URI")); }
         @Bean MongoTemplate mongoTemplate(MongoClient client) { return new MongoTemplate(client, "c2_test_allocation_" + UUID.randomUUID().toString().replace("-", "")); }
         @Bean NotificationStreamPublisher publisher() { return mock(NotificationStreamPublisher.class); }
+        @Bean ClassRoadmapAllocationService currentAllocations() { return mock(ClassRoadmapAllocationService.class); }
+        @Bean com.techmap.learning.service.LearningRedoRequirementService redoRequirements() { return mock(com.techmap.learning.service.LearningRedoRequirementService.class); }
+        @Bean com.techmap.learning.service.RoadmapAssetMutationGuard assetMutationGuard() { return mock(com.techmap.learning.service.RoadmapAssetMutationGuard.class); }
         @Bean ObjectMapper mapper() { return new ObjectMapper().findAndRegisterModules(); }
         @Bean AssignmentSubmissionMapper assignmentMapper() { return org.mapstruct.factory.Mappers.getMapper(AssignmentSubmissionMapper.class); }
         @Bean com.techmap.roadmap.grpc.client.IStorageGrpcClient storage() { return mock(com.techmap.roadmap.grpc.client.IStorageGrpcClient.class); }
@@ -102,7 +105,7 @@ class ClassAllocationApiIntegrationTest {
     org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.JwtRequestPostProcessor as(String id, String role) {
         return jwt().jwt(j -> j.subject(id).claim("name", id)).authorities(new SimpleGrantedAuthority("ROLE_" + role));
     }
-    private String path(ClassDtos.ClassResponse c) { return "/api/classes/" + c.classId() + "/allocations"; }
+    private String path(ClassDtos.ClassResponse c) { return "/api/classes/" + c.classId() + "/legacy-allocations"; }
     AllocationResponse allocate(ClassDtos.ClassResponse c) {
         return allocations.create(c.classId(), new CreateRequest("r1", version.versionId(), null,
                 List.of("QUIZ:q1", "FLASHCARD:f1", "ASSIGNMENT:assignment1"), "Học nội dung được giao", schedule), "t1");

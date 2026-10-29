@@ -9,9 +9,10 @@
  *
  * Nguon: com/techmap/{roadmap,learning}/entity/*.java,
  * shared/entity/BaseDocument.java va cac enums tuong ung.
- * Snapshot metadata/indexes cua memap-mongo.roadmap-db: 2026-10-21.
- * Co 16 collection theo source, 7 collection/10 document trong DB luc doi chieu.
- * Cac collection chua co du lieu co the chua xuat hien tren MongoDB.
+ * Snapshot metadata/indexes cua memap-mongo.roadmap-db: 2026-10-21 (snapshot cu).
+ * Co 21 collection theo source Roadmap/learning, 7 collection/10 document trong
+ * live snapshot cu. Cac collection moi duoc mo ta theo source chua chac da ton tai
+ * tren roadmap-db; MongoDB tao collection khi ghi document dau tien.
  *
  * Spring Data luu enum bang ten String; Date va LocalDateTime duoc map sang
  * BSON Date (LocalDateTime phu thuoc timezone converter). BigDecimal: xem
@@ -125,10 +126,61 @@ const database = {
     RoadMapCategory: model("roadmap/entity/RoadmapCategory.java", baseDocument, {
       name: "String -- @Indexed(unique=true)", description: "String"
     }, [idx("name_1", { name: 1 }, { unique: true })]),
+    RoadmapDraft: model("roadmap/entity/RoadmapDraft.java", {}, {
+      _id: "String -- @Id; bang roadmapId de moi roadmap co mot Draft hien hanh",
+      roadmapId: "String -> RoadMap._id (logic)", name: "String", description: "String",
+      nodes: "Node[] embedded -- mac dinh []", edges: "Edge[] embedded -- mac dinh []",
+      category: "RoadmapCategoryResponse embedded", checkpointSequence: "long -- mac dinh 0",
+      checkpointId: "String", updatedAt: "Instant -> BSON Date"
+    }, [], [
+      "Draft mutable, tach khoi RoadMap graph ma learner dang doc; REST doc Draft va Hocuspocus/Redis checkpoint cap nhat collection nay.",
+      "Khong co version document cho tung autosave. _id duoc dat bang roadmapId."
+    ]),
+    RoadmapDraftCheckpoint: model("roadmap/entity/RoadmapDraftCheckpoint.java", {}, {
+      _id: "String -- @Id; requestKey = roadmapId + ':' + publishRequestId",
+      roadmapId: "String -> RoadMap._id (logic)", publishRequestId: "String",
+      checkpointId: "String", checkpointSequence: "long", stateVector: "String (Base64)",
+      name: "String", description: "String", nodes: "Node[] embedded", edges: "Edge[] embedded",
+      category: "RoadmapCategoryResponse embedded", createdAt: "Instant -> BSON Date"
+    }, [], [
+      "Snapshot checkpoint staging bat bien cho mot Publish dang xu ly; khong phai lich su version.",
+      "Duoc doc de tao RoadmapPublishedVersion va xoa sau Publish thanh cong; checkpoint het han co cleanup."
+    ]),
+    RoadmapPublishedVersion: model("roadmap/entity/RoadmapPublishedVersion.java", {}, {
+      _id: "String -- @Id; roadmapVersionId",
+      roadmapId: "String -> RoadMap._id (logic)", requestKey: "String -- roadmapId:publishRequestId",
+      publishRequestId: "String -- idempotency key trong roadmap",
+      checkpointId: "String", checkpointSequence: "long", versionNumber: "long",
+      name: "String", description: "String", nodes: "Node[] embedded snapshot", edges: "Edge[] embedded snapshot",
+      category: "RoadmapCategoryResponse embedded snapshot", publishedBy: "String (user ID)",
+      publishedAt: "Instant -> BSON Date"
+    }, [
+      idx("idx_roadmap_version_request", { requestKey: 1 }, { unique: true }),
+      idx("idx_roadmap_version_order", { roadmapId: 1, versionNumber: -1 })
+    ], ["Published snapshot bat bien; sua Draft sau nay khong sua version nay."]),
+    RoadmapVersionSequence: model("roadmap/entity/RoadmapVersionSequence.java", {}, {
+      _id: "String -- @Id; bang roadmapId", roadmapId: "String",
+      sequence: "long -- counter versionNumber cua roadmap"
+    }, [], ["Counter ky thuat, moi roadmap co mot document; khong chua noi dung roadmap."]),
+    ClassRoadmapAllocation: model("classes/ClassRoadmapAllocation.java", {}, {
+      _id: "String -- @Id; allocationId", classId: "String -> Classroom._id (logic)",
+      roadmapId: "String -> RoadMap._id (logic)",
+      roadmapVersionId: "String -> RoadmapPublishedVersion._id (version duoc giao)",
+      assignedBy: "String (teacher user ID)", createdAt: "Instant -> BSON Date",
+      updatedAt: "Instant -> BSON Date"
+    }, [idx("idx_class_roadmap_allocation", { classId: 1, roadmapId: 1 })], [
+      "Moi lan giao roadmap cho mot lop la mot allocation rieng; tao moi pin Published latest tai thoi diem giao.",
+      "Publish version moi khong tu doi allocation. Giao vien co the chuyen dung allocation nay sang version khac."
+    ]),
     NodeProgressTracking: model("roadmap/entity/NodeProgressTracking.java", baseDocument, {
       nodeId: "String", roadmapId: "String", userId: "String",
+      allocationId: "String -> ClassRoadmapAllocation._id (logic; null voi du lieu/luong legacy)",
+      roadmapVersionId: "String -> RoadmapPublishedVersion._id (logic; null voi du lieu/luong legacy)",
       trackingStatus: "String enum ENodeStatus -- mac dinh PENDING"
-    }, [idx("idx_node_progress_user_roadmap", { userId: 1, roadmapId: 1 })]),
+    }, [idx("idx_node_progress_user_roadmap", { userId: 1, roadmapId: 1 })], [
+      "Progress class scope theo learner + roadmap + allocation + version; khong chuyen progress sang version moi.",
+      "Index hien khai bao chi gom userId/roadmapId; allocationId/roadmapVersionId chua co index rieng."
+    ]),
     RoadmapFocusTracking: model("roadmap/entity/RoadmapFocusTracking.java", baseDocument, {
       userId: "String", roadmapId: "String", claimTargetMinutes: "Integer -- mac dinh 0",
       focusedMinutes: "Integer -- mac dinh 0"
@@ -175,7 +227,9 @@ const database = {
       created_at: "LocalDateTime -> Date -- @CreatedDate", completed_at: "LocalDateTime -> Date"
     }, [idx("roadmap_id_1", { roadmap_id: 1 }), idx("requested_by_1", { requested_by: 1 })]),
     Assignment: model("learning/entity/Assignment.java", baseDocument, {
-      roadmap_id: "String -- @Indexed", teacher_id: "String", title: "String", description: "String",
+      roadmap_id: "String -- @Indexed", allocation_id: "String -> ClassRoadmapAllocation._id (logic; nullable cho luong legacy)",
+      roadmap_version_id: "String -> RoadmapPublishedVersion._id (logic; version resolve tu allocation)",
+      teacher_id: "String", title: "String", description: "String",
       type: "String enum EAssignmentType", visible: "boolean -- mac dinh false",
       start_date: "Date", end_date: "Date", file_url: "String"
     }, [
@@ -184,7 +238,10 @@ const database = {
       idx("idx_assignment_teacher_list", { teacher_id: 1, is_deleted: 1, created_date: -1 })
     ]),
     AssignmentSubmission: model("learning/entity/AssignmentSubmission.java", baseDocument, {
-      assignment_id: "String -- @Indexed", roadmap_id: "String", student_id: "String", student_name: "String",
+      assignment_id: "String -- @Indexed", roadmap_id: "String",
+      allocation_id: "String -- copy tu Assignment; nullable cho luong legacy",
+      roadmap_version_id: "String -- copy tu Assignment de giu version da giao",
+      student_id: "String", student_name: "String",
       text_content: "String", file_ids: "String[] -- mac dinh []",
       file_urls: "String[] -- Java legacyFileUrls; mac dinh []",
       status: "String enum ESubmissionStatus -- mac dinh PENDING", grade: "Integer", feedback: "String", submitted_at: "Date"
@@ -208,7 +265,9 @@ const database = {
       explanation: "String", correct_answer: "String", options: "Option[] embedded -- mac dinh []"
     }, [idx("idx_question_quiz", { quiz_id: 1, deleted: 1, order_index: 1 })], ["Java field quiz la @Transient; khong luu."]),
     QuizAttempt: model("learning/entity/QuizAttempt.java", baseModel, {
-      quiz_id: "String", quiz: "Quiz embedded snapshot", student_id: "String", student_name: "String",
+      quiz_id: "String", allocation_id: "String -> ClassRoadmapAllocation._id (logic; nullable cho luong legacy)",
+      roadmap_version_id: "String -> RoadmapPublishedVersion._id (logic; resolve tu allocation)",
+      quiz: "Quiz embedded snapshot", student_id: "String", student_name: "String",
       score: "Java BigDecimal -- BSON representation phu thuoc Spring Data converter",
       completion_time_seconds: "Integer", attempt_number: "Integer", is_passed: "Boolean",
       started_at: "LocalDateTime -> Date", submitted_at: "LocalDateTime -> Date",
@@ -245,12 +304,19 @@ const database = {
     "RoadMap.category --DBRef--> RoadMapCategory._id",
     "RoadMap.nodes / edges / permissions / resources la embedded documents, khong co FK.",
     "Edge.source / target -> RoadMap.nodes.nodeId (logic)",
+    "RoadmapDraft._id / roadmapId -> RoadMap._id; mot Draft hien hanh cho mot roadmap.",
+    "RoadmapDraftCheckpoint.roadmapId -> RoadMap._id; checkpointId/sequence xac dinh snapshot duoc chot.",
+    "RoadmapPublishedVersion.roadmapId -> RoadMap._id; moi version chua snapshot nodes/edges/category rieng.",
+    "RoadmapVersionSequence._id -> RoadMap._id; cap so version cho roadmap.",
+    "ClassRoadmapAllocation.classId -> Classroom._id; roadmapId -> RoadMap._id; roadmapVersionId -> RoadmapPublishedVersion._id.",
     "NodeProgressTracking, RoadmapFocusTracking, RoadmapNote, GlossaryEntry, Comment, Reaction, ExcelImportJob -> RoadMap._id (logic)",
+    "NodeProgressTracking.allocationId/roadmapVersionId -> allocation/version (logic); du lieu cu co the null.",
     "Comment.replyTo -> Comment._id; Reaction.commentId -> Comment._id (logic)",
-    "Assignment.roadmap_id -> RoadMap._id; AssignmentSubmission.assignment_id -> Assignment._id (logic)",
+    "Assignment.roadmap_id -> RoadMap._id; allocation_id/roadmap_version_id pin assignment vao version duoc giao.",
+    "AssignmentSubmission.assignment_id -> Assignment._id; allocation_id/roadmap_version_id copy identity cua Assignment.",
     "Quiz.roadmap_id -> RoadMap._id; Quiz.node_id -> RoadMap.nodes.nodeId (logic)",
     "Question.quiz_id -> Quiz._id; Question.options nhung Option; Quiz.questions nhung Question.",
-    "QuizAttempt.quiz_id -> Quiz._id; quiz/question/selected_option luu snapshot embedded.",
+    "QuizAttempt.quiz_id -> Quiz._id; allocation_id/roadmap_version_id ghi version attempt; quiz/question/selected_option luu snapshot embedded.",
     "FlashcardSet.roadmap_id -> RoadMap._id; FlashcardStudySession.set_id -> FlashcardSet._id (logic)",
     "userId/student_id/teacher_id/ownerId tham chieu nguoi dung qua Keycloak/Profile (logic)."
   ],
@@ -260,6 +326,13 @@ const database = {
     "Spring Data co the map property Java sang @Field/_id khi resolve index. Snapshot ben duoi ghi key BSON thuc te.",
     "_id_ unique index do MongoDB tu tao cho collection. Khong tu dong tao cac unique indexes tu file nay.",
     "@NotBlank/@Size la validation Java, khong dong nghia MongoDB co schema validator."
+  ],
+  versionedRoadmapFlow: [
+    "Teacher edits -> Hocuspocus/Yjs -> Redis Stream -> RoadmapDraft (mutable snapshot).",
+    "Publish request -> durable RoadmapDraftCheckpoint -> RoadmapPublishedVersion (immutable snapshot).",
+    "Classroom assignment -> ClassRoadmapAllocation pins one roadmapVersionId.",
+    "Learner progress / quiz attempt / assignment submission store allocationId + roadmapVersionId.",
+    "New publish does not change existing allocation or move existing learning evidence."
   ]
 };
 

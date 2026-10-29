@@ -138,7 +138,7 @@ class ClassDashboardApiIntegrationTest {
     @Test void futureLearningUrlsStayPrivateBeforeStartDate() throws Exception {
         allocations.schedule(allocation.classId(), allocation.allocationId(), new AllocationDtos.ScheduleRequest(new AllocationDtos.Schedule(Instant.now().plusSeconds(3600), null, Map.of()), allocation.revision()), "t1");
         var student = dashboard.report(allocation.classId(), "s1"); assertThat(student.students().getFirst().allocations()).isEmpty();
-        fixture.mvc.perform(get("/api/classes/" + allocation.classId() + "/allocations/" + allocation.allocationId() + "/study/" + allocation.versionId() + "/progress")
+        fixture.mvc.perform(get("/api/classes/" + allocation.classId() + "/legacy-allocations/" + allocation.allocationId() + "/study/" + allocation.versionId() + "/progress")
                 .with(fixture.as("s1", "STUDENT"))).andExpect(status().isForbidden());
     }
 

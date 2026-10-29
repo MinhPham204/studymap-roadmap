@@ -16,7 +16,7 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
-@RequestMapping("/api/classes/{classId}/allocations/{allocationId}/learning/{versionId}")
+@RequestMapping("/api/classes/{classId}/legacy-allocations/{allocationId}/learning/{versionId}")
 @PreAuthorize("hasAnyRole('TEACHER', 'STUDENT')")
 @RequiredArgsConstructor
 public class AllocationLearningController {

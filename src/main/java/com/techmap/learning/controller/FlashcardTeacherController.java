@@ -50,6 +50,12 @@ public class FlashcardTeacherController {
     return response("Flashcard set retrieved", flashcardService.getTeacherSet(setId, userId()));
   }
 
+  @PostMapping("/{setId}/duplicate")
+  public ApiResponse<FlashcardDtos.SetResponse> duplicate(@PathVariable String setId,
+      @Valid @RequestBody FlashcardDtos.DuplicateSetRequest request) {
+    return response("Flashcard set copied to a new draft asset", flashcardService.duplicateSet(setId, request, userId()));
+  }
+
   @PutMapping("/{setId}")
   public ApiResponse<FlashcardDtos.SetResponse> update(
       @PathVariable String setId, @Valid @RequestBody FlashcardDtos.UpdateSetRequest request) {

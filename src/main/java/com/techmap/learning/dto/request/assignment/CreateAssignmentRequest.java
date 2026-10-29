@@ -18,6 +18,12 @@ public record CreateAssignmentRequest(
 
         Date startDate,
 
-        Date endDate) {
+        Date endDate,
+
+        String allocationId) {
+
+    public CreateAssignmentRequest(String title, String description, EAssignmentType type, boolean visible, Date startDate, Date endDate) {
+        this(title, description, type, visible, startDate, endDate, null);
+    }
 }
 

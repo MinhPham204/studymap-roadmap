@@ -5,6 +5,7 @@ import com.techmap.learning.entity.FlashcardSet;
 import com.techmap.learning.entity.FlashcardStudySession;
 import com.techmap.learning.repository.FlashcardSetRepository;
 import com.techmap.learning.repository.FlashcardStudySessionRepository;
+import com.techmap.learning.service.RoadmapAssetMutationGuard;
 import com.techmap.roadmap.repository.impl.RoadMapRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -30,12 +31,15 @@ class FlashcardServiceTest {
   @Mock FlashcardSetRepository setRepository;
   @Mock FlashcardStudySessionRepository sessionRepository;
   @Mock RoadMapRepository roadMapRepository;
+  @Mock RoadmapAssetMutationGuard assetMutationGuard;
 
   FlashcardService service;
 
   @BeforeEach
   void setUp() {
-    service = new FlashcardService(setRepository, sessionRepository, roadMapRepository, null);
+    org.mockito.Mockito.lenient().when(assetMutationGuard.isMutable(any(), org.mockito.ArgumentMatchers.anyString()))
+        .thenReturn(true);
+    service = new FlashcardService(setRepository, sessionRepository, roadMapRepository, null, assetMutationGuard);
   }
 
   @Test
@@ -65,6 +69,33 @@ class FlashcardServiceTest {
     assertThat(response.getFlashcardSet().getCards()).hasSize(2);
     assertThat(response.getErrors()).anyMatch(message -> message.contains("duplicate"));
     assertThat(response.getErrors()).anyMatch(message -> message.contains("Row 4"));
+  }
+
+  @Test
+  void duplicateSetCopiesCardsWithNewIdsAndDropsRoadmapSchedule() {
+    FlashcardSet source = FlashcardSet.builder().teacherId("teacher-1").title("Source")
+        .roadmapId("roadmap-1").nodeId("node-1").visible(true)
+        .startDate(LocalDateTime.now()).endDate(LocalDateTime.now().plusDays(1))
+        .cards(new ArrayList<>(List.of(card("old-card", "Front", "Back", 0)))).build();
+    source.setId("set-source");
+    source.setDeleted(false);
+    when(setRepository.findByIdAndDeletedFalse("set-source")).thenReturn(Optional.of(source));
+    when(setRepository.save(any(FlashcardSet.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+    var result = service.duplicateSet("set-source", new FlashcardDtos.DuplicateSetRequest("Copied"), "teacher-1");
+
+    org.mockito.ArgumentCaptor<FlashcardSet> captor = org.mockito.ArgumentCaptor.forClass(FlashcardSet.class);
+    verify(setRepository).save(captor.capture());
+    FlashcardSet copy = captor.getValue();
+    assertThat(result.getTitle()).isEqualTo("Copied");
+    assertThat(copy.getId()).isNull();
+    assertThat(copy.getRoadmapId()).isNull();
+    assertThat(copy.getNodeId()).isNull();
+    assertThat(copy.getStartDate()).isNull();
+    assertThat(copy.getEndDate()).isNull();
+    assertThat(copy.getVisible()).isFalse();
+    assertThat(copy.getCards()).singleElement().satisfies(copiedCard ->
+        assertThat(copiedCard.getId()).isNotEqualTo("old-card"));
   }
 
   @Test

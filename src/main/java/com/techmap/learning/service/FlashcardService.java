@@ -8,6 +8,8 @@ import com.techmap.learning.exception.ErrorCode;
 import com.techmap.learning.repository.FlashcardSetRepository;
 import com.techmap.learning.repository.FlashcardStudySessionRepository;
 import com.techmap.roadmap.entity.RoadMap;
+import com.techmap.roadmap.entity.RoadmapActivityAttachment;
+import com.techmap.learning.service.RoadmapAssetMutationGuard;
 import com.techmap.roadmap.enums.ERoadMapPermission;
 import com.techmap.roadmap.repository.impl.RoadMapRepository;
 import lombok.AccessLevel;
@@ -51,6 +53,7 @@ public class FlashcardService {
   FlashcardStudySessionRepository sessionRepository;
   RoadMapRepository roadMapRepository;
   com.techmap.classes.AllocationLearningAccess allocationAccess;
+  RoadmapAssetMutationGuard assetMutationGuard;
 
   @Transactional
   public FlashcardDtos.SetResponse createSet(FlashcardDtos.CreateSetRequest request, String teacherId) {
@@ -85,10 +88,26 @@ public class FlashcardService {
   }
 
   @Transactional
+  public FlashcardDtos.SetResponse duplicateSet(String setId, FlashcardDtos.DuplicateSetRequest request, String teacherId) {
+    FlashcardSet source = findSet(setId);
+    validateOwnership(source, teacherId);
+    if (request == null || !StringUtils.hasText(request.title())) throw new AppException(ErrorCode.METHOD_ARGUMENT_NOT_VALID);
+    List<FlashcardSet.Card> cards = source.getCards() == null ? List.of() : source.getCards().stream()
+        .map(card -> FlashcardSet.Card.builder().id(UUID.randomUUID().toString())
+            .frontContent(card.getFrontContent()).backContent(card.getBackContent()).hint(card.getHint())
+            .orderIndex(card.getOrderIndex()).build()).toList();
+    FlashcardSet copy = FlashcardSet.builder().title(request.title().trim())
+        .description(source.getDescription()).teacherId(teacherId).visible(false)
+        .cards(new ArrayList<>(cards)).build();
+    return toSetResponse(setRepository.save(copy), null);
+  }
+
+  @Transactional
   public FlashcardDtos.SetResponse updateSet(
       String setId, FlashcardDtos.UpdateSetRequest request, String teacherId) {
     FlashcardSet set = findSet(setId);
     validateOwnership(set, teacherId);
+    assertAssetMutable(setId);
     String nextRoadmapId = request.getRoadmapId() != null ? request.getRoadmapId() : set.getRoadmapId();
     validateTeacherRoadmapAccess(nextRoadmapId, teacherId);
     LocalDateTime nextStart = request.getStartDate() != null ? request.getStartDate() : set.getStartDate();
@@ -107,6 +126,7 @@ public class FlashcardService {
   public FlashcardDtos.SetResponse toggleVisibility(String setId, boolean visible, String teacherId) {
     FlashcardSet set = findSet(setId);
     validateOwnership(set, teacherId);
+    assertAssetMutable(setId);
     if (visible && (set.getCards() == null || set.getCards().isEmpty())) {
       throw new AppException(ErrorCode.INVALID_REQUEST);
     }
@@ -118,6 +138,7 @@ public class FlashcardService {
   public void deleteSet(String setId, String teacherId) {
     FlashcardSet set = findSet(setId);
     validateOwnership(set, teacherId);
+    assertAssetMutable(setId);
     set.setDeleted(true);
     set.setDeletedAt(LocalDateTime.now());
     set.setDeletedBy(teacherId);
@@ -336,8 +357,15 @@ public class FlashcardService {
   private FlashcardSet editableSet(String setId, String teacherId) {
     FlashcardSet set = findSet(setId);
     validateOwnership(set, teacherId);
+    assertAssetMutable(setId);
     if (Boolean.TRUE.equals(set.getVisible())) throw new AppException(ErrorCode.INVALID_REQUEST);
     return set;
+  }
+
+  private void assertAssetMutable(String setId) {
+    if (!assetMutationGuard.isMutable(RoadmapActivityAttachment.AssetType.FLASHCARD, setId)) {
+      throw new com.techmap.learning.exception.AppException(com.techmap.learning.exception.ErrorCode.LEARNING_ASSET_IMMUTABLE);
+    }
   }
 
   private FlashcardSet findSet(String setId) {

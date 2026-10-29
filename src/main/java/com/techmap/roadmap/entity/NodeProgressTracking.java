@@ -20,6 +20,8 @@ public class NodeProgressTracking extends BaseDocument {
     String nodeId;
     String roadmapId;
     String userId;
+    String allocationId;
+    String roadmapVersionId;
     @Builder.Default
     ENodeStatus trackingStatus = ENodeStatus.PENDING;
 }

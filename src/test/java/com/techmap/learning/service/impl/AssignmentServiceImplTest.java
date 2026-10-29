@@ -1,20 +1,27 @@
 package com.techmap.learning.service.impl;
 
 import com.techmap.learning.dto.request.assignment.CreateAssignmentRequest;
+import com.techmap.learning.dto.request.DuplicateContentRequest;
 import com.techmap.learning.dto.request.assignment.UpdateAssignmentFileUrlRequest;
 import com.techmap.learning.dto.request.assignment.UpdateAssignmentRequest;
 import com.techmap.learning.dto.response.assignment.AssignmentResponse;
 import com.techmap.learning.entity.Assignment;
+import com.techmap.learning.entity.AssignmentSubmission;
 import com.techmap.learning.enums.EAssignmentType;
 import com.techmap.learning.mapper.AssignmentMapper;
 import com.techmap.learning.repository.impl.AssignmentRepository;
+import com.techmap.learning.repository.impl.AssignmentSubmissionRepository;
 import com.techmap.roadmap.entity.RoadMap;
 import com.techmap.roadmap.entity.RoadMapAccessPermission;
 import com.techmap.roadmap.enums.ERoadMapPermission;
 import com.techmap.roadmap.repository.impl.RoadMapRepository;
+import com.techmap.classes.ClassRoadmapAllocation;
+import com.techmap.classes.ClassRoadmapAllocationService;
+import com.techmap.learning.service.RoadmapAssetMutationGuard;
 import com.techmap.shared.exception.AppException;
 import com.techmap.shared.exception.ErrorCode;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -32,12 +39,19 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class AssignmentServiceImplTest {
+
+  @BeforeEach
+  void allowMutableAssetsByDefault() {
+    org.mockito.Mockito.lenient().when(assetMutationGuard.isMutable(any(), org.mockito.ArgumentMatchers.anyString()))
+        .thenReturn(true);
+  }
 
   @Mock
   private AssignmentRepository assignmentRepository;
@@ -47,6 +61,15 @@ class AssignmentServiceImplTest {
 
   @Mock
   private AssignmentMapper assignmentMapper;
+
+  @Mock
+  private AssignmentSubmissionRepository assignmentSubmissionRepository;
+
+  @Mock
+  private ClassRoadmapAllocationService allocations;
+
+  @Mock
+  private RoadmapAssetMutationGuard assetMutationGuard;
 
   @InjectMocks
   private AssignmentServiceImpl assignmentService;
@@ -96,6 +119,92 @@ class AssignmentServiceImplTest {
     assertThat(captor.getValue().getTeacherId()).isEqualTo("teacher-1");
     assertThat(result.getRoadmapId()).isEqualTo(roadmapId);
     assertThat(result.getTeacherId()).isEqualTo("teacher-1");
+  }
+
+  @Test
+  void duplicateAssignmentCreatesUnassignedDraftWithoutDeadlineOrAllocation() {
+    authenticate("teacher-1", "Teacher One", "ROLE_TEACHER");
+    Assignment source = Assignment.builder().teacherId("teacher-1").roadmapId("roadmap-1")
+        .allocationId("allocation-1").roadmapVersionId("legacy-version").title("Old")
+        .description("Prompt").type(EAssignmentType.FILE_UPLOAD).visible(true)
+        .startDate(new java.util.Date()).endDate(new java.util.Date()).fileUrl("file-id").build();
+    source.setId("assignment-source");
+    when(assignmentRepository.findByIdAndIsDeletedFalse("assignment-source")).thenReturn(Optional.of(source));
+    when(assignmentRepository.save(any(Assignment.class))).thenAnswer(invocation -> invocation.getArgument(0));
+    when(assignmentMapper.toAssignmentResponse(any(Assignment.class))).thenReturn(AssignmentResponse.builder().title("Copy").build());
+
+    assignmentService.duplicateAssignment("assignment-source", new DuplicateContentRequest("Copy"));
+
+    ArgumentCaptor<Assignment> captor = ArgumentCaptor.forClass(Assignment.class);
+    verify(assignmentRepository).save(captor.capture());
+    Assignment copy = captor.getValue();
+    assertThat(copy.getId()).isNull();
+    assertThat(copy.getRoadmapId()).isNull();
+    assertThat(copy.getAllocationId()).isNull();
+    assertThat(copy.getRoadmapVersionId()).isNull();
+    assertThat(copy.getStartDate()).isNull();
+    assertThat(copy.getEndDate()).isNull();
+    assertThat(copy.isVisible()).isFalse();
+    assertThat(copy.getFileUrl()).isEqualTo("file-id");
+  }
+
+  @Test
+  void historicalWorkspaceReturnsOnlyTheSelectedVersionAndItsSavedUnsubmittedSubmission() {
+    authenticate("student-1", "Student One", "ROLE_STUDENT");
+    ClassRoadmapAllocation current = new ClassRoadmapAllocation();
+    current.setId("allocation-1"); current.setRoadmapId("roadmap-1"); current.setRoadmapVersionId("version-2");
+    RoadMap roadmap = RoadMap.builder().name("Java").build(); roadmap.setId("roadmap-1");
+    Assignment assignment = Assignment.builder().roadmapId("roadmap-1").allocationId("allocation-1")
+        .roadmapVersionId("version-1").title("Old assignment").visible(true).build();
+    assignment.setId("assignment-1");
+    AssignmentSubmission saved = AssignmentSubmission.builder().assignmentId("assignment-1")
+        .studentId("student-1").allocationId("allocation-1").roadmapVersionId("version-1")
+        .textContent("Saved draft text").fileIds(List.of("file-1")).submittedAt(null).build();
+    saved.setId("submission-1");
+    AssignmentResponse response = AssignmentResponse.builder().id("assignment-1").build();
+    when(allocations.requireLearnerAllocation("allocation-1", "student-1")).thenReturn(current);
+    when(allocations.requireHistoricalLearnerVersion("allocation-1", "roadmap-1", "version-1", "student-1"))
+        .thenReturn(current);
+    when(roadMapRepository.findByIdAndIsDeletedFalse("roadmap-1")).thenReturn(Optional.of(roadmap));
+    when(assignmentRepository.findByAllocationIdAndRoadmapVersionIdAndVisibleTrueAndIsDeletedFalse(
+        org.mockito.ArgumentMatchers.eq("allocation-1"), org.mockito.ArgumentMatchers.eq("version-1"), any()))
+        .thenReturn(List.of(assignment));
+    when(assignmentMapper.toAssignmentResponse(assignment)).thenReturn(response);
+    when(assignmentSubmissionRepository.findByAssignmentIdAndStudentIdAndIsDeletedFalse("assignment-1", "student-1"))
+        .thenReturn(Optional.of(saved));
+
+    var result = assignmentService.getStudentWorkspace("roadmap-1", 1, 20, "allocation-1", "version-1");
+
+    assertThat(result.getData()).hasSize(1);
+    assertThat(result.getData().get(0).getSubmissionId()).isEqualTo("submission-1");
+    assertThat(result.getData().get(0).getWorkspaceStatus()).isEqualTo("ACTIVE");
+    verify(assignmentRepository).findByAllocationIdAndRoadmapVersionIdAndVisibleTrueAndIsDeletedFalse(
+        org.mockito.ArgumentMatchers.eq("allocation-1"), org.mockito.ArgumentMatchers.eq("version-1"),
+        org.mockito.ArgumentMatchers.any());
+  }
+
+  @Test
+  void createAssignmentPinsServerResolvedAllocationAndPublishedVersion() {
+    authenticate("teacher-1", "Teacher One", "ROLE_TEACHER");
+    String roadmapId = "roadmap-1";
+    RoadMap roadmap = RoadMap.builder().ownerId("teacher-1").permissions(List.of()).build();
+    roadmap.setId(roadmapId);
+    ClassRoadmapAllocation allocation = new ClassRoadmapAllocation();
+    allocation.setId("allocation-1");
+    allocation.setRoadmapId(roadmapId);
+    allocation.setRoadmapVersionId("version-2");
+    CreateAssignmentRequest request = new CreateAssignmentRequest("Week 2", "", EAssignmentType.TEXT_SUBMISSION,
+        true, null, null, "allocation-1");
+    when(roadMapRepository.findByIdAndIsDeletedFalse(roadmapId)).thenReturn(Optional.of(roadmap));
+    when(allocations.requireTeacherAllocation("allocation-1", "teacher-1")).thenReturn(allocation);
+    when(assignmentMapper.toAssignment(request)).thenReturn(new Assignment());
+    when(assignmentRepository.save(any(Assignment.class))).thenAnswer(invocation -> invocation.getArgument(0));
+    when(assignmentMapper.toAssignmentResponse(any(Assignment.class))).thenReturn(new AssignmentResponse());
+
+    assignmentService.createAssignment(roadmapId, request);
+
+    verify(assignmentRepository).save(argThat(assignment -> "allocation-1".equals(assignment.getAllocationId())
+        && "version-2".equals(assignment.getRoadmapVersionId())));
   }
 
   @Test

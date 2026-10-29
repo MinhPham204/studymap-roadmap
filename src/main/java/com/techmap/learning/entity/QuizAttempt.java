@@ -37,6 +37,33 @@ public class QuizAttempt extends BaseModel {
   @Field("quiz_id")
   String quizId;
 
+  @Field("allocation_id")
+  String allocationId;
+
+  @Field("roadmap_id")
+  String roadmapId;
+
+  @Field("roadmap_migration_id")
+  String roadmapMigrationId;
+
+  @Field("asset_id")
+  String assetId;
+
+  @Field("logical_activity_id")
+  String logicalActivityId;
+
+  @Field("placement_id")
+  String placementId;
+
+  @Field("redo_requirement_id")
+  String redoRequirementId;
+
+  @Field("content_snapshot_json")
+  String contentSnapshotJson;
+
+  @Field("roadmap_version_id")
+  String roadmapVersionId;
+
   @Field("quiz")
   Quiz quiz;
 

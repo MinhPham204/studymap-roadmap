@@ -7,7 +7,7 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
-@RequestMapping("/api/classes/{classId}/allocations/{allocationId}/study/{versionId}")
+@RequestMapping("/api/classes/{classId}/legacy-allocations/{allocationId}/study/{versionId}")
 @PreAuthorize("hasAnyRole('TEACHER', 'STUDENT')")
 @RequiredArgsConstructor
 public class StudyController {
