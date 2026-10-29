@@ -14,6 +14,7 @@ public class ClassAnnouncement {
     @Id private String id;
     @Indexed private String classId;
     private String groupId;
+    private String allocationId;
     private String title;
     private String body;
     private Instant createdAt;

@@ -55,6 +55,8 @@ public class QuizAttemptServiceImpl implements QuizAttemptService {
   QuizRepository quizRepository;
   QuizAttemptRepository quizAttemptRepository;
   QuizAttemptMapper quizAttemptMapper;
+  com.techmap.classes.AllocationLearningAccess allocationAccess;
+  org.springframework.beans.factory.ObjectProvider<com.techmap.classes.StudyEvidenceService> studyEvidence;
 
   @Override
   @Transactional
@@ -105,6 +107,8 @@ public class QuizAttemptServiceImpl implements QuizAttemptService {
 
     // 3. Validate not already submitted
     validateNotAlreadySubmitted(attempt);
+    if (attempt.getQuiz().getScope() != null) allocationAccess.check(attempt.getQuiz().getScope(), "QUIZ", studentId, true);
+    if (attempt.getQuiz().getScope() != null && isAttemptExpired(attempt)) throw new AppException(ErrorCode.ATTEMPT_EXPIRED);
 
     // 4. Get quiz questions for evaluation
     Quiz quiz = attempt.getQuiz();
@@ -112,15 +116,27 @@ public class QuizAttemptServiceImpl implements QuizAttemptService {
         .filter(q -> !Boolean.TRUE.equals(q.getDeleted()))
         .toList();
 
+    for (Question question : questions) {
+      if (!Boolean.TRUE.equals(question.getRequiredBeforeSubmit())) continue;
+      boolean answered = request.getAnswers().stream().anyMatch(answer -> question.getId().equals(answer.getQuestionId())
+          && (question.getQuestionType() == QuestionType.SHORT_ANSWER
+              ? answer.getTextAnswer() != null && !answer.getTextAnswer().isBlank()
+              : answer.getSelectedOptionId() != null && question.getOptions().stream().anyMatch(o -> !Boolean.TRUE.equals(o.getDeleted()) && o.getId().equals(answer.getSelectedOptionId()))));
+      if (!answered) throw new AppException(ErrorCode.INVALID_REQUEST);
+    }
+
     // Create a map for quick lookup
     Map<String, Question> questionMap = questions.stream()
         .collect(Collectors.toMap(Question::getId, Function.identity()));
 
     // 5. Evaluate each answer and create AttemptAnswer records
     int correctCount = 0;
+    java.util.Set<String> answered = new java.util.HashSet<>();
     for (AnswerSubmission submission : request.getAnswers()) {
+      if (!answered.add(submission.getQuestionId())) throw new AppException(ErrorCode.INVALID_REQUEST);
       Question question = questionMap.get(submission.getQuestionId());
       if (question == null) {
+        if (quiz.getScope() != null) throw new AppException(ErrorCode.INVALID_REQUEST);
         log.warn("Question not found for submission: {}", submission.getQuestionId());
         continue;
       }
@@ -168,6 +184,14 @@ public class QuizAttemptServiceImpl implements QuizAttemptService {
     attempt.setIsPassed(isPassed);
     attempt.setCompletionTimeSeconds(completionTimeSeconds);
     attempt.setSubmittedAt(now);
+    attempt.setAutoSubmitted(false);
+    if (quiz.getScope() != null) {
+      var deadline = allocationAccess.deadline(quiz.getScope(), quiz.getNodeId(), studentId);
+      attempt.setEffectiveDeadline(deadline);
+      attempt.setLate(deadline != null && java.time.Instant.now().isAfter(deadline));
+      // D01/D02 are OPEN: raw quiz score is not a node-completion decision.
+      attempt.setIsPassed(isPassed);
+    }
 
     QuizAttempt savedAttempt = quizAttemptRepository.save(attempt);
     log.info("Quiz attempt submitted. Score: {}, Passed: {}", score, isPassed);
@@ -191,7 +215,7 @@ public class QuizAttemptServiceImpl implements QuizAttemptService {
       throw new AppException(ErrorCode.ACCESS_DENIED);
     }
 
-    return quizAttemptMapper.toResponse(attempt, true);
+    return quizAttemptMapper.toResponse(attempt, attempt.getSubmittedAt() != null);
   }
 
   @Override
@@ -200,6 +224,8 @@ public class QuizAttemptServiceImpl implements QuizAttemptService {
     log.info("Getting attempts for quiz: {} by student: {}", quizId, studentId);
 
     List<QuizAttempt> attempts = quizAttemptRepository.findByQuizIdAndStudentId(quizId, studentId);
+    for (var attempt : attempts) if (attempt.getQuiz().getScope() != null)
+      allocationAccess.check(attempt.getQuiz().getScope(), "QUIZ", studentId, false);
     return attempts.stream()
         .map(quizAttemptMapper::toSummaryResponse)
         .toList();
@@ -323,6 +349,7 @@ public class QuizAttemptServiceImpl implements QuizAttemptService {
 
     if (inProgress.isPresent()) {
       QuizAttempt attempt = inProgress.get();
+      if (attempt.getQuiz().getScope() != null) allocationAccess.check(attempt.getQuiz().getScope(), "QUIZ", studentId, false);
       // Check if attempt has expired based on duration
       if (isAttemptExpired(attempt)) {
         log.info("Active attempt {} has expired, auto-submitting with score=0", attempt.getId());
@@ -374,6 +401,20 @@ public class QuizAttemptServiceImpl implements QuizAttemptService {
     // 2. Check availability window
     validateQuizDateRange(quiz);
 
+    return startResolvedQuiz(quiz, studentId, studentName);
+  }
+
+  /** Uses the same attempt/resume engine with a server-resolved immutable publication. */
+  @Transactional
+  public QuizAttemptStatusResponse startScopedAttempt(com.techmap.learning.entity.LearningScope scope, String studentId, String studentName) {
+    var evidence = studyEvidence.getIfAvailable();
+    if (evidence != null) evidence.assertQuizReady(scope, studentId);
+    return startResolvedQuiz(allocationAccess.quiz(scope, studentId), studentId, studentName);
+  }
+
+  private QuizAttemptStatusResponse startResolvedQuiz(Quiz quiz, String studentId, String studentName) {
+    String quizId = quiz.getId();
+
     // 3. If an in-progress attempt exists and is still valid, return it (continue)
     Optional<QuizAttempt> existingAttempt = quizAttemptRepository.findInProgressAttempt(quizId, studentId);
     if (existingAttempt.isPresent()) {
@@ -388,7 +429,9 @@ public class QuizAttemptServiceImpl implements QuizAttemptService {
           ? active.getStartedAt().plusMinutes(quiz.getDurationMinutes())
           : LocalDateTime.now());
       active.setScore(BigDecimal.ZERO);
+      active.setAutoSubmitted(true);
       active.setIsPassed(false);
+      if (quiz.getScope() != null) active.setIsPassed(null);
       quizAttemptRepository.save(active);
     }
 
@@ -421,6 +464,7 @@ public class QuizAttemptServiceImpl implements QuizAttemptService {
     QuizAttempt attempt = findAttemptById(attemptId);
     validateAttemptOwnership(attempt, studentId);
     validateNotAlreadySubmitted(attempt);
+    if (attempt.getQuiz().getScope() != null) allocationAccess.check(attempt.getQuiz().getScope(), "QUIZ", studentId, true);
 
     // Check if attempt has expired
     if (isAttemptExpired(attempt)) {
@@ -475,7 +519,15 @@ public class QuizAttemptServiceImpl implements QuizAttemptService {
   @Override
   @Transactional(readOnly = true)
   public int getAttemptCount(String quizId, String studentId) {
+    for (var a : quizAttemptRepository.findByQuizIdAndStudentId(quizId, studentId))
+      if (a.getQuiz().getScope() != null) allocationAccess.check(a.getQuiz().getScope(), "QUIZ", studentId, false);
     return quizAttemptRepository.countByQuizIdAndStudentId(quizId, studentId);
+  }
+
+  public List<QuizAttemptSummaryResponse> getScopedClassAttempts(com.techmap.learning.entity.LearningScope scope, String teacherId) {
+    allocationAccess.owner(scope, teacherId); allocationAccess.check(scope, "QUIZ", teacherId, false);
+    return quizAttemptRepository.findByQuizId(scope.instanceId(), Pageable.unpaged()).stream()
+        .map(quizAttemptMapper::toSummaryResponse).toList();
   }
 
   @Override
@@ -497,8 +549,11 @@ public class QuizAttemptServiceImpl implements QuizAttemptService {
   }
 
   private QuizAttempt findAttemptById(String attemptId) {
-    return quizAttemptRepository.findByIdAndNotDeleted(attemptId)
+    QuizAttempt attempt = quizAttemptRepository.findByIdAndNotDeleted(attemptId)
         .orElseThrow(() -> new AppException(ErrorCode.ATTEMPT_NOT_FOUND));
+    if (attempt.getQuiz().getScope() != null) allocationAccess.check(attempt.getQuiz().getScope(), "QUIZ",
+        com.techmap.shared.utils.AuthenticationUtil.getUserIdFromToken(), false);
+    return attempt;
   }
 
   private void validateQuizAvailability(Quiz quiz) {
@@ -539,6 +594,7 @@ public class QuizAttemptServiceImpl implements QuizAttemptService {
     if (!attempt.getStudentId().equals(studentId)) {
       throw new AppException(ErrorCode.ACCESS_DENIED);
     }
+    if (attempt.getQuiz().getScope() != null) allocationAccess.check(attempt.getQuiz().getScope(), "QUIZ", studentId, false);
   }
 
   private void validateNotAlreadySubmitted(QuizAttempt attempt) {
@@ -629,11 +685,14 @@ public class QuizAttemptServiceImpl implements QuizAttemptService {
    */
   private void autoSubmitExpiredAttempt(QuizAttempt attempt) {
     Quiz quiz = attempt.getQuiz();
+    if (quiz.getScope() != null) allocationAccess.check(quiz.getScope(), "QUIZ", attempt.getStudentId(), true);
     attempt.setSubmittedAt(quiz.getDurationMinutes() != null
         ? attempt.getStartedAt().plusMinutes(quiz.getDurationMinutes())
         : LocalDateTime.now());
     attempt.setScore(BigDecimal.ZERO);
+    attempt.setAutoSubmitted(true);
     attempt.setIsPassed(false);
+    if (quiz.getScope() != null) attempt.setIsPassed(null);
     quizAttemptRepository.save(attempt);
   }
 }

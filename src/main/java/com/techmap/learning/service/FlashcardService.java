@@ -50,6 +50,7 @@ public class FlashcardService {
   FlashcardSetRepository setRepository;
   FlashcardStudySessionRepository sessionRepository;
   RoadMapRepository roadMapRepository;
+  com.techmap.classes.AllocationLearningAccess allocationAccess;
 
   @Transactional
   public FlashcardDtos.SetResponse createSet(FlashcardDtos.CreateSetRequest request, String teacherId) {
@@ -212,13 +213,23 @@ public class FlashcardService {
   public List<FlashcardDtos.SetResponse> getAvailableSets(String studentId) {
     List<String> roadmapIds = roadMapRepository.findByPermissions_UserIdAndIsDeletedFalse(studentId).stream()
         .map(RoadMap::getId).filter(Objects::nonNull).distinct().toList();
-    if (roadmapIds.isEmpty()) return List.of();
     LocalDateTime now = LocalDateTime.now();
-    return setRepository.findByRoadmapIdInAndVisibleTrueAndDeletedFalseOrderByCreatedAtDesc(roadmapIds).stream()
+    var result = new ArrayList<FlashcardDtos.SetResponse>();
+    if (!roadmapIds.isEmpty()) result.addAll(setRepository.findByRoadmapIdInAndVisibleTrueAndDeletedFalseOrderByCreatedAtDesc(roadmapIds).stream()
         .filter(set -> (set.getStartDate() == null || !set.getStartDate().isAfter(now))
             && (set.getEndDate() == null || !set.getEndDate().isBefore(now)))
         .map(set -> toSetResponse(set, buildStudentSummary(set.getId(), studentId)))
-        .toList();
+        .toList());
+    for (var assigned : allocationAccess.availableFlashcards(studentId)) {
+      var scope = assigned.scope();
+      var response = toSetResponse(assigned.set(), buildStudentSummary(scope.instanceId(), studentId));
+      response.setScope(scope);
+      response.setClassName(assigned.className());
+      response.setRoadmapName(assigned.roadmapName());
+      response.setEffectiveDeadline(allocationAccess.deadline(scope, assigned.set().getNodeId(), studentId));
+      result.add(response);
+    }
+    return result;
   }
 
   @Transactional
@@ -226,11 +237,21 @@ public class FlashcardService {
     FlashcardSet set = findSet(setId);
     validateStudentAccess(set, studentId);
     validateAvailable(set);
+    return startResolvedSession(set, null, studentId);
+  }
+
+  @Transactional
+  public FlashcardDtos.SessionResponse startScopedSession(com.techmap.learning.entity.LearningScope scope, String studentId) {
+    return startResolvedSession(allocationAccess.flashcards(scope, studentId, true), scope, studentId);
+  }
+
+  private FlashcardDtos.SessionResponse startResolvedSession(FlashcardSet set, com.techmap.learning.entity.LearningScope scope, String studentId) {
+    String setId = set.getId();
     FlashcardStudySession session = sessionRepository
         .findFirstBySetIdAndStudentIdAndStatusOrderByCreatedAtDesc(
             setId, studentId, FlashcardStudySession.Status.IN_PROGRESS)
         .orElseGet(() -> sessionRepository.save(FlashcardStudySession.builder()
-            .setId(setId).studentId(studentId).startedAt(LocalDateTime.now()).build()));
+            .setId(setId).scope(scope).studentId(studentId).startedAt(LocalDateTime.now()).build()));
     return toSessionResponse(session, set);
   }
 
@@ -238,7 +259,7 @@ public class FlashcardService {
   public FlashcardDtos.SessionResponse getSession(String sessionId, String studentId) {
     FlashcardStudySession session = sessionRepository.findByIdAndStudentId(sessionId, studentId)
         .orElseThrow(() -> new AppException(ErrorCode.FLASHCARD_SESSION_NOT_FOUND));
-    return toSessionResponse(session, findSet(session.getSetId()));
+    return toSessionResponse(session, sessionSet(session, studentId, false));
   }
 
   @Transactional
@@ -249,7 +270,7 @@ public class FlashcardService {
     if (session.getStatus() == FlashcardStudySession.Status.COMPLETED) {
       throw new AppException(ErrorCode.INVALID_REQUEST);
     }
-    FlashcardSet set = findSet(session.getSetId());
+    FlashcardSet set = sessionSet(session, studentId, true);
     findCard(set, cardId);
     FlashcardStudySession.CardProgress progress = session.getProgress().stream()
         .filter(item -> Objects.equals(item.getCardId(), cardId))
@@ -271,9 +292,23 @@ public class FlashcardService {
   public FlashcardDtos.SessionResponse completeSession(String sessionId, String studentId) {
     FlashcardStudySession session = sessionRepository.findByIdAndStudentId(sessionId, studentId)
         .orElseThrow(() -> new AppException(ErrorCode.FLASHCARD_SESSION_NOT_FOUND));
+    FlashcardSet set = sessionSet(session, studentId, true);
+    if (session.getScope() != null && set.getCards().stream().anyMatch(card -> session.getProgress().stream().noneMatch(p -> card.getId().equals(p.getCardId()))))
+      throw new AppException(ErrorCode.INVALID_REQUEST);
+    if (session.getStatus() == FlashcardStudySession.Status.COMPLETED) return toSessionResponse(session, set);
     session.setStatus(FlashcardStudySession.Status.COMPLETED);
     session.setCompletedAt(LocalDateTime.now());
-    return toSessionResponse(sessionRepository.save(session), findSet(session.getSetId()));
+    if (session.getScope() != null) {
+      var deadline = allocationAccess.deadline(session.getScope(), set.getNodeId(), studentId);
+      session.setEffectiveDeadline(deadline);
+      session.setLate(deadline != null && java.time.Instant.now().isAfter(deadline));
+    }
+    return toSessionResponse(sessionRepository.save(session), set);
+  }
+
+  private FlashcardSet sessionSet(FlashcardStudySession session, String studentId, boolean write) {
+    return session.getScope() == null ? findSet(session.getSetId())
+        : allocationAccess.flashcards(session.getScope(), studentId, write);
   }
 
   @Transactional(readOnly = true)
@@ -382,6 +417,7 @@ public class FlashcardService {
         .map(item -> FlashcardDtos.ProgressResponse.builder().cardId(item.getCardId()).rating(item.getRating())
             .reviewCount(item.getReviewCount()).lastReviewedAt(item.getLastReviewedAt()).build()).toList();
     return FlashcardDtos.SessionResponse.builder()
+        .scope(session.getScope()).late(session.getLate()).effectiveDeadline(session.getEffectiveDeadline())
         .id(session.getId()).setId(session.getSetId()).studentId(session.getStudentId()).status(session.getStatus())
         .currentIndex(session.getCurrentIndex()).startedAt(session.getStartedAt()).completedAt(session.getCompletedAt())
         .progress(progress).flashcardSet(toSetResponse(set, null)).build();

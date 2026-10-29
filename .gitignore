@@ -66,3 +66,9 @@ skills-lock.json
 roadmap_service.js
 seed_*.js
 *.mongodb.js
+
+# Bản tài liệu local đã gộp vào docs/roadmap-service/API.md của repo docs
+/docs/CLASS_ALLOCATIONS.md
+/docs/CLASS_DASHBOARD.md
+/docs/CLASS_LEARNING_ALERTS.md
+/docs/CLASS_STUDY_PROGRESS.md

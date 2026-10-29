@@ -28,6 +28,12 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 @Slf4j
 public class GlobalExceptionHandler {
 
+    @ExceptionHandler(com.techmap.shared.exception.AppException.class)
+    ResponseEntity<ApiResponse<Void>> allocationAccess(com.techmap.shared.exception.AppException exception) {
+        var code = exception.getErrorCode();
+        return ResponseEntity.status(code.getStatusCode()).body(ApiResponse.<Void>builder().code(code.getCode()).message(code.getMessage()).build());
+    }
+
     /*
      * This method is address all exceptions
      */

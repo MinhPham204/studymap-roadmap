@@ -16,7 +16,7 @@ public interface QuizAttemptRepository extends MongoRepository<QuizAttempt, Stri
     @Query(value = "{ 'quiz_id': ?0, 'student_id': ?1, 'deleted': false }", sort = "{ 'attempt_number': -1 }")
     List<QuizAttempt> findByQuizIdAndStudentId(String quizId, String studentId);
 
-    @Query(value = "{ 'student_id': ?0, 'deleted': false }", sort = "{ 'started_at': -1 }")
+    @Query(value = "{ 'student_id': ?0, 'deleted': false, 'quiz.scope': null }", sort = "{ 'started_at': -1 }")
     Page<QuizAttempt> findByStudentId(String studentId, Pageable pageable);
 
     @Query(value = "{ 'quiz_id': ?0, 'student_id': ?1, 'deleted': false }", sort = "{ 'attempt_number': -1 }")

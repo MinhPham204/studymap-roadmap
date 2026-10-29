@@ -25,6 +25,9 @@ import java.util.List;
 @FieldDefaults(level = AccessLevel.PRIVATE)
 public class CreateQuestionRequest {
 
+  @Builder.Default
+  Boolean requiredBeforeSubmit = false;
+
   @NotBlank(message = "Question text is required")
   @Size(max = 5000, message = "Question text must not exceed 5000 characters")
   String questionText;

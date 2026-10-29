@@ -29,6 +29,11 @@ import java.util.List;
 })
 public class QuizAttempt extends BaseModel {
 
+  Boolean late;
+  @Builder.Default
+  Boolean autoSubmitted = false;
+  java.time.Instant effectiveDeadline;
+
   @Field("quiz_id")
   String quizId;
 

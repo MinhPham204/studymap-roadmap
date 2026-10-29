@@ -49,7 +49,14 @@ public enum ErrorCode {
     CLASS_GROUP_INVALID_MEMBER(1034, "Group members must be current students of this class", HttpStatus.BAD_REQUEST),
     CLASS_ANNOUNCEMENT_NOT_FOUND(1035, "Class announcement not found", HttpStatus.NOT_FOUND),
     BULK_COMPLETION_RETIRED(1036, "Bulk completion is no longer supported. Completion requires learning evidence.", HttpStatus.GONE),
-    COMPLETION_EVIDENCE_REQUIRED(1037, "Completion is calculated from learning requirements and cannot be set manually.", HttpStatus.FORBIDDEN);
+    COMPLETION_EVIDENCE_REQUIRED(1037, "Completion is calculated from learning requirements and cannot be set manually.", HttpStatus.FORBIDDEN),
+    PUBLISHED_VERSION_NOT_FOUND(1038, "Published version not found", HttpStatus.NOT_FOUND),
+    ALLOCATION_NOT_FOUND(1039, "Allocation not found", HttpStatus.NOT_FOUND),
+    ALLOCATION_NOT_STARTED(1040, "Allocation has not started", HttpStatus.FORBIDDEN),
+    ALLOCATION_CONFLICT(1041, "Allocation changed; reload before saving", HttpStatus.CONFLICT),
+    STUDY_PLAN_REQUIRED(1042, "Teacher must configure learning activities first", HttpStatus.CONFLICT),
+    READING_TIME_REQUIRED(1043, "Read for at least 30 active seconds before confirming", HttpStatus.FORBIDDEN),
+    VIDEO_COVERAGE_REQUIRED(1044, "Watch at least two thirds of each related video before starting the quiz", HttpStatus.FORBIDDEN);
 
     ErrorCode(int code, String message, HttpStatusCode statusCode) {
         this.code = code;

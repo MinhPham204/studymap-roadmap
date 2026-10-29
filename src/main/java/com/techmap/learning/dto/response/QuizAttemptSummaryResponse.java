@@ -22,6 +22,10 @@ import java.time.LocalDateTime;
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public class QuizAttemptSummaryResponse {
 
+  com.techmap.learning.entity.LearningScope scope;
+  Boolean late;
+  java.time.Instant effectiveDeadline;
+
   String id;
   String studentId;
   String studentName;

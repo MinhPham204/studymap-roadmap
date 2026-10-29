@@ -28,6 +28,14 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
     ClassController.class,
     ClassGroupController.class,
     ClassAnnouncementController.class,
+    com.techmap.classes.PublishedVersionController.class,
+    com.techmap.classes.ClassAllocationController.class,
+    com.techmap.classes.AssignedRoadmapController.class,
+    com.techmap.classes.AllocationLearningController.class,
+    com.techmap.classes.StudyController.class,
+    com.techmap.classes.ClassDashboardController.class,
+    com.techmap.classes.LearningAlertController.class,
+    com.techmap.learning.controller.FlashcardStudentController.class,
     RoadMapController.class,
     RoadMapAccessPermissionController.class,
     RoadmapCategoryController.class,
@@ -41,6 +49,18 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 })
 @Slf4j
 public class GlobalExceptionHandler {
+
+  @ExceptionHandler(com.techmap.learning.exception.AppException.class)
+  ResponseEntity<ApiResponse<Void>> learningError(com.techmap.learning.exception.AppException exception) {
+    var code = exception.getErrorCode();
+    return ResponseEntity.status(code.getStatusCode()).body(ApiResponse.<Void>builder().code(code.getCode()).message(code.getMessage()).build());
+  }
+
+  @ExceptionHandler(org.springframework.dao.OptimisticLockingFailureException.class)
+  ResponseEntity<ApiResponse<Void>> allocationConflict(org.springframework.dao.OptimisticLockingFailureException exception) {
+    return ResponseEntity.status(409).body(ApiResponse.<Void>builder().code(ErrorCode.ALLOCATION_CONFLICT.getCode())
+        .message(ErrorCode.ALLOCATION_CONFLICT.getMessage()).build());
+  }
 
   /*
    * This method handles Spring Security AccessDeniedException

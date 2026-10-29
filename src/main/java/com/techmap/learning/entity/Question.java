@@ -24,6 +24,9 @@ import java.util.List;
 })
 public class Question extends BaseModel {
 
+  @Builder.Default
+  Boolean requiredBeforeSubmit = false;
+
   @Field("quiz_id")
   String quizId;
 

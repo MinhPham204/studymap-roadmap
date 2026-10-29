@@ -35,7 +35,7 @@ class FlashcardServiceTest {
 
   @BeforeEach
   void setUp() {
-    service = new FlashcardService(setRepository, sessionRepository, roadMapRepository);
+    service = new FlashcardService(setRepository, sessionRepository, roadMapRepository, null);
   }
 
   @Test

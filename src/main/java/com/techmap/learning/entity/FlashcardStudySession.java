@@ -29,6 +29,10 @@ import java.util.List;
 })
 public class FlashcardStudySession extends BaseModel {
 
+  LearningScope scope;
+  Boolean late;
+  java.time.Instant effectiveDeadline;
+
   public enum Status { IN_PROGRESS, COMPLETED }
   public enum Rating { NOT_YET, HARD, REMEMBERED }
 

@@ -59,6 +59,9 @@ public final class FlashcardDtos {
 
   @Data @Builder @NoArgsConstructor @AllArgsConstructor @FieldDefaults(level = AccessLevel.PRIVATE)
   public static class SetResponse {
+    com.techmap.learning.entity.LearningScope scope;
+    String className;
+    java.time.Instant effectiveDeadline;
     String id;
     String title;
     String description;
@@ -87,6 +90,9 @@ public final class FlashcardDtos {
 
   @Data @Builder @NoArgsConstructor @AllArgsConstructor @FieldDefaults(level = AccessLevel.PRIVATE)
   public static class SessionResponse {
+    com.techmap.learning.entity.LearningScope scope;
+    Boolean late;
+    java.time.Instant effectiveDeadline;
     String id;
     String setId;
     String studentId;

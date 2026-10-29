@@ -27,6 +27,10 @@ import java.util.List;
 })
 public class AssignmentSubmission extends BaseDocument {
 
+  LearningScope scope;
+  Boolean late;
+  java.time.Instant effectiveDeadline;
+
   @Indexed
   @Field("assignment_id")
   String assignmentId;

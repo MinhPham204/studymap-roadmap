@@ -48,6 +48,8 @@ public class QuizAttemptMapper {
     }
 
     QuizAttemptResponse.QuizAttemptResponseBuilder builder = QuizAttemptResponse.builder()
+        .scope(attempt.getQuiz() != null ? attempt.getQuiz().getScope() : null)
+        .late(attempt.getLate()).effectiveDeadline(attempt.getEffectiveDeadline())
         .id(attempt.getId())
         .studentId(attempt.getStudentId())
         .studentName(attempt.getStudentName())
@@ -92,6 +94,8 @@ public class QuizAttemptMapper {
       return null;
     }
     return QuizAttemptSummaryResponse.builder()
+        .scope(attempt.getQuiz() != null ? attempt.getQuiz().getScope() : null)
+        .late(attempt.getLate()).effectiveDeadline(attempt.getEffectiveDeadline())
         .id(attempt.getId())
         .studentId(attempt.getStudentId())
         .studentName(attempt.getStudentName())
@@ -285,6 +289,7 @@ public class QuizAttemptMapper {
     }
 
     return QuestionAttemptResponse.builder()
+        .requiredBeforeSubmit(question.getRequiredBeforeSubmit())
         .id(question.getId())
         .questionText(question.getQuestionText())
         .questionType(question.getQuestionType())

@@ -25,6 +25,8 @@ import java.util.List;
 })
 public class Quiz extends BaseModel {
 
+    LearningScope scope;
+
     @Field("title")
     String title;
 

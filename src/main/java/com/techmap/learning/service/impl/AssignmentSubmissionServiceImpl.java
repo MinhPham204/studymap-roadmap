@@ -56,6 +56,7 @@ public class AssignmentSubmissionServiceImpl implements IAssignmentSubmissionSer
         RoadMapRepository roadMapRepository;
         IStorageGrpcClient storageGrpcClient;
         IProfileGrpcClient profileGrpcClient;
+        com.techmap.classes.AllocationLearningAccess allocationAccess;
 
         @Override
         public AssignmentSubmissionResponse submit(String assignmentId, SubmitAssignmentRequest request) {
@@ -67,6 +68,19 @@ public class AssignmentSubmissionServiceImpl implements IAssignmentSubmissionSer
                         throw new AppException(ErrorCode.ASSIGNMENT_NOT_FOUND);
                 }
                 ensureSubmissionWindowOpen(assignment);
+
+                return saveSubmission(assignment, request, null);
+        }
+
+        @Transactional
+        public AssignmentSubmissionResponse submitScoped(com.techmap.learning.entity.LearningScope scope, SubmitAssignmentRequest request) {
+                String userId = AuthenticationUtil.getUserIdFromToken();
+                return saveSubmission(allocationAccess.assignment(scope, userId, true), request, scope);
+        }
+
+        private AssignmentSubmissionResponse saveSubmission(Assignment assignment, SubmitAssignmentRequest request,
+                        com.techmap.learning.entity.LearningScope scope) {
+                String assignmentId = assignment.getId();
 
                 String studentId = AuthenticationUtil.getUserIdFromToken();
                 AssignmentSubmission submission = assignmentSubmissionRepository
@@ -86,6 +100,12 @@ public class AssignmentSubmissionServiceImpl implements IAssignmentSubmissionSer
                 submission.setGrade(null);
                 submission.setFeedback(null);
                 submission.setSubmittedAt(new Date());
+                submission.setScope(scope);
+                if (scope != null) {
+                        var deadline = allocationAccess.deadline(scope, null, studentId);
+                        submission.setEffectiveDeadline(deadline);
+                        submission.setLate(deadline != null && submission.getSubmittedAt().toInstant().isAfter(deadline));
+                }
 
                 return buildSubmissionResponse(assignmentSubmissionRepository.save(submission), false);
         }
@@ -180,12 +200,53 @@ public class AssignmentSubmissionServiceImpl implements IAssignmentSubmissionSer
                                 showGrade);
         }
 
+        public AssignmentSubmissionResponse getScoped(com.techmap.learning.entity.LearningScope scope) {
+                String userId = AuthenticationUtil.getUserIdFromToken();
+                allocationAccess.assignment(scope, userId, false);
+                var submission = assignmentSubmissionRepository.findByAssignmentIdAndStudentId(scope.instanceId(), userId)
+                        .orElseThrow(() -> new AppException(ErrorCode.ASSIGNMENT_SUBMISSION_NOT_FOUND));
+                return buildSubmissionResponse(submission, true);
+        }
+
+        public List<AssignmentSubmissionResponse> scopedSubmissions(com.techmap.learning.entity.LearningScope scope) {
+                String userId = AuthenticationUtil.getUserIdFromToken();
+                allocationAccess.owner(scope, userId);
+                allocationAccess.assignment(scope, userId, false);
+                return assignmentSubmissionRepository.findByAssignmentIdAndIsDeletedFalse(scope.instanceId(), Pageable.unpaged())
+                        .stream().map(s -> buildSubmissionResponse(s, true)).toList();
+        }
+
+        public AssignmentSubmissionResponse gradeScoped(com.techmap.learning.entity.LearningScope scope, String submissionId,
+                                                       GradeSubmissionRequest request) {
+                String userId = AuthenticationUtil.getUserIdFromToken();
+                allocationAccess.owner(scope, userId);
+                allocationAccess.assignment(scope, userId, false);
+                var submission = assignmentSubmissionRepository.findById(submissionId)
+                        .filter(s -> !Boolean.TRUE.equals(s.getIsDeleted()) && scope.equals(s.getScope()))
+                        .orElseThrow(() -> new AppException(ErrorCode.ASSIGNMENT_SUBMISSION_NOT_FOUND));
+                submission.setGrade(request.grade()); submission.setFeedback(request.feedback());
+                submission.setStatus(ESubmissionStatus.GRADED);
+                return buildSubmissionResponse(assignmentSubmissionRepository.save(submission), true);
+        }
+
+        public AssignmentSubmissionResponse rejectScoped(com.techmap.learning.entity.LearningScope scope, String submissionId, String feedback) {
+                String userId = AuthenticationUtil.getUserIdFromToken();
+                allocationAccess.owner(scope, userId); allocationAccess.assignment(scope, userId, false);
+                var submission = assignmentSubmissionRepository.findById(submissionId)
+                        .filter(s -> !Boolean.TRUE.equals(s.getIsDeleted()) && scope.equals(s.getScope()))
+                        .orElseThrow(() -> new AppException(ErrorCode.ASSIGNMENT_SUBMISSION_NOT_FOUND));
+                submission.setStatus(ESubmissionStatus.REJECTED); submission.setGrade(null); submission.setFeedback(feedback);
+                return buildSubmissionResponse(assignmentSubmissionRepository.save(submission), true);
+        }
+
         private AssignmentSubmissionResponse buildSubmissionResponse(AssignmentSubmission submission,
                         Map<String, AssignmentSubmissionFileResponse> filesById,
                         Map<String, UserProfileInfo> studentProfiles,
                         boolean showGrade) {
                 AssignmentSubmissionResponse response = assignmentSubmissionMapper
                                 .toAssignmentSubmissionResponse(submission);
+                response.setScope(submission.getScope()); response.setLate(submission.getLate());
+                response.setEffectiveDeadline(submission.getEffectiveDeadline());
 
                 List<String> normalizedFileIds = normalizeFileIds(submission.getFileIds());
                 response.setFiles(normalizedFileIds.stream()

@@ -16,5 +16,6 @@ public final class ClassAnnouncementDtos {
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record AnnouncementResponse(String announcementId, String classId, String groupId,
-                                       String title, String body, Instant createdAt, Integer pendingNotifications) {}
+                                       String title, String body, Instant createdAt, Integer pendingNotifications,
+                                       String allocationId) {}
 }

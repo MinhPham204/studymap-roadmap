@@ -23,6 +23,8 @@ import java.util.List;
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public class QuestionAttemptResponse {
 
+  Boolean requiredBeforeSubmit;
+
   String id;
   String questionText;
   QuestionType questionType;

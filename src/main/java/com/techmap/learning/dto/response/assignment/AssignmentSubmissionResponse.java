@@ -15,6 +15,9 @@ import java.util.List;
 @Builder
 @FieldDefaults(level = AccessLevel.PRIVATE)
 public class AssignmentSubmissionResponse {
+  com.techmap.learning.entity.LearningScope scope;
+  Boolean late;
+  java.time.Instant effectiveDeadline;
   String id;
   String assignmentId;
   String roadmapId;

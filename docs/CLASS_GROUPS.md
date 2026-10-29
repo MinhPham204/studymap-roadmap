@@ -26,4 +26,4 @@ docker build --target builder -t studymap-c2-tests ./roadmap-service
 docker run --rm --network container:memap-mongo -e C1_TEST_MONGO_URI=mongodb://localhost:27017 studymap-c2-tests mvn -B -ntp '-Dtest=ClassControllerTest,ClassServiceIntegrationTest,ClassApiIntegrationTest,ClassGroupApiIntegrationTest' test
 ```
 
-The group integration suite runs actual Spring MVC, JWT role checks, service and MongoDB. Only its randomly named `c2_test_groups_*` database is dropped. Without `C1_TEST_MONGO_URI`, integration tests are skipped, which is not acceptance evidence. See root `ACCEPTANCE_C2.md` for actual results and UI demo steps.
+The group integration suite runs actual Spring MVC, JWT role checks, service and MongoDB. Only its randomly named `c2_test_groups_*` database is dropped. Without `C1_TEST_MONGO_URI`, integration tests are skipped, which is not acceptance evidence. See root `ACCEPTANCE.md` for actual results and UI demo steps.

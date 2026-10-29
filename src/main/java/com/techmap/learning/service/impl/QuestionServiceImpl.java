@@ -56,6 +56,7 @@ public class QuestionServiceImpl implements QuestionService {
 
     // Create question entity
     Question question = Question.builder()
+        .requiredBeforeSubmit(request.getRequiredBeforeSubmit())
         .questionText(request.getQuestionText())
         .questionType(request.getQuestionType())
         .points(request.getPoints() != null ? request.getPoints() : 1)
@@ -144,6 +145,7 @@ public class QuestionServiceImpl implements QuestionService {
     }
 
     // Apply updates
+    if (request.getRequiredBeforeSubmit() != null) question.setRequiredBeforeSubmit(request.getRequiredBeforeSubmit());
     if (request.getQuestionText() != null) {
       question.setQuestionText(request.getQuestionText());
     }
@@ -286,6 +288,7 @@ public class QuestionServiceImpl implements QuestionService {
 
     for (CreateQuestionRequest qReq : request.getQuestions()) {
       Question question = Question.builder()
+          .requiredBeforeSubmit(qReq.getRequiredBeforeSubmit())
           .questionText(qReq.getQuestionText())
           .questionType(qReq.getQuestionType())
           .points(qReq.getPoints() != null ? qReq.getPoints() : 1)
@@ -465,6 +468,7 @@ public class QuestionServiceImpl implements QuestionService {
         .toList();
 
     return QuestionResponse.builder()
+        .requiredBeforeSubmit(question.getRequiredBeforeSubmit())
         .id(question.getId())
         .questionText(question.getQuestionText())
         .questionType(question.getQuestionType())

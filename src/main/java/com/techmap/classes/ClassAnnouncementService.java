@@ -71,6 +71,20 @@ public class ClassAnnouncementService {
         return dispatch(announcement, classroom);
     }
 
+    public void allocationNotice(ClassAllocation a, ClassAllocation.Notice notice, String ownerId) {
+        var classroom = owner(a.getClassId(), ownerId);
+        var candidate = new ClassAnnouncement();
+        candidate.setId(notice.eventId()); candidate.setClassId(a.getClassId()); candidate.setGroupId(a.getGroupId());
+        candidate.setAllocationId(a.getId()); candidate.setTitle(notice.title()); candidate.setBody(notice.body());
+        candidate.setCreatedAt(notice.createdAt()); candidate.setRecipients(notice.recipients());
+        var saved = mongo.findById(candidate.getId(), ClassAnnouncement.class);
+        if (saved == null) {
+            try { saved = mongo.insert(candidate); }
+            catch (DuplicateKeyException retry) { saved = mongo.findById(candidate.getId(), ClassAnnouncement.class); }
+        }
+        if (saved != null) dispatch(saved, classroom);
+    }
+
     private AnnouncementResponse dispatch(ClassAnnouncement announcement, ClassDtos.ClassResponse classroom) {
         for (var recipient : eligible(announcement, classroom)) {
             if (announcement.getSentUserIds().contains(recipient.userId())) continue;
@@ -78,7 +92,9 @@ public class ClassAnnouncementService {
                 // Notifications contain no private announcement text; the class API rechecks access.
                 publisher.publish(NotificationEventMessage.builder().templateKey("CLASS_ANNOUNCEMENT")
                         .originService("roadmap-service").receiverUserId(recipient.userId())
-                        .referenceType("CLASS").referenceId(classroom.classId())
+                        .referenceType(announcement.getAllocationId() == null ? "CLASS" : "CLASS_ALLOCATION")
+                        .referenceId(announcement.getAllocationId() == null ? classroom.classId()
+                                : classroom.classId() + ":" + announcement.getAllocationId())
                         .metadata(Map.of("eventId", announcement.getId() + ":" + recipient.userId())).build());
             } catch (RuntimeException unavailable) {
                 log.warn("Class announcement notification pending: announcementId={}", announcement.getId());
@@ -117,6 +133,6 @@ public class ClassAnnouncementService {
     private AnnouncementResponse response(ClassAnnouncement a, ClassDtos.ClassResponse classroom) {
         Integer pending = classroom.owner() ? (int) eligible(a, classroom).stream()
                 .filter(s -> !a.getSentUserIds().contains(s.userId())).count() : null;
-        return new AnnouncementResponse(a.getId(), a.getClassId(), a.getGroupId(), a.getTitle(), a.getBody(), a.getCreatedAt(), pending);
+        return new AnnouncementResponse(a.getId(), a.getClassId(), a.getGroupId(), a.getTitle(), a.getBody(), a.getCreatedAt(), pending, a.getAllocationId());
     }
 }

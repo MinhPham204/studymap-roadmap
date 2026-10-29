@@ -23,6 +23,8 @@ import java.util.List;
 @FieldDefaults(level = AccessLevel.PRIVATE)
 public class UpdateQuestionRequest {
 
+  Boolean requiredBeforeSubmit;
+
   @Size(max = 5000, message = "Question text must not exceed 5000 characters")
   String questionText;
 
