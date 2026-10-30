@@ -8,6 +8,8 @@ import com.techmap.roadmap.enums.ENodeStatus;
 import com.techmap.roadmap.mapper.RoadmapMapper;
 import com.techmap.roadmap.repository.impl.RoadmapUserNodeStatusRepository;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -18,8 +20,9 @@ class NodeProgressTrackingAllocationTest {
     private final ClassRoadmapAllocationService allocations = mock(ClassRoadmapAllocationService.class);
     private final NodeProgressTrackingService service = new NodeProgressTrackingService(repository, mock(RoadmapMapper.class), allocations);
 
-    @Test
-    void classProgressUsesServerResolvedAllocationAndVersion() {
+    @ParameterizedTest
+    @EnumSource(value = ENodeStatus.class, names = {"IN_PROGRESS", "DONE", "PENDING"})
+    void classProgressUsesServerResolvedAllocationAndVersion(ENodeStatus status) {
         ClassRoadmapAllocation allocation = new ClassRoadmapAllocation();
         allocation.setId("allocation-a");
         allocation.setRoadmapId("roadmap-a");
@@ -28,15 +31,26 @@ class NodeProgressTrackingAllocationTest {
                 .thenReturn(allocation);
         NodeTrackingUpdateRequest request = new NodeTrackingUpdateRequest();
         request.setNodeId("node-a");
-        request.setStatus(ENodeStatus.IN_PROGRESS);
+        request.setStatus(status);
         request.setAllocationId("allocation-a");
 
         assertThat(service.updateTracking("roadmap-a", "student-a", request)).isTrue();
         verify(repository).save(argThat(progress -> "allocation-a".equals(progress.getAllocationId())
                 && "version-3".equals(progress.getRoadmapVersionId())
-                && "student-a".equals(progress.getUserId())));
+                && "student-a".equals(progress.getUserId()) && status == progress.getTrackingStatus()));
         verify(repository).findByUserIdAndRoadmapIdAndNodeIdAndAllocationIdAndRoadmapVersionId(
                 "student-a", "roadmap-a", "node-a", "allocation-a", "version-3");
+    }
+
+    @Test
+    void savesManualCompletionAsPersonalProgressWithoutAllocation() {
+        NodeTrackingUpdateRequest request = new NodeTrackingUpdateRequest();
+        request.setNodeId("node-a");
+        request.setStatus(ENodeStatus.DONE);
+        assertThat(service.updateTracking("roadmap-a", "student-a", request)).isTrue();
+        verify(repository).save(argThat(progress -> progress.getTrackingStatus() == ENodeStatus.DONE
+                && progress.getAllocationId() == null && "student-a".equals(progress.getUserId())));
+        verifyNoInteractions(allocations);
     }
 
     @Test

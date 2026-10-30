@@ -6,6 +6,10 @@ HTTP **8083**, servlet context **`/road-map`**; gRPC **9083**. Current stack: Ja
 
 ## Persistence and communication
 
+Heartbeat của flashcard đã được giao cho lớp có thể ghi nhận hoạt động khi giáo viên
+chưa cấu hình yêu cầu học. Việc này không tự cấu hình kế hoạch hoặc hoàn thành hoạt
+động; điều kiện tài liệu/video và kết quả phiên flashcard vẫn được xử lý riêng.
+
 - MongoDB database **`roadmap-db`** in StudyMap's `memap-mongo`, also used by Hocuspocus. Graph nodes/edges are embedded in roadmap documents; learning and collaboration-related records use their own collections.
 - The configured Spring cache manager is **Redis**, with 10-minute TTL and null caching disabled. Caffeine imports/dependencies do not make the current configuration an automatic two-layer cache.
 - Hocuspocus publishes `DOCUMENT_UPDATED` snapshots to Redis stream **`roadmap-document-updates`**; Roadmap's consumer persists changes. The Hocuspocus WebSocket server itself listens on 1234 as a separate process.
@@ -14,6 +18,15 @@ HTTP **8083**, servlet context **`/road-map`**; gRPC **9083**. Current stack: Ja
 - HTTP integrations call Payment for subscription lookup, Profile for user lookup, and Storage for file operations. Roadmap does not connect directly to MinIO; object-store credentials belong in Storage.
 
 ## HTTP paths
+
+### Đọc Published của dữ liệu cũ
+
+`GET /api/roadmap/{roadmapId}/published` ưu tiên `RoadmapPublishedCurrent`, sau đó
+`RoadmapPublishedVersion`, cuối cùng là snapshot lớp học `PublishedRoadmapVersion`
+mới nhất theo `publishedAt` và `_id`. Đường đọc tương thích không ghi/migrate dữ liệu,
+không lấy graph Draft và không tạo publish-event/checkpoint hay activity identity giả.
+Nếu không có snapshot đã xuất bản trong cả ba nguồn, API vẫn trả lỗi 1039/HTTP 404.
+Kiểm tra hồi quy: `./mvnw -Dtest=RoadmapVersionServiceTest test`.
 
 Direct base: `http://localhost:8083/road-map`. Gateway base: `http://localhost:8090/roadmap`. Gateway rewrites `/roadmap/...` to `/road-map/...`; append the relative paths below once.
 

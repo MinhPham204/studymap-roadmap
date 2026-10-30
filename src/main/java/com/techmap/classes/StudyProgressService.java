@@ -14,6 +14,32 @@ import java.util.*;
 
 @Service
 public class StudyProgressService {
+    public record ManualTracking(String nodeId, com.techmap.roadmap.enums.ENodeStatus trackingStatus) {}
+
+    public List<ManualTracking> tracking(String classId, String allocationId, String versionId, String userId) {
+        var a = allocations.access(classId, allocationId, userId, true);
+        if (!a.getVersionContents().containsKey(versionId)) denied();
+        return mongo.find(manualTrackingQuery(a, versionId, userId), com.techmap.roadmap.entity.NodeProgressTracking.class)
+                .stream().map(p -> new ManualTracking(p.getNodeId(), p.getTrackingStatus())).toList();
+    }
+
+    public ManualTracking track(String classId, String allocationId, String versionId, String nodeId,
+                                com.techmap.roadmap.enums.ENodeStatus status, String userId) {
+        var a = allocations.access(classId, allocationId, userId, true);
+        if (!Objects.equals(a.getVersionId(), versionId) || status == null) denied();
+        var publication = versions.require(versionId);
+        if (!Objects.equals(publication.getRoadmapId(), a.getRoadmapId()) || publication.getNodes().stream()
+                .noneMatch(n -> Objects.equals(n.getNodeId(), nodeId) && n.getNodeType() != ENodeType.NO_TOPIC_NODE)) denied();
+        var query = manualTrackingQuery(a, versionId, userId).addCriteria(Criteria.where("nodeId").is(nodeId));
+        mongo.upsert(query, new Update().set("trackingStatus", status).setOnInsert("roadmapId", a.getRoadmapId()),
+                com.techmap.roadmap.entity.NodeProgressTracking.class);
+        return new ManualTracking(nodeId, status);
+    }
+
+    private Query manualTrackingQuery(ClassAllocation a, String versionId, String userId) {
+        return Query.query(Criteria.where("allocationId").is(a.getId()).and("roadmapVersionId").is(versionId)
+                .and("userId").is(userId));
+    }
     private final MongoTemplate mongo;
     private final ClassAllocationService allocations;
     private final PublishedVersionService versions;

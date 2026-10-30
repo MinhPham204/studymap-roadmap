@@ -14,6 +14,17 @@ public class StudyController {
     private final StudyPlanService plans;
     private final StudyEvidenceService evidence;
     private final StudyProgressService progress;
+    public record TrackingRequest(@jakarta.validation.constraints.NotNull com.techmap.roadmap.enums.ENodeStatus status) {}
+    @GetMapping("/tracking")
+    public ApiResponse<?> tracking(@PathVariable String classId, @PathVariable String allocationId, @PathVariable String versionId) {
+        return ok(progress.tracking(classId, allocationId, versionId, user()));
+    }
+    @PatchMapping("/nodes/{nodeId}/tracking")
+    @PreAuthorize("hasRole('STUDENT')")
+    public ApiResponse<?> track(@PathVariable String classId, @PathVariable String allocationId, @PathVariable String versionId,
+                               @PathVariable String nodeId, @jakarta.validation.Valid @RequestBody TrackingRequest request) {
+        return ok(progress.track(classId, allocationId, versionId, nodeId, request.status(), user()));
+    }
     @GetMapping("/plan")
     public ApiResponse<?> plan(@PathVariable String classId, @PathVariable String allocationId, @PathVariable String versionId) {
         return ok(plans.get(classId, allocationId, versionId, user()));

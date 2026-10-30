@@ -34,6 +34,70 @@ class RoadmapVersionServiceTest {
     private final RoadmapVersionService service = new RoadmapVersionService(mongo, redis, new ObjectMapper());
 
     @Test
+    void readsClassLegacyPublicationWithoutPublishingOrReadingDraft() {
+        var legacy = new com.techmap.classes.PublishedVersion();
+        legacy.setId("legacy-publication");
+        legacy.setRoadmapId("r1");
+        legacy.setOwnerId("teacher-1");
+        legacy.setName("Previously published title");
+        legacy.setPublishedAt(java.time.Instant.parse("2026-10-20T00:00:00Z"));
+        legacy.setNodes(java.util.List.of(Node.builder().nodeId("published-node").build()));
+        legacy.setEdges(java.util.List.of());
+        when(mongo.findOne(any(Query.class), eq(com.techmap.classes.PublishedVersion.class))).thenReturn(legacy);
+
+        var result = service.getCurrent("r1");
+
+        assertThat(result.roadmapId()).isEqualTo("r1");
+        assertThat(result.name()).isEqualTo("Previously published title");
+        assertThat(result.nodes()).extracting(Node::getNodeId).containsExactly("published-node");
+        assertThat(result.publishedBy()).isEqualTo("teacher-1");
+        assertThat(result.publishedAt()).isEqualTo(legacy.getPublishedAt());
+        assertThat(result.publishEventId()).isNull();
+        assertThat(result.checkpointId()).isNull();
+        assertThat(result.attachments()).isEmpty();
+        var query = ArgumentCaptor.forClass(Query.class);
+        verify(mongo).findOne(query.capture(), eq(com.techmap.classes.PublishedVersion.class));
+        assertThat(query.getValue().getQueryObject().getString("roadmapId")).isEqualTo("r1");
+        assertThat(query.getValue().getSortObject()).containsEntry("publishedAt", -1).containsEntry("_id", -1);
+        verify(mongo).findById("r1", RoadmapPublishedCurrent.class);
+        verify(mongo).findOne(any(Query.class), eq(RoadmapPublishedVersion.class));
+        verifyNoMoreInteractions(mongo);
+        verifyNoInteractions(redis);
+    }
+
+    @Test
+    void currentPublicationTakesPriorityOverBothLegacyCollections() {
+        when(mongo.findById("r1", RoadmapPublishedCurrent.class)).thenReturn(
+                RoadmapPublishedCurrent.builder().roadmapId("r1").name("Current").build());
+
+        assertThat(service.getCurrent("r1").name()).isEqualTo("Current");
+
+        verify(mongo).findById("r1", RoadmapPublishedCurrent.class);
+        verifyNoMoreInteractions(mongo);
+    }
+
+    @Test
+    void roadmapLegacyPublicationTakesPriorityOverClassLegacyCollection() {
+        when(mongo.findOne(any(Query.class), eq(RoadmapPublishedVersion.class))).thenReturn(
+                RoadmapPublishedVersion.builder().roadmapId("r1").name("Roadmap publication").build());
+
+        assertThat(service.getCurrent("r1").name()).isEqualTo("Roadmap publication");
+
+        verify(mongo, never()).findOne(any(Query.class), eq(com.techmap.classes.PublishedVersion.class));
+    }
+
+    @Test
+    void missingPublicationStillReturnsNotFoundWithoutReadingDraft() {
+        assertThatThrownBy(() -> service.getCurrent("unpublished"))
+                .isInstanceOfSatisfying(AppException.class, error -> assertThat(error.getErrorCode())
+                        .isEqualTo(com.techmap.shared.exception.ErrorCode.ROADMAP_VERSION_NOT_FOUND));
+        verify(mongo).findById("unpublished", RoadmapPublishedCurrent.class);
+        verify(mongo).findOne(any(Query.class), eq(RoadmapPublishedVersion.class));
+        verify(mongo).findOne(any(Query.class), eq(com.techmap.classes.PublishedVersion.class));
+        verifyNoMoreInteractions(mongo);
+    }
+
+    @Test
     void publishesCurrentSnapshotWithoutCreatingSelectableVersionHistory() {
         RoadmapDraftCheckpoint checkpoint = RoadmapDraftCheckpoint.builder()
                 .id("r1:publish-current-1").roadmapId("r1").publishRequestId("publish-current-1")

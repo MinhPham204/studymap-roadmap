@@ -72,22 +72,24 @@ class LegacyCompletionGuardTest {
                 .andExpect(status().isUnauthorized());
         verifyNoInteractions(repository, mapper);
     }
-    @Test void loopingIndividualDoneCannotReplaceBulkCompletion() throws Exception {
+    @Test void individualDonePersistsForAuthenticatedCaller() throws Exception {
         for (String role : new String[] {"STUDENT", "TEACHER", "ADMIN"}) {
             for (String node : new String[] {"n1", "n2", "n3"}) {
                 mvc.perform(patch(BASE + "/r1").with(as(role)).contentType(MediaType.APPLICATION_JSON)
                                 .content("{\"nodeId\":\"" + node + "\",\"status\":\"DONE\"}"))
-                        .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value(1037));
+                        .andExpect(status().isOk()).andExpect(jsonPath("$.result").value(true));
             }
         }
-        verifyNoInteractions(repository, mapper);
+        var captured = org.mockito.ArgumentCaptor.forClass(NodeProgressTracking.class);
+        verify(repository, times(9)).save(captured.capture());
+        assertThat(captured.getAllValues()).allSatisfy(progress -> {
+            assertThat(progress.getUserId()).isEqualTo("caller");
+            assertThat(progress.getTrackingStatus()).isEqualTo(ENodeStatus.DONE);
+        });
     }
     @Test void directServiceCallsCannotBypassTheControllerGuard() {
         assertThatThrownBy(() -> service.markAllDone("r1", "caller")).isInstanceOfSatisfying(AppException.class,
                 e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.BULK_COMPLETION_RETIRED));
-        var request = new NodeTrackingUpdateRequest(); request.setNodeId("n1"); request.setStatus(ENodeStatus.DONE);
-        assertThatThrownBy(() -> service.updateTracking("r1", "caller", request)).isInstanceOfSatisfying(AppException.class,
-                e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.COMPLETION_EVIDENCE_REQUIRED));
         verifyNoInteractions(repository, mapper);
     }
     @Test void malformedRequestsAreRejectedBeforePersistence() throws Exception {

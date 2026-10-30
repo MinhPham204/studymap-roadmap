@@ -509,7 +509,20 @@ public class RoadmapVersionService {
         RoadmapPublishedVersion legacy = mongoTemplate.findOne(
                 Query.query(Criteria.where("roadmapId").is(roadmapId))
                         .with(Sort.by(Sort.Direction.DESC, "versionNumber")), RoadmapPublishedVersion.class);
-        if (legacy == null) throw new AppException(ErrorCode.ROADMAP_VERSION_NOT_FOUND);
+        if (legacy == null) {
+            // Class allocations used this snapshot collection before the shared Published contract.
+            // Read the actual publication without migrating it or exposing the mutable RoadMap.
+            var classLegacy = mongoTemplate.findOne(
+                    Query.query(Criteria.where("roadmapId").is(roadmapId))
+                            .with(Sort.by(Sort.Direction.DESC, "publishedAt", "_id")),
+                    com.techmap.classes.PublishedVersion.class);
+            if (classLegacy == null) throw new AppException(ErrorCode.ROADMAP_VERSION_NOT_FOUND);
+            return RoadmapPublishedResponse.builder().roadmapId(classLegacy.getRoadmapId())
+                    .name(classLegacy.getName()).description(classLegacy.getDescription())
+                    .nodes(classLegacy.getNodes()).edges(classLegacy.getEdges())
+                    .attachments(List.of()).publishedBy(classLegacy.getOwnerId())
+                    .publishedAt(classLegacy.getPublishedAt()).build();
+        }
         return RoadmapPublishedResponse.builder().roadmapId(roadmapId)
                 .publishEventId(null).checkpointId(legacy.getCheckpointId())
                 .checkpointSequence(legacy.getCheckpointSequence()).name(legacy.getName())

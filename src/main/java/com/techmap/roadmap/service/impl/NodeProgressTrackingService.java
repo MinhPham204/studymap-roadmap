@@ -84,9 +84,6 @@ public class NodeProgressTrackingService implements INodeProgressTrackingService
         if (request == null || request.getNodeId() == null || request.getNodeId().isBlank() || request.getStatus() == null) {
             throw new AppException(ErrorCode.METHOD_ARGUMENT_NOT_VALID);
         }
-        if (request.getStatus() == ENodeStatus.DONE) {
-            throw new AppException(ErrorCode.COMPLETION_EVIDENCE_REQUIRED);
-        }
 
         ClassRoadmapAllocation allocation = request.getAllocationId() == null || request.getAllocationId().isBlank()
                 ? null : allocations.requireLearnerAllocationForRoadmap(request.getAllocationId(), roadmapId, userId);

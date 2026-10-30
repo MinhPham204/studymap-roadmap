@@ -37,7 +37,10 @@ public class StudyEvidenceService {
                 || request.interactedAt() == null || request.interactedAt().isAfter(now) || request.interactedAt().isBefore(now.minusSeconds(120))) invalid();
         var plan = plans.resolve(a, versionId);
         var activity = activity(plan, request.activityKey());
-        if (!plan.isConfigured()) throw new AppException(ErrorCode.STUDY_PLAN_REQUIRED);
+        // An allocated flashcard session can be studied before completion requirements are configured.
+        // Its heartbeat records engagement only; it does not approve the plan or complete an activity.
+        if (!plan.isConfigured() && !activity.kind().equals("FLASHCARD"))
+            throw new AppException(ErrorCode.STUDY_PLAN_REQUIRED);
         if (request.position() != null && (!Double.isFinite(request.position()) || request.position() < 0 || !Double.isFinite(request.playbackRate()) || request.playbackRate() <= 0 || request.playbackRate() > 16)) invalid();
         var scope = new LearningScope(classId, allocationId, versionId, activity.key());
         var event = new StudyEvent(); event.setId(userId + ":" + request.eventId().toLowerCase(Locale.ROOT));
