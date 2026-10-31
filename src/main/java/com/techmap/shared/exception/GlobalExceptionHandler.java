@@ -23,6 +23,7 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 
 @ControllerAdvice(name = "sharedGlobalExceptionHandler", assignableTypes = {
     RoadMapController.class,
+    com.techmap.roadmap.controller.RoadmapNodeChatSourceController.class,
     RoadMapAccessPermissionController.class,
     RoadmapCategoryController.class,
     RoadmapInteractionController.class,
@@ -35,6 +36,12 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 })
 @Slf4j
 public class GlobalExceptionHandler {
+  @ExceptionHandler(org.springframework.dao.OptimisticLockingFailureException.class)
+  ResponseEntity<ApiResponse<Void>> roadmapConflict(org.springframework.dao.OptimisticLockingFailureException failure) {
+    return ResponseEntity.status(ErrorCode.ROADMAP_WRITE_CONFLICT.getStatusCode()).body(ApiResponse.<Void>builder()
+        .code(ErrorCode.ROADMAP_WRITE_CONFLICT.getCode()).message(ErrorCode.ROADMAP_WRITE_CONFLICT.getMessage()).build());
+  }
+
 
   /*
    * This method handles Spring Security AccessDeniedException

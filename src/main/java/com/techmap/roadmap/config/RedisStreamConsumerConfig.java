@@ -62,7 +62,9 @@ public class RedisStreamConsumerConfig {
                 StreamOffset.create(streamKey, ReadOffset.lastConsumed()),
                 message -> {
                     try {
-                        processor.processEvent(message.getValue());
+                        var eventData = new java.util.HashMap<String, String>(message.getValue());
+                        eventData.put("_streamId", message.getId().getValue());
+                        processor.processEvent(eventData);
                         // Acknowledge message after successful processing
                         try (var connection = connectionFactory.getConnection()) {
                             connection.streamCommands()

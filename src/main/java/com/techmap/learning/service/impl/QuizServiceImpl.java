@@ -102,6 +102,7 @@ public class QuizServiceImpl implements QuizService {
 
     Quiz quiz = findQuizById(quizId);
     validateOwnership(quiz, teacherId);
+    if (quiz.getKnowledgeCheckPublicationId() != null) throw new AppException(ErrorCode.QUIZ_NOT_DRAFT);
 
     quiz.setDeleted(true);
     quiz.setDeletedAt(LocalDateTime.now());
@@ -206,6 +207,7 @@ public class QuizServiceImpl implements QuizService {
 
     Quiz quiz = findQuizByIdAndNotDeleted(quizId);
     validateOwnership(quiz, teacherId);
+    if (quiz.getKnowledgeCheckPublicationId() != null) throw new AppException(ErrorCode.QUIZ_NOT_DRAFT);
 
     String nextRoadmapId = request.getRoadmapId() != null ? request.getRoadmapId() : quiz.getRoadmapId();
     String nextNodeId = request.getNodeId() != null ? request.getNodeId() : quiz.getNodeId();

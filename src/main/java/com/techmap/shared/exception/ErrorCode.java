@@ -9,6 +9,9 @@ import org.springframework.http.HttpStatusCode;
  * */
 @Getter
 public enum ErrorCode {
+    ROADMAP_WRITE_CONFLICT(1032, "Roadmap changed; reload before saving", HttpStatus.CONFLICT),
+    PAYMENT_PLAN_LIMITS_UNAVAILABLE(1033, "Cannot verify plan limits right now. Please try again later.", HttpStatus.SERVICE_UNAVAILABLE),
+    CHAT_SOURCE_NOT_FOUND(1034, "Node source not found", HttpStatus.NOT_FOUND),
     UNCATEGORIZED_EXCEPTION(9999, "Uncategorized error", HttpStatus.INTERNAL_SERVER_ERROR),
     ROADMAP_NOT_EXISTED(1001, "Roadmap doesn't existed", HttpStatus.BAD_REQUEST),
     METHOD_ARGUMENT_NOT_VALID(1002, "Argument not valid", HttpStatus.BAD_REQUEST),
@@ -42,7 +45,8 @@ public enum ErrorCode {
     ASSIGNMENT_SUBMISSION_CLOSED(1027, "Assignment submission window has closed.", HttpStatus.BAD_REQUEST),
     ASSIGNMENT_GRADING_NOT_OPEN(1028, "Assignments can only be graded after the deadline.", HttpStatus.BAD_REQUEST),
     GLOSSARY_ENTRY_NOT_FOUND(1029, "Glossary entry not found", HttpStatus.NOT_FOUND),
-    GLOSSARY_ENTRY_ALREADY_EXISTS(1030, "Glossary entry already exists on this roadmap", HttpStatus.CONFLICT);
+    GLOSSARY_ENTRY_ALREADY_EXISTS(1030, "Glossary entry already exists on this roadmap", HttpStatus.CONFLICT),
+    KNOWLEDGE_CHECK_FAILED(1031, "Knowledge check operation failed", HttpStatus.BAD_REQUEST);
 
     ErrorCode(int code, String message, HttpStatusCode statusCode) {
         this.code = code;

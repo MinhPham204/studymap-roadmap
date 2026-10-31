@@ -26,6 +26,7 @@ import java.time.LocalDateTime;
 public class QuizDetailResponse {
 
   String id;
+  String knowledgeCheckPublicationId;
   String title;
   String description;
   String teacherId;

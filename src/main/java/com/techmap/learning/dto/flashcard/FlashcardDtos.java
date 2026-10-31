@@ -60,6 +60,7 @@ public final class FlashcardDtos {
   @Data @Builder @NoArgsConstructor @AllArgsConstructor @FieldDefaults(level = AccessLevel.PRIVATE)
   public static class SetResponse {
     String id;
+    String knowledgeCheckPublicationId;
     String title;
     String description;
     String teacherId;

@@ -27,6 +27,10 @@ import java.util.List;
 })
 @FieldDefaults(level = AccessLevel.PRIVATE)
 public class RoadMap extends BaseDocument {
+    Long sourceRevision; // null for legacy documents; advanced by every repository/realtime write
+    Long realtimeMillis;
+    Long realtimeSequence;
+    Long knowledgeCheckFence;
     String ownerId; // token
     String name;
     String description;

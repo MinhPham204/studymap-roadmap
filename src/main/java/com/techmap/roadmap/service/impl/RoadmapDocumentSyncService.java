@@ -7,8 +7,10 @@ import com.techmap.roadmap.entity.Node;
 import com.techmap.roadmap.entity.RoadMap;
 import com.techmap.roadmap.entity.RoadmapCategory;
 import com.techmap.roadmap.event.RoadmapStreamEvent;
+import com.techmap.roadmap.embedding.EmbeddingSourceOutbox;
 import com.techmap.roadmap.repository.impl.RoadmapCategoryRepository;
-import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.mongodb.core.FindAndModifyOptions;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.query.Criteria;
@@ -28,12 +30,26 @@ import java.util.Map;
  */
 @Service
 @Slf4j
-@RequiredArgsConstructor
 public class RoadmapDocumentSyncService {
 
   private final MongoTemplate mongoTemplate;
   private final ObjectMapper objectMapper;
   private final RoadmapCategoryRepository roadmapCategoryRepository;
+  private final EmbeddingSourceOutbox outbox;
+
+  public RoadmapDocumentSyncService(MongoTemplate mongoTemplate, ObjectMapper objectMapper,
+      RoadmapCategoryRepository roadmapCategoryRepository) {
+    this(mongoTemplate, objectMapper, roadmapCategoryRepository, null);
+  }
+
+  @Autowired
+  public RoadmapDocumentSyncService(MongoTemplate mongoTemplate, ObjectMapper objectMapper,
+      RoadmapCategoryRepository roadmapCategoryRepository, EmbeddingSourceOutbox outbox) {
+    this.mongoTemplate = mongoTemplate;
+    this.objectMapper = objectMapper;
+    this.roadmapCategoryRepository = roadmapCategoryRepository;
+    this.outbox = outbox;
+  }
 
   private static final String COLLECTION = "RoadMap";
 
@@ -61,6 +77,17 @@ public class RoadmapDocumentSyncService {
       return false;
     }
 
+    // Compare Redis numeric ids, never client timestamps. Re-delivery cannot overwrite a newer snapshot.
+    if (event.getStreamId() == null || !event.getStreamId().matches("[0-9]+-[0-9]+")) {
+      throw new IllegalArgumentException("Missing trusted Redis stream id");
+    }
+    String[] parts = event.getStreamId().split("-");
+    long millis = Long.parseLong(parts[0]), sequence = Long.parseLong(parts[1]);
+    findQuery.addCriteria(new Criteria().orOperator(
+        Criteria.where("realtimeMillis").is(null),
+        Criteria.where("realtimeMillis").lt(millis),
+        Criteria.where("realtimeMillis").is(millis).and("realtimeSequence").lt(sequence)));
+
     // Parse JSON fields
     List<Node> nodes = parseNodes(event.getNodes());
     List<Edge> edges = parseEdges(event.getEdges());
@@ -68,6 +95,8 @@ public class RoadmapDocumentSyncService {
 
     // Build targeted $set update
     Update update = new Update();
+    update.inc("sourceRevision", 1L);
+    update.set("realtimeMillis", millis).set("realtimeSequence", sequence);
     update.set("nodes", nodes);
     update.set("edges", edges);
 
@@ -99,11 +128,19 @@ public class RoadmapDocumentSyncService {
       }
     }
 
+    if (outbox != null && outbox.isEnabled()) {
+      var saved = outbox.writeIfPresent(() -> mongoTemplate.findAndModify(findQuery, update,
+          FindAndModifyOptions.options().returnNew(true), RoadMap.class));
+      if (saved == null) {
+        log.warn("Roadmap {} was not matched for update (stale or deleted)", roadmapId);
+      }
+      return true;
+    }
     var result = mongoTemplate.updateFirst(findQuery, update, RoadMap.class);
 
     if (result.getMatchedCount() == 0) {
       log.warn("Roadmap {} was not matched for update (may have been deleted concurrently)", roadmapId);
-      return false;
+      return true; // stale/duplicate or concurrent deletion: safe to ACK, no content written
     }
 
     log.info("Synced roadmap {} — {} nodes, {} edges",
