@@ -1,6 +1,9 @@
 package com.techmap.shared.exception;
 
 import com.fasterxml.jackson.databind.exc.InvalidFormatException;
+import com.techmap.classes.ClassController;
+import com.techmap.classes.ClassGroupController;
+import com.techmap.classes.ClassAnnouncementController;
 import com.techmap.learning.controller.AssignmentQueryController;
 import com.techmap.learning.controller.StudentAssignmentController;
 import com.techmap.learning.controller.TeacherAssignmentController;
@@ -11,6 +14,8 @@ import com.techmap.roadmap.controller.RoadmapCategoryController;
 import com.techmap.roadmap.controller.RoadmapInteractionController;
 import com.techmap.roadmap.controller.RoadmapNoteController;
 import com.techmap.roadmap.controller.RoadmapProgressTrackingController;
+import com.techmap.roadmap.controller.RoadmapDraftController;
+import com.techmap.roadmap.controller.RoadmapVersionController;
 import com.techmap.shared.dto.ApiResponse;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.ResponseEntity;
@@ -22,6 +27,9 @@ import org.springframework.web.bind.annotation.ControllerAdvice;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 
 @ControllerAdvice(name = "sharedGlobalExceptionHandler", assignableTypes = {
+    ClassController.class,
+    ClassGroupController.class,
+    ClassAnnouncementController.class,
     RoadMapController.class,
     com.techmap.roadmap.controller.RoadmapNodeChatSourceController.class,
     RoadMapAccessPermissionController.class,
@@ -30,6 +38,8 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
     RoadmapNoteController.class,
     RoadmapGlossaryController.class,
     RoadmapProgressTrackingController.class,
+    RoadmapDraftController.class,
+    RoadmapVersionController.class,
     AssignmentQueryController.class,
     TeacherAssignmentController.class,
     StudentAssignmentController.class

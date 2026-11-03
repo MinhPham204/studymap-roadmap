@@ -20,12 +20,22 @@ import com.techmap.learning.mapper.QuizAttemptMapper;
 import com.techmap.learning.repository.QuizAttemptRepository;
 import com.techmap.learning.repository.QuizRepository;
 import com.techmap.learning.service.QuizAttemptService;
+import com.techmap.learning.service.LearningRedoRequirementService;
+import com.techmap.classes.ClassRoadmapAllocation;
+import com.techmap.classes.ClassRoadmapAllocationService;
+import com.techmap.classes.ClassActivityPlacement;
+import com.techmap.roadmap.entity.RoadmapActivityAttachment;
+import com.techmap.roadmap.entity.RoadmapPublishedCurrent;
 import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
 import lombok.experimental.FieldDefaults;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Criteria;
+import org.springframework.data.mongodb.core.query.Query;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -56,6 +66,9 @@ public class QuizAttemptServiceImpl implements QuizAttemptService {
   QuizAttemptRepository quizAttemptRepository;
   QuizAttemptMapper quizAttemptMapper;
   com.techmap.learning.knowledgecheck.AiPublicationAccess publicationAccess;
+  MongoTemplate mongoTemplate;
+  ClassRoadmapAllocationService allocations;
+  LearningRedoRequirementService redoRequirements;
 
   @Override
   @Transactional
@@ -84,7 +97,13 @@ public class QuizAttemptServiceImpl implements QuizAttemptService {
         .studentName(studentName)
         .attemptNumber(attemptNumber)
         .startedAt(LocalDateTime.now())
+        .roadmapId(quiz.getRoadmapId())
+        .assetId(quiz.getId())
+        .contentSnapshotJson(quizAttemptMapper.toJson(quiz))
         .build();
+    ActivityIdentity identity = resolveActivityIdentity(quiz, null);
+    attempt.setLogicalActivityId(identity.logicalActivityId());
+    attempt.setPlacementId(identity.placementId());
     attempt.setQuiz(quiz);
 
     QuizAttempt savedAttempt = quizAttemptRepository.save(attempt);
@@ -104,6 +123,7 @@ public class QuizAttemptServiceImpl implements QuizAttemptService {
 
     // 2. Validate ownership
     validateAttemptOwnership(attempt, studentId);
+    validateHistoricalAllocationAccess(attempt, studentId);
 
     // 3. Validate not already submitted
     validateNotAlreadySubmitted(attempt);
@@ -176,6 +196,7 @@ public class QuizAttemptServiceImpl implements QuizAttemptService {
     attempt.setSubmittedAt(now);
 
     QuizAttempt savedAttempt = quizAttemptRepository.save(attempt);
+    redoRequirements.complete(attempt.getRedoRequirementId(), savedAttempt.getId());
     log.info("Quiz attempt submitted. Score: {}, Passed: {}", score, isPassed);
 
     // Return response with answers (for review)
@@ -231,6 +252,17 @@ public class QuizAttemptServiceImpl implements QuizAttemptService {
 
     Page<QuizAttempt> attempts = quizAttemptRepository.findByQuizId(quizId, pageable);
     return attempts.map(quizAttemptMapper::toSummaryResponse);
+  }
+
+  @Override
+  @Transactional(readOnly = true)
+  public List<QuizAttemptResponse> getQuizResults(String quizId, String teacherId) {
+    Quiz quiz = findQuizById(quizId);
+    validateQuizOwnership(quiz, teacherId);
+    return quizAttemptRepository.findByQuizId(quizId, Pageable.unpaged()).getContent().stream()
+        .filter(attempt -> attempt.getSubmittedAt() != null)
+        .map(attempt -> quizAttemptMapper.toResponse(attempt, true))
+        .toList();
   }
 
   @Override
@@ -345,11 +377,48 @@ public class QuizAttemptServiceImpl implements QuizAttemptService {
 
   @Override
   @Transactional
+  public GetQuizAttemptActiveResponse getActiveAttempt(String quizId, String studentId, String allocationId) {
+    if (allocationId == null || allocationId.isBlank()) return getActiveAttempt(quizId, studentId);
+    Quiz quiz = findQuizById(quizId);
+    ClassRoadmapAllocation allocation = allocations.requireLearnerAllocationForRoadmap(allocationId, quiz.getRoadmapId(), studentId);
+    QuizAttempt active = mongoTemplate.findOne(Query.query(Criteria.where("quiz_id").is(quizId)
+        .and("student_id").is(studentId).and("allocation_id").is(allocationId)
+        .and("roadmap_version_id").is(allocation.getRoadmapVersionId())
+        .and("submitted_at").is(null).and("deleted").is(false)), QuizAttempt.class);
+    if (active == null) return quizAttemptMapper.toActiveResponseNew();
+    if (isAttemptExpired(active)) { autoSubmitExpiredAttempt(active); return quizAttemptMapper.toActiveResponseNew(); }
+    return quizAttemptMapper.toActiveResponseResume(active);
+  }
+
+  @Override
+  @Transactional
+  public GetQuizAttemptActiveResponse getHistoricalActiveAttempt(String quizId, String studentId,
+      String allocationId, String roadmapVersionId) {
+    if (allocationId == null || allocationId.isBlank() || roadmapVersionId == null || roadmapVersionId.isBlank()) {
+      throw new com.techmap.shared.exception.AppException(com.techmap.shared.exception.ErrorCode.CANNOT_ACCESS_RESOURCE);
+    }
+    Quiz quiz = findQuizById(quizId);
+    allocations.requireHistoricalLearnerVersion(allocationId, quiz.getRoadmapId(), roadmapVersionId, studentId);
+    QuizAttempt active = mongoTemplate.findOne(Query.query(Criteria.where("quiz_id").is(quizId)
+        .and("student_id").is(studentId).and("allocation_id").is(allocationId)
+        .and("roadmap_version_id").is(roadmapVersionId)
+        .and("submitted_at").is(null).and("deleted").is(false)), QuizAttempt.class);
+    if (active == null) return quizAttemptMapper.toActiveResponseNew();
+    if (isAttemptExpired(active)) {
+      autoSubmitExpiredAttempt(active);
+      return quizAttemptMapper.toActiveResponseNew();
+    }
+    return quizAttemptMapper.toActiveResponseResume(active);
+  }
+
+  @Override
+  @Transactional
   public GetQuizAttemptActiveResponse getActiveAttemptById(String attemptId, String studentId) {
     log.info("Checking active attempt by ID: {} for student: {}", attemptId, studentId);
 
     QuizAttempt attempt = findAttemptById(attemptId);
     validateAttemptOwnership(attempt, studentId);
+    validateHistoricalAllocationAccess(attempt, studentId);
 
     // Already submitted
     if (attempt.getSubmittedAt() != null) {
@@ -372,18 +441,31 @@ public class QuizAttemptServiceImpl implements QuizAttemptService {
   @Override
   @Transactional
   public QuizAttemptStatusResponse startAttemptWithQuestions(String quizId, String studentId, String studentName) {
+    return startAttemptWithQuestions(quizId, studentId, studentName, null);
+  }
+
+  @Override
+  @Transactional
+  public QuizAttemptStatusResponse startAttemptWithQuestions(String quizId, String studentId, String studentName, String allocationId) {
     log.info("Starting quiz attempt (with questions) for student: {} on quiz: {}", studentId, quizId);
 
     // 1. Validate quiz exists and is visible
     Quiz quiz = findQuizById(quizId);
     if (quiz.getKnowledgeCheckPublicationId() != null) publicationAccess.check(quiz, studentId);
+    ClassRoadmapAllocation allocation = allocationId == null || allocationId.isBlank() ? null
+        : allocations.requireLearnerAllocationForRoadmap(allocationId, quiz.getRoadmapId(), studentId);
     validateQuizAvailability(quiz);
 
     // 2. Check availability window
     validateQuizDateRange(quiz);
 
     // 3. If an in-progress attempt exists and is still valid, return it (continue)
-    Optional<QuizAttempt> existingAttempt = quizAttemptRepository.findInProgressAttempt(quizId, studentId);
+    Optional<QuizAttempt> existingAttempt = allocation == null
+        ? quizAttemptRepository.findInProgressAttempt(quizId, studentId)
+        : Optional.ofNullable(mongoTemplate.findOne(Query.query(Criteria.where("quiz_id").is(quizId)
+            .and("student_id").is(studentId).and("allocation_id").is(allocationId)
+            .and("roadmap_version_id").is(allocation.getRoadmapVersionId())
+            .and("submitted_at").is(null).and("deleted").is(false)), QuizAttempt.class));
     if (existingAttempt.isPresent()) {
       QuizAttempt active = existingAttempt.get();
       if (!isAttemptExpired(active)) {
@@ -401,17 +483,32 @@ public class QuizAttemptServiceImpl implements QuizAttemptService {
     }
 
     // 4. Check max attempts not exceeded
-    validateMaxAttempts(quiz, studentId);
+    ActivityIdentity activityIdentity = resolveActivityIdentity(quiz, allocationId);
+    var redo = allocation == null ? null : redoRequirements.pending(allocationId,
+        activityIdentity.logicalActivityId(), quizId, studentId);
+    if (redo == null && allocation == null) validateMaxAttempts(quiz, studentId);
+    else if (redo == null && allocation != null && quiz.getMaxAttempts() != null && quiz.getMaxAttempts() > 0
+        && getAttemptCount(quizId, studentId, allocationId) >= quiz.getMaxAttempts()) {
+      throw new AppException(ErrorCode.MAX_ATTEMPTS_EXCEEDED);
+    }
 
     // 5. Create new attempt
-    int attemptNumber = quizAttemptRepository.countByQuizIdAndStudentId(quizId, studentId) + 1;
-
+    int attemptNumber = (allocation == null ? quizAttemptRepository.countByQuizIdAndStudentId(quizId, studentId)
+        : getAttemptCount(quizId, studentId, allocationId)) + 1;
     QuizAttempt attempt = QuizAttempt.builder()
         .studentId(studentId)
         .studentName(studentName)
         .attemptNumber(attemptNumber)
         .startedAt(LocalDateTime.now())
         .currentQuestionIndex(0)
+        .allocationId(allocation == null ? null : allocation.getId())
+        .roadmapVersionId(allocation == null ? null : allocation.getRoadmapVersionId())
+        .roadmapId(quiz.getRoadmapId())
+        .assetId(quiz.getId())
+        .contentSnapshotJson(quizAttemptMapper.toJson(quiz))
+        .logicalActivityId(activityIdentity.logicalActivityId())
+        .placementId(activityIdentity.placementId())
+        .redoRequirementId(redo == null ? null : redo.getId())
         .build();
     attempt.setQuiz(quiz);
 
@@ -421,6 +518,24 @@ public class QuizAttemptServiceImpl implements QuizAttemptService {
     return quizAttemptMapper.toAttemptStatusResponse(savedAttempt);
   }
 
+  private ActivityIdentity resolveActivityIdentity(Quiz quiz, String allocationId) {
+    if (allocationId != null && !allocationId.isBlank()) {
+      ClassActivityPlacement placement = mongoTemplate.findOne(Query.query(Criteria.where("allocationId").is(allocationId)
+          .and("assetId").is(quiz.getId()).and("assetType").is(RoadmapActivityAttachment.AssetType.QUIZ)
+          .and("active").is(true)), ClassActivityPlacement.class);
+      if (placement != null) return new ActivityIdentity(placement.getLogicalActivityId(), placement.getId());
+    }
+    RoadmapPublishedCurrent published = mongoTemplate.findById(quiz.getRoadmapId(), RoadmapPublishedCurrent.class);
+    if (published == null || published.getAttachments() == null) return new ActivityIdentity(null, null);
+    return published.getAttachments().stream()
+        .filter(attachment -> attachment.getAssetType() == RoadmapActivityAttachment.AssetType.QUIZ
+            && quiz.getId().equals(attachment.getAssetId()))
+        .findFirst().map(attachment -> new ActivityIdentity(attachment.getLogicalActivityId(), null))
+        .orElseGet(() -> new ActivityIdentity(null, null));
+  }
+
+  private record ActivityIdentity(String logicalActivityId, String placementId) { }
+
   @Override
   @Transactional
   public Map<String, Object> autoSaveAttempt(String attemptId, AutoSaveAttemptRequest request, String studentId) {
@@ -428,6 +543,7 @@ public class QuizAttemptServiceImpl implements QuizAttemptService {
 
     QuizAttempt attempt = findAttemptById(attemptId);
     validateAttemptOwnership(attempt, studentId);
+    validateHistoricalAllocationAccess(attempt, studentId);
     validateNotAlreadySubmitted(attempt);
 
     // Check if attempt has expired
@@ -487,12 +603,34 @@ public class QuizAttemptServiceImpl implements QuizAttemptService {
   }
 
   @Override
+  public int getAttemptCount(String quizId, String studentId, String allocationId) {
+    if (allocationId == null || allocationId.isBlank()) return getAttemptCount(quizId, studentId);
+    Quiz quiz = findQuizById(quizId);
+    ClassRoadmapAllocation allocation = allocations.requireLearnerAllocationForRoadmap(allocationId, quiz.getRoadmapId(), studentId);
+    return (int) mongoTemplate.count(Query.query(Criteria.where("quiz_id").is(quizId)
+        .and("student_id").is(studentId).and("allocation_id").is(allocationId)
+        .and("roadmap_version_id").is(allocation.getRoadmapVersionId())
+        .and("deleted").is(false)), QuizAttempt.class);
+  }
+
+  @Override
+  public List<com.techmap.learning.dto.response.QuizAttemptSummaryResponse> getStudentAttemptsForQuiz(String quizId, String studentId, String allocationId) {
+    if (allocationId == null || allocationId.isBlank()) return getStudentAttemptsForQuiz(quizId, studentId);
+    Quiz quiz = findQuizById(quizId);
+    allocations.requireLearnerAllocationForRoadmap(allocationId, quiz.getRoadmapId(), studentId);
+    return mongoTemplate.find(Query.query(Criteria.where("quiz_id").is(quizId).and("student_id").is(studentId)
+        .and("allocation_id").is(allocationId).and("deleted").is(false)).with(Sort.by(Sort.Direction.DESC, "attempt_number")), QuizAttempt.class)
+        .stream().map(quizAttemptMapper::toSummaryResponse).toList();
+  }
+
+  @Override
   @Transactional(readOnly = true)
   public QuizAttemptStatusResponse getAttemptStatus(String attemptId, String studentId) {
     log.info("Getting attempt status: {} for student: {}", attemptId, studentId);
 
     QuizAttempt attempt = findAttemptById(attemptId);
     validateAttemptOwnership(attempt, studentId);
+    validateHistoricalAllocationAccess(attempt, studentId);
 
     return quizAttemptMapper.toAttemptStatusResponse(attempt);
   }
@@ -510,6 +648,16 @@ public class QuizAttemptServiceImpl implements QuizAttemptService {
     if (attempt.getQuiz() != null && attempt.getQuiz().getKnowledgeCheckPublicationId() != null) publicationAccess.check(attempt.getQuiz(),
             com.techmap.shared.utils.AuthenticationUtil.getUserIdFromToken());
     return attempt;
+  }
+
+  private void validateHistoricalAllocationAccess(QuizAttempt attempt, String studentId) {
+    if (attempt.getAllocationId() == null || attempt.getAllocationId().isBlank()) return;
+    String roadmapId = attempt.getQuiz() == null ? null : attempt.getQuiz().getRoadmapId();
+    if (roadmapId == null || attempt.getRoadmapVersionId() == null || attempt.getRoadmapVersionId().isBlank()) {
+      throw new com.techmap.shared.exception.AppException(com.techmap.shared.exception.ErrorCode.CANNOT_ACCESS_RESOURCE);
+    }
+    allocations.requireHistoricalLearnerVersion(attempt.getAllocationId(), roadmapId,
+        attempt.getRoadmapVersionId(), studentId);
   }
 
   private void validateQuizAvailability(Quiz quiz) {
@@ -549,6 +697,9 @@ public class QuizAttemptServiceImpl implements QuizAttemptService {
   private void validateAttemptOwnership(QuizAttempt attempt, String studentId) {
     if (!attempt.getStudentId().equals(studentId)) {
       throw new AppException(ErrorCode.ACCESS_DENIED);
+    }
+    if (attempt.getAllocationId() != null && !attempt.getAllocationId().isBlank()) {
+      allocations.requireLearnerAllocation(attempt.getAllocationId(), studentId);
     }
   }
 

@@ -1,7 +1,11 @@
 package com.techmap.learning.service.impl;
 
+import com.techmap.classes.ClassRoadmapAllocationService;
+import com.techmap.classes.ClassActivityPlacement;
+import com.techmap.classes.ClassActivityPlacementService;
 import com.memap.grpc.profile.UserProfileData;
 import com.techmap.learning.dto.request.CreateQuizRequest;
+import com.techmap.learning.dto.request.DuplicateContentRequest;
 import com.techmap.learning.dto.request.QuizFilterParams;
 import com.techmap.learning.dto.request.UpdateQuizRequest;
 import com.techmap.learning.dto.response.QuizDetailResponse;
@@ -10,18 +14,23 @@ import com.techmap.learning.dto.response.QuizUserStatusResponse;
 import com.techmap.learning.dto.response.enums.EStatusTakeQuiz;
 import com.techmap.learning.entity.Quiz;
 import com.techmap.learning.entity.QuizAttempt;
+import com.techmap.learning.entity.Question;
+import com.techmap.learning.entity.Option;
 import com.techmap.learning.exception.AppException;
 import com.techmap.learning.exception.ErrorCode;
 import com.techmap.learning.mapper.QuizMapper;
 import com.techmap.learning.repository.QuizAttemptRepository;
 import com.techmap.learning.repository.QuizRepository;
 import com.techmap.learning.service.QuizService;
+import com.techmap.learning.service.RoadmapAssetMutationGuard;
+import com.techmap.roadmap.entity.RoadmapActivityAttachment;
 import com.techmap.roadmap.entity.Node;
 import com.techmap.roadmap.entity.RoadMap;
 import com.techmap.roadmap.entity.RoadMapAccessPermission;
 import com.techmap.roadmap.enums.ERoadMapPermission;
 import com.techmap.roadmap.grpc.client.IProfileGrpcClient;
 import com.techmap.roadmap.repository.impl.RoadMapRepository;
+import com.techmap.roadmap.service.impl.RoadmapVersionService;
 import com.techmap.shared.enums.ERole;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -58,6 +67,10 @@ public class QuizServiceImpl implements QuizService {
   QuizMapper quizMapper;
   RoadMapRepository roadMapRepository;
   IProfileGrpcClient profileGrpcClient;
+  ClassRoadmapAllocationService classRoadmapAllocationService;
+  ClassActivityPlacementService classActivityPlacementService;
+  RoadmapVersionService roadmapVersionService;
+  RoadmapAssetMutationGuard assetMutationGuard;
 
   @Override
   @Transactional
@@ -80,11 +93,42 @@ public class QuizServiceImpl implements QuizService {
 
   @Override
   @Transactional
+  public QuizDetailResponse duplicateQuiz(String quizId, DuplicateContentRequest request, String teacherId) {
+    Quiz source = findQuizByIdAndNotDeleted(quizId);
+    validateOwnership(source, teacherId);
+    if (request == null || !StringUtils.hasText(request.title())) throw new AppException(ErrorCode.METHOD_ARGUMENT_NOT_VALID);
+    Quiz copy = Quiz.builder().title(request.title().trim()).description(source.getDescription())
+        .teacherId(teacherId).roadmapId(null).nodeId(null).visible(false)
+        .durationMinutes(source.getDurationMinutes()).maxAttempts(source.getMaxAttempts())
+        .questions(new ArrayList<>()).build();
+    if (source.getQuestions() != null) {
+      source.getQuestions().stream().filter(question -> !Boolean.TRUE.equals(question.getDeleted())).forEach(question -> {
+        Question questionCopy = Question.builder().questionText(question.getQuestionText())
+            .questionType(question.getQuestionType()).points(question.getPoints()).orderIndex(question.getOrderIndex())
+            .codeSnippet(question.getCodeSnippet()).imageUrl(question.getImageUrl())
+            .explanation(question.getExplanation()).correctAnswer(question.getCorrectAnswer())
+            .options(new ArrayList<>()).build();
+        if (question.getOptions() != null) question.getOptions().stream()
+            .filter(option -> !Boolean.TRUE.equals(option.getDeleted()))
+            .forEach(option -> questionCopy.addOption(Option.builder().optionText(option.getOptionText())
+                .isCorrect(option.getIsCorrect()).orderIndex(option.getOrderIndex()).build()));
+        copy.addQuestion(questionCopy);
+      });
+    }
+    Quiz saved = quizRepository.save(copy);
+    QuizDetailResponse response = quizMapper.toDetailResponse(saved);
+    return response;
+  }
+
+  @Override
+  @Transactional
   public QuizDetailResponse toggleVisibility(String quizId, boolean visible, String teacherId) {
     log.info("Toggling visibility for quiz: {} to {}", quizId, visible);
 
     Quiz quiz = findQuizById(quizId);
     validateOwnership(quiz, teacherId);
+    if (!assetMutationGuard.isMutable(RoadmapActivityAttachment.AssetType.QUIZ, quizId))
+      throw new AppException(com.techmap.learning.exception.ErrorCode.LEARNING_ASSET_IMMUTABLE);
 
     quiz.setVisible(visible);
     Quiz updatedQuiz = quizRepository.save(quiz);
@@ -103,6 +147,8 @@ public class QuizServiceImpl implements QuizService {
     Quiz quiz = findQuizById(quizId);
     validateOwnership(quiz, teacherId);
     if (quiz.getKnowledgeCheckPublicationId() != null) throw new AppException(ErrorCode.QUIZ_NOT_DRAFT);
+    if (!assetMutationGuard.isMutable(RoadmapActivityAttachment.AssetType.QUIZ, quizId))
+      throw new AppException(com.techmap.learning.exception.ErrorCode.LEARNING_ASSET_IMMUTABLE);
 
     quiz.setDeleted(true);
     quiz.setDeletedAt(LocalDateTime.now());
@@ -208,6 +254,8 @@ public class QuizServiceImpl implements QuizService {
     Quiz quiz = findQuizByIdAndNotDeleted(quizId);
     validateOwnership(quiz, teacherId);
     if (quiz.getKnowledgeCheckPublicationId() != null) throw new AppException(ErrorCode.QUIZ_NOT_DRAFT);
+    if (!assetMutationGuard.isMutable(RoadmapActivityAttachment.AssetType.QUIZ, quizId))
+      throw new AppException(com.techmap.learning.exception.ErrorCode.LEARNING_ASSET_IMMUTABLE);
 
     String nextRoadmapId = request.getRoadmapId() != null ? request.getRoadmapId() : quiz.getRoadmapId();
     String nextNodeId = request.getNodeId() != null ? request.getNodeId() : quiz.getNodeId();
@@ -226,11 +274,26 @@ public class QuizServiceImpl implements QuizService {
 
   @Override
   @Transactional(readOnly = true)
-  public QuizListResponse getAvailableQuizzes(String studentId, String roadmapId, String nodeId, Pageable pageable) {
+  public QuizListResponse getAvailableQuizzes(String studentId, String roadmapId, String nodeId, String allocationId, Pageable pageable) {
     log.info("Getting available quizzes for student: {}", studentId);
 
-    List<RoadMap> accessibleRoadmaps = getAccessibleStudentRoadmaps(studentId);
-    List<RoadMap> scopedRoadmaps = resolveStudentScopedRoadmaps(accessibleRoadmaps, roadmapId, nodeId);
+    List<RoadMap> scopedRoadmaps;
+    if (StringUtils.hasText(allocationId)) {
+      if (!StringUtils.hasText(roadmapId)) {
+        throw new AppException(ErrorCode.INVALID_REQUEST);
+      }
+      var allocation = classRoadmapAllocationService.requireLearnerAllocationForRoadmap(
+          allocationId, roadmapId, studentId);
+      var published = roadmapVersionService.getCurrent(roadmapId);
+      RoadMap roadmap = roadmapFromPublishedVersion(roadmapId, published.name(), published.nodes());
+      if (StringUtils.hasText(nodeId)) {
+        validateNodeScope(nodeId, roadmap);
+      }
+      scopedRoadmaps = List.of(roadmap);
+    } else {
+      List<RoadMap> accessibleRoadmaps = getAccessibleStudentRoadmaps(studentId);
+      scopedRoadmaps = resolveStudentScopedRoadmaps(accessibleRoadmaps, roadmapId, nodeId);
+    }
 
     if (scopedRoadmaps.isEmpty()) {
       log.debug("No roadmap IDs found for student: {}", studentId);
@@ -245,9 +308,11 @@ public class QuizServiceImpl implements QuizService {
           .build();
     }
 
-    List<Quiz> availableQuizzes = getRoadmapScopedQuizzes(scopedRoadmaps, true).stream()
-        .filter(quiz -> !StringUtils.hasText(nodeId) || Objects.equals(quiz.getNodeId(), nodeId))
-        .toList();
+    List<Quiz> availableQuizzes = StringUtils.hasText(allocationId)
+        ? getPublishedQuizAssets(roadmapId, allocationId, studentId, nodeId)
+        : getRoadmapScopedQuizzes(scopedRoadmaps, true).stream()
+            .filter(quiz -> !StringUtils.hasText(nodeId) || Objects.equals(quiz.getNodeId(), nodeId))
+            .toList();
     Page<Quiz> quizPage = toPage(availableQuizzes, pageable);
 
     List<QuizDetailResponse> quizDetails = quizPage.getContent().stream()
@@ -529,6 +594,95 @@ public class QuizServiceImpl implements QuizService {
     enrichWithRoadmapNames(responses, quizzes);
     enrichWithUserStatus(responses, studentId);
     return responses;
+  }
+
+  @Override
+  @Transactional(readOnly = true)
+  public List<QuizDetailResponse> getVisibleQuizzesByNode(
+      String nodeId, String studentId, String roadmapId, String allocationId, String roadmapVersionId) {
+    if (!StringUtils.hasText(allocationId)) {
+      return getVisibleQuizzesByNode(nodeId, studentId);
+    }
+    if (!StringUtils.hasText(roadmapId)) {
+      throw new AppException(ErrorCode.INVALID_REQUEST);
+    }
+
+    var allocation = StringUtils.hasText(roadmapVersionId)
+        ? classRoadmapAllocationService.requireHistoricalLearnerVersion(
+            allocationId, roadmapId, roadmapVersionId, studentId)
+        : classRoadmapAllocationService.requireLearnerAllocationForRoadmap(
+            allocationId, roadmapId, studentId);
+    var historical = StringUtils.hasText(roadmapVersionId);
+    var published = historical
+        ? roadmapVersionService.getVersion(roadmapId, roadmapVersionId)
+        : null;
+    var current = historical ? null : roadmapVersionService.getCurrent(roadmapId);
+    String publishedName = historical ? published.getName() : current.name();
+    List<Node> publishedNodes = historical ? published.getNodes() : current.nodes();
+    boolean nodeExistsInVersion = publishedNodes != null && publishedNodes.stream()
+        .filter(Objects::nonNull)
+        .map(Node::getNodeId)
+        .anyMatch(nodeId::equals);
+    if (!nodeExistsInVersion) {
+      throw new AppException(ErrorCode.QUIZ_NODE_NOT_FOUND);
+    }
+
+    RoadMap publishedRoadmap = roadmapFromPublishedVersion(roadmapId, publishedName, publishedNodes);
+    List<Quiz> visibleQuizzes = historical
+        ? getRoadmapScopedQuizzes(List.of(publishedRoadmap), true).stream()
+            .filter(quiz -> Objects.equals(quiz.getNodeId(), nodeId)).toList()
+        : getPublishedQuizAssets(roadmapId, allocationId, studentId, nodeId);
+    List<QuizDetailResponse> responses = visibleQuizzes.stream()
+        .map(quizMapper::toDetailResponse)
+        .toList();
+    responses.forEach(response -> response.setRoadmapName(publishedName));
+    enrichWithStatusTakeQuiz(responses, studentId);
+    return responses;
+  }
+
+  private List<Quiz> getPublishedQuizAssets(String roadmapId, String allocationId, String studentId, String nodeId) {
+    var current = roadmapVersionService.getCurrent(roadmapId);
+    Map<String, Quiz> assetsById = new LinkedHashMap<>();
+    List<ClassActivityPlacement> placements = classActivityPlacementService.listForLearner(
+        classRoadmapAllocationService.requireLearnerAllocationForRoadmap(allocationId, roadmapId, studentId).getClassId(),
+        allocationId, studentId);
+    java.util.Set<String> overridden = placements.stream().filter(ClassActivityPlacement::isOverridesSharedActivity)
+        .map(ClassActivityPlacement::getLogicalActivityId).collect(java.util.stream.Collectors.toSet());
+    if (current.attachments() != null) {
+      current.attachments().stream()
+          .filter(item -> item.getAssetType() == RoadmapActivityAttachment.AssetType.QUIZ)
+          .filter(item -> !overridden.contains(item.getLogicalActivityId()))
+          .filter(item -> activityMatchesNode(item.getScope(), item.getNodeId(), nodeId))
+          .forEach(item -> quizRepository.findByIdAndNotDeleted(item.getAssetId()).ifPresent(asset -> {
+            asset.setRoadmapId(roadmapId);
+            asset.setNodeId(item.getScope() == RoadmapActivityAttachment.Scope.NODE ? item.getNodeId() : null);
+            assetsById.put(asset.getId(), asset);
+          }));
+    }
+    placements.stream()
+        .filter(item -> item.getAssetType() == RoadmapActivityAttachment.AssetType.QUIZ)
+        .filter(item -> activityMatchesNode(item.getScope(), item.getNodeId(), nodeId))
+        .forEach(item -> quizRepository.findByIdAndNotDeleted(item.getAssetId()).ifPresent(asset -> {
+          asset.setRoadmapId(roadmapId);
+          asset.setNodeId(item.getScope() == RoadmapActivityAttachment.Scope.NODE ? item.getNodeId() : null);
+          assetsById.put(asset.getId(), asset);
+        }));
+    LocalDateTime now = LocalDateTime.now();
+    return assetsById.values().stream()
+        .filter(asset -> asset.getStartDate() == null || !asset.getStartDate().isAfter(now))
+        .filter(asset -> asset.getEndDate() == null || !asset.getEndDate().isBefore(now))
+        .toList();
+  }
+
+  private boolean activityMatchesNode(RoadmapActivityAttachment.Scope scope, String attachedNodeId, String requestedNodeId) {
+    if (!StringUtils.hasText(requestedNodeId)) return true;
+    return scope == RoadmapActivityAttachment.Scope.NODE && Objects.equals(attachedNodeId, requestedNodeId);
+  }
+
+  private RoadMap roadmapFromPublishedVersion(String roadmapId, String name, List<Node> nodes) {
+    RoadMap roadmap = RoadMap.builder().name(name).nodes(nodes).build();
+    roadmap.setId(roadmapId);
+    return roadmap;
   }
 
   private List<RoadMap> getAccessibleStudentRoadmaps(String studentId) {

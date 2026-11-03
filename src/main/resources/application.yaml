@@ -31,6 +31,8 @@ springdoc:
     path: /api-docs
 
 spring:
+  config:
+    import: "optional:file:.env[.properties]"
   application:
     name: roadmap-service
   servlet:
@@ -48,7 +50,7 @@ spring:
     type: redis
   data:
     mongodb:
-      uri: ${MONGODB_URL}
+      uri: ${MONGODB_URL:mongodb://localhost:27017/roadmap-db?directConnection=true}
     redis:
       host: ${REDIS_HOST:localhost}
       port: ${REDIS_PORT:6382}
@@ -81,15 +83,27 @@ open:
     serverName: roadmap service
 app:
   storage-service:
-    base-url: ${STORAGE_REST_URL:http://storage-service:8088/storage}
+    # File operations go through Storage Service; MinIO credentials belong there.
+    base-url: ${STORAGE_REST_URL:http://localhost:8088/storage}
     internal-api-key: ${STORAGE_INTERNAL_API_KEY:changeme-local-dev-only}
   profile-service:
     base-url: ${PROFILE_REST_URL:http://profile-service:8082/profile}
     internal-api-key: ${PROFILE_INTERNAL_API_KEY:changeme-local-dev-only}
   payment-service:
     base-url: ${PAYMENT_REST_URL:http://payment-service:8087/payment}
+  roadmap-limits:
+    free: ${ROADMAP_LIMIT_FREE:5}
+    pro: ${ROADMAP_LIMIT_PRO:50}
+    enterprise: ${ROADMAP_LIMIT_ENTERPRISE:-1}
   redis:
     stream:
       key: ${REDIS_STREAM_KEY:roadmap-document-updates}
       consumer-group: ${REDIS_CONSUMER_GROUP:roadmap-group}
       consumer-name: ${REDIS_CONSUMER_NAME:roadmap-consumer-${random.uuid}}
+      pending-min-idle-ms: ${ROADMAP_STREAM_PENDING_MIN_IDLE_MS:30000}
+      pending-recovery-interval-ms: ${ROADMAP_STREAM_PENDING_RECOVERY_INTERVAL_MS:5000}
+      pending-recovery-batch-size: ${ROADMAP_STREAM_PENDING_RECOVERY_BATCH_SIZE:100}
+    roadmap:
+      publish-checkpoint-timeout-ms: ${ROADMAP_PUBLISH_CHECKPOINT_TIMEOUT_MS:15000}
+      checkpoint-staging-retention-hours: ${ROADMAP_CHECKPOINT_STAGING_RETENTION_HOURS:24}
+      checkpoint-cleanup-interval-ms: ${ROADMAP_CHECKPOINT_CLEANUP_INTERVAL_MS:3600000}

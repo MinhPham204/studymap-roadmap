@@ -6,6 +6,9 @@ import com.techmap.roadmap.dto.response.roadmap.NodeTrackingResponse;
 import com.techmap.roadmap.dto.response.roadmap.RoadmapTrackingProgressResponse;
 import com.techmap.roadmap.service.INodeProgressTrackingService;
 import com.techmap.shared.utils.AuthenticationUtil;
+import com.techmap.shared.exception.AppException;
+import com.techmap.shared.exception.ErrorCode;
+import jakarta.validation.Valid;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.AccessLevel;
@@ -29,24 +32,29 @@ public class RoadmapProgressTrackingController {
          */
         @Operation(summary = "Get tracking of roadmap", description = "Return all node tracking status for current user")
         @GetMapping("/{roadmapId}")
-        public ApiResponse<RoadmapTrackingProgressResponse> getTracking(@PathVariable String roadmapId) {
+        public ApiResponse<RoadmapTrackingProgressResponse> getTracking(@PathVariable String roadmapId,
+                        @RequestParam(required = false) String allocationId,
+                        @RequestParam(required = false) String roadmapVersionId) {
 
                 String userId = AuthenticationUtil.getUserIdFromToken();
 
                 return ApiResponse.<RoadmapTrackingProgressResponse>builder()
-                                .result(trackingService.getTracking(roadmapId, userId))
+                                .result(roadmapVersionId == null || roadmapVersionId.isBlank()
+                                        ? trackingService.getTracking(roadmapId, userId, allocationId)
+                                        : trackingService.getTrackingVersion(roadmapId, userId, allocationId, roadmapVersionId))
                                 .build();
         }
 
         @Operation(summary = "Get tracking of roadmap", description = "Return all node tracking status for current user")
         @GetMapping("/{roadmapId}/{nodeId}")
         public ApiResponse<NodeTrackingResponse> getStausOfANode(@PathVariable String roadmapId,
-                        @PathVariable String nodeId) {
+                        @PathVariable String nodeId,
+                        @RequestParam(required = false) String allocationId) {
 
                 String userId = AuthenticationUtil.getUserIdFromToken();
 
                 return ApiResponse.<NodeTrackingResponse>builder()
-                                .result(trackingService.getStatusOfANode(roadmapId, userId, nodeId))
+                                .result(trackingService.getStatusOfANode(roadmapId, userId, nodeId, allocationId))
                                 .build();
         }
 
@@ -57,7 +65,7 @@ public class RoadmapProgressTrackingController {
         @PatchMapping("/{roadmapId}")
         public ApiResponse<Boolean> updateNodeTracking(
                         @PathVariable String roadmapId,
-                        @RequestBody NodeTrackingUpdateRequest request) {
+                        @Valid @RequestBody NodeTrackingUpdateRequest request) {
 
                 String userId = AuthenticationUtil.getUserIdFromToken();
 
@@ -72,28 +80,24 @@ public class RoadmapProgressTrackingController {
          */
         @Operation(summary = "Reset progress", description = "Set all node status to PENDING for current user")
         @PostMapping("/reset/{roadmapId}")
-        public ApiResponse<Boolean> resetProgress(@PathVariable String roadmapId) {
+        public ApiResponse<Boolean> resetProgress(@PathVariable String roadmapId,
+                        @RequestParam(required = false) String allocationId) {
 
                 String userId = AuthenticationUtil.getUserIdFromToken();
 
                 return ApiResponse.<Boolean>builder()
                                 .message("Progress has been reset")
-                                .result(trackingService.resetTracking(roadmapId, userId))
+                                .result(trackingService.resetTracking(roadmapId, userId, allocationId))
                                 .build();
         }
 
         /*
          * Mark toàn bộ node = DONE
          */
-        @Operation(summary = "Mark all done", description = "Set all node status to DONE for current user")
+        @Operation(summary = "Retired bulk completion", description = "Always returns HTTP 410; completion requires learning evidence", deprecated = true)
         @PostMapping("/done/{roadmapId}")
         public ApiResponse<Boolean> markAllDone(@PathVariable String roadmapId) {
 
-                String userId = AuthenticationUtil.getUserIdFromToken();
-
-                return ApiResponse.<Boolean>builder()
-                                .message("All nodes marked as DONE")
-                                .result(trackingService.markAllDone(roadmapId, userId))
-                                .build();
+                throw new AppException(ErrorCode.BULK_COMPLETION_RETIRED);
         }
 }

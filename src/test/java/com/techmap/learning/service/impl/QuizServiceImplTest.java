@@ -6,15 +6,23 @@ import com.techmap.learning.dto.response.QuizDetailResponse;
 import com.techmap.learning.dto.response.QuizListResponse;
 import com.techmap.learning.dto.response.enums.EStatusTakeQuiz;
 import com.techmap.learning.entity.Quiz;
+import com.techmap.learning.entity.Question;
+import com.techmap.learning.entity.Option;
+import com.techmap.classes.ClassRoadmapAllocation;
+import com.techmap.classes.ClassRoadmapAllocationService;
+import com.techmap.classes.ClassActivityPlacementService;
 import com.techmap.learning.exception.AppException;
 import com.techmap.learning.exception.ErrorCode;
+import com.techmap.learning.service.RoadmapAssetMutationGuard;
 import com.techmap.learning.mapper.QuizMapper;
 import com.techmap.learning.repository.QuizAttemptRepository;
 import com.techmap.learning.repository.QuizRepository;
 import com.techmap.roadmap.entity.Node;
 import com.techmap.roadmap.entity.RoadMap;
 import com.techmap.roadmap.repository.impl.RoadMapRepository;
+import com.techmap.roadmap.service.impl.RoadmapVersionService;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
@@ -42,6 +50,12 @@ import static org.mockito.Mockito.when;
 @ExtendWith(MockitoExtension.class)
 class QuizServiceImplTest {
 
+  @BeforeEach
+  void allowMutableAssetsByDefault() {
+    org.mockito.Mockito.lenient().when(assetMutationGuard.isMutable(any(), org.mockito.ArgumentMatchers.anyString()))
+        .thenReturn(true);
+  }
+
   @Mock
   private QuizRepository quizRepository;
 
@@ -53,6 +67,18 @@ class QuizServiceImplTest {
 
   @Mock
   private RoadMapRepository roadMapRepository;
+
+  @Mock
+  private ClassRoadmapAllocationService classRoadmapAllocationService;
+
+  @Mock
+  private ClassActivityPlacementService classActivityPlacementService;
+
+  @Mock
+  private RoadmapVersionService roadmapVersionService;
+
+  @Mock
+  private RoadmapAssetMutationGuard assetMutationGuard;
 
   @InjectMocks
   private QuizServiceImpl quizService;
@@ -147,6 +173,93 @@ class QuizServiceImplTest {
   }
 
   @Test
+  void getAvailableQuizzesForClassUsesCurrentPublishedRoadmapInsteadOfAllocationVersionPin() {
+    String studentId = "student-1";
+    String roadmapId = "roadmap-1";
+    String allocationId = "allocation-1";
+    Pageable pageable = PageRequest.of(0, 10);
+    var published = com.techmap.roadmap.dto.response.roadmap.RoadmapPublishedResponse.builder()
+        .roadmapId(roadmapId).publishEventId("event-2").name("Current roadmap")
+        .nodes(List.of(Node.builder().nodeId("current-node").label("Current node").build())).build();
+    when(classRoadmapAllocationService.requireLearnerAllocationForRoadmap(allocationId, roadmapId, studentId))
+        .thenReturn(ClassRoadmapAllocation.builder().id(allocationId).roadmapId(roadmapId).roadmapVersionId(null).build());
+    when(roadmapVersionService.getCurrent(roadmapId)).thenReturn(published);
+    when(classRoadmapAllocationService.requireLearnerAllocationForRoadmap(allocationId, roadmapId, studentId))
+        .thenReturn(ClassRoadmapAllocation.builder().id(allocationId).classId("class-1").roadmapId(roadmapId).build());
+    when(classActivityPlacementService.listForLearner("class-1", allocationId, studentId)).thenReturn(List.of());
+
+    QuizListResponse result = quizService.getAvailableQuizzes(studentId, roadmapId, null, allocationId, pageable);
+
+    assertThat(result.getData()).isEmpty();
+    verify(roadmapVersionService, times(2)).getCurrent(roadmapId);
+    verify(roadmapVersionService, never()).getVersion(eq(roadmapId), any());
+  }
+
+  @Test
+  void classLearnerGetsQuizOnlyWhenItIsAttachedToCurrentPublishedRoadmap() {
+    String studentId = "student-1";
+    String roadmapId = "roadmap-1";
+    String allocationId = "allocation-1";
+    Pageable pageable = PageRequest.of(0, 10);
+    var attachment = com.techmap.roadmap.entity.RoadmapActivityAttachment.builder()
+        .logicalActivityId("activity-1").scope(com.techmap.roadmap.entity.RoadmapActivityAttachment.Scope.NODE)
+        .nodeId("node-1").assetType(com.techmap.roadmap.entity.RoadmapActivityAttachment.AssetType.QUIZ)
+        .assetId("quiz-draft-asset").build();
+    var published = com.techmap.roadmap.dto.response.roadmap.RoadmapPublishedResponse.builder()
+        .roadmapId(roadmapId).publishEventId("event-2").name("Current roadmap")
+        .nodes(List.of(Node.builder().nodeId("node-1").label("Node 1").build()))
+        .attachments(List.of(attachment)).build();
+    Quiz quiz = Quiz.builder().title("Draft quiz").teacherId("teacher-1").visible(false).build();
+    quiz.setId("quiz-draft-asset");
+    when(classRoadmapAllocationService.requireLearnerAllocationForRoadmap(allocationId, roadmapId, studentId))
+        .thenReturn(ClassRoadmapAllocation.builder().id(allocationId).classId("class-1").roadmapId(roadmapId).build());
+    when(roadmapVersionService.getCurrent(roadmapId)).thenReturn(published);
+    when(quizRepository.findByIdAndNotDeleted("quiz-draft-asset")).thenReturn(Optional.of(quiz));
+    when(classActivityPlacementService.listForLearner("class-1", allocationId, studentId)).thenReturn(List.of());
+    QuizDetailResponse detail = QuizDetailResponse.builder().id(quiz.getId()).title(quiz.getTitle()).build();
+    when(quizMapper.toDetailResponse(quiz)).thenReturn(detail);
+    when(roadMapRepository.findAllById(anyIterable())).thenReturn(List.of());
+    when(quizAttemptRepository.findQuizIdsWithInProgressAttempt(List.of(quiz.getId()), studentId)).thenReturn(List.of());
+
+    QuizListResponse result = quizService.getAvailableQuizzes(studentId, roadmapId, "node-1", allocationId, pageable);
+
+    assertThat(result.getData()).extracting(QuizDetailResponse::getId).containsExactly(quiz.getId());
+    verify(quizRepository).findByIdAndNotDeleted(quiz.getId());
+    verify(quizRepository, never()).findByRoadmapIdInAndDeletedFalseAndVisibleTrue(any());
+  }
+
+  @Test
+  void duplicateQuizCreatesIndependentQuestionsAndOptionsWithoutRoadmapPlacement() {
+    Question question = Question.builder().questionText("Question").orderIndex(0).options(List.of(
+        Option.builder().optionText("Correct").isCorrect(true).orderIndex(0).build())).build();
+    question.setId("old-question");
+    question.getOptions().getFirst().setId("old-option");
+    Quiz source = Quiz.builder().title("Source").teacherId("teacher-1").roadmapId("roadmap-1")
+        .nodeId("node-1").visible(true).questions(List.of(question)).build();
+    source.setId("quiz-source");
+    when(quizRepository.findByIdAndNotDeleted("quiz-source")).thenReturn(Optional.of(source));
+    when(quizRepository.save(any(Quiz.class))).thenAnswer(invocation -> invocation.getArgument(0));
+    when(quizMapper.toDetailResponse(any(Quiz.class))).thenReturn(QuizDetailResponse.builder().title("Copied").build());
+
+    QuizDetailResponse result = quizService.duplicateQuiz("quiz-source",
+        new com.techmap.learning.dto.request.DuplicateContentRequest("Copied"), "teacher-1");
+
+    ArgumentCaptor<Quiz> captor = ArgumentCaptor.forClass(Quiz.class);
+    verify(quizRepository).save(captor.capture());
+    Quiz copy = captor.getValue();
+    assertThat(result.getTitle()).isEqualTo("Copied");
+    assertThat(copy.getId()).isNull();
+    assertThat(copy.getRoadmapId()).isNull();
+    assertThat(copy.getNodeId()).isNull();
+    assertThat(copy.getVisible()).isFalse();
+    assertThat(copy.getQuestions()).singleElement().satisfies(copiedQuestion -> {
+      assertThat(copiedQuestion.getId()).isNull();
+      assertThat(copiedQuestion.getOptions()).singleElement().satisfies(copiedOption ->
+          assertThat(copiedOption.getId()).isNull());
+    });
+  }
+
+  @Test
   void createQuiz_rejectsNodeOutsideRoadmap() {
     String teacherId = "teacher-1";
     String roadmapId = "roadmap-1";
@@ -165,8 +278,6 @@ class QuizServiceImplTest {
     roadMap.setId(roadmapId);
 
     when(roadMapRepository.findByIdAndIsDeletedFalse(roadmapId)).thenReturn(Optional.of(roadMap));
-    when(roadMapRepository.findAll()).thenReturn(List.of(roadMap));
-
     assertThatThrownBy(() -> quizService.createQuiz(request, teacherId))
         .isInstanceOf(AppException.class)
         .extracting("errorCode")

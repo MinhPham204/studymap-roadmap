@@ -1,6 +1,7 @@
 package com.techmap.learning.service;
 
 import com.techmap.learning.dto.request.CreateQuizRequest;
+import com.techmap.learning.dto.request.DuplicateContentRequest;
 import com.techmap.learning.dto.request.QuizFilterParams;
 import com.techmap.learning.dto.request.UpdateQuizRequest;
 import com.techmap.learning.dto.response.QuizDetailResponse;
@@ -22,6 +23,8 @@ public interface QuizService {
    * @return detail response of the created quiz
    */
   QuizDetailResponse createQuiz(CreateQuizRequest request, String teacherId);
+
+  QuizDetailResponse duplicateQuiz(String quizId, DuplicateContentRequest request, String teacherId);
 
   /**
    * Toggle the visibility of a quiz.
@@ -73,14 +76,20 @@ public interface QuizService {
 
   /**
    * Get a paginated list of available quizzes for a student.
-   * Resolves the student's roadmap memberships via gRPC, then queries
-   * for visible, non-deleted quizzes on those roadmaps.
+   * Resolves direct roadmap access or validates class allocation membership,
+   * then queries for visible, non-deleted quizzes on the authorized roadmap.
    *
    * @param studentId the student's user ID
-   * @param pageable  pagination information
+   * @param allocationId optional class allocation identity for class-assigned roadmaps
+   * @param pageable     pagination information
    * @return paginated list of available quizzes
    */
-  QuizListResponse getAvailableQuizzes(String studentId, String roadmapId, String nodeId, Pageable pageable);
+  QuizListResponse getAvailableQuizzes(String studentId, String roadmapId, String nodeId, String allocationId, Pageable pageable);
+
+  /** Backward-compatible non-class lookup. */
+  default QuizListResponse getAvailableQuizzes(String studentId, String roadmapId, String nodeId, Pageable pageable) {
+    return getAvailableQuizzes(studentId, roadmapId, nodeId, null, pageable);
+  }
 
   /**
    * Get visible quizzes attached to a specific node (student-facing).
@@ -90,5 +99,10 @@ public interface QuizService {
    * @return list of visible quiz detail responses for that node
    */
   List<QuizDetailResponse> getVisibleQuizzesByNode(String nodeId, String studentId);
+
+  default List<QuizDetailResponse> getVisibleQuizzesByNode(
+      String nodeId, String studentId, String roadmapId, String allocationId, String roadmapVersionId) {
+    return getVisibleQuizzesByNode(nodeId, studentId);
+  }
 }
 

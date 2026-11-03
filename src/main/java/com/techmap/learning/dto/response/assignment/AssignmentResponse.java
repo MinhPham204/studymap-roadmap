@@ -14,6 +14,8 @@ import java.util.Date;
 public class AssignmentResponse {
     String id;
     String roadmapId;
+    String allocationId;
+    String roadmapVersionId;
     String teacherId;
     String title;
     String description;

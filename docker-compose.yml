@@ -9,6 +9,8 @@ services:
     env_file:
       - ./.env # load toàn bộ biến môi trường từ file .env
     environment:
+      - MONGODB_URL=mongodb://mongodb:27017/roadmap-db?directConnection=true
+      - STORAGE_REST_URL=http://storage-service:8088/storage
       - NOTIFICATION_SERVICE_URL=${NOTIFICATION_SERVICE_URL:-http://notification-service:8091/notification}
       - INTERNAL_API_KEY=${INTERNAL_API_KEY:-changeme-local-dev-only}
     volumes:
@@ -25,8 +27,8 @@ services:
 
 networks:
   memap-shared-network:
-    name: spring-boot_memap-network
-    driver: bridge
+    name: studymap_memap-network
+    external: true
 
 volumes:
   roadmap-files:

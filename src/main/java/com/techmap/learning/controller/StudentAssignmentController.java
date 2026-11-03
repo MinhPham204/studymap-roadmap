@@ -38,10 +38,12 @@ public class StudentAssignmentController {
   @GetMapping("/workspace")
   public ApiResponse<PageResponse<AssignmentResponse>> getWorkspace(
       @org.springframework.web.bind.annotation.RequestParam(value = "roadmapId", required = false) String roadmapId,
+      @org.springframework.web.bind.annotation.RequestParam(value = "allocationId", required = false) String allocationId,
+      @org.springframework.web.bind.annotation.RequestParam(value = "roadmapVersionId", required = false) String roadmapVersionId,
       @org.springframework.web.bind.annotation.RequestParam(value = "page", defaultValue = "1") int page,
       @org.springframework.web.bind.annotation.RequestParam(value = "size", defaultValue = "20") int size) {
     return ApiResponse.<PageResponse<AssignmentResponse>>builder()
-        .result(assignmentService.getStudentWorkspace(roadmapId, page, size))
+        .result(assignmentService.getStudentWorkspace(roadmapId, page, size, allocationId, roadmapVersionId))
         .build();
   }
 
@@ -59,9 +61,10 @@ public class StudentAssignmentController {
 
   @Operation(summary = "Get my assignment submission")
   @GetMapping("/{id}/my-submission")
-  public ApiResponse<AssignmentSubmissionResponse> getMySubmission(@PathVariable String id) {
+  public ApiResponse<AssignmentSubmissionResponse> getMySubmission(@PathVariable String id,
+      @org.springframework.web.bind.annotation.RequestParam(value = "allocationId", required = false) String allocationId) {
     return ApiResponse.<AssignmentSubmissionResponse>builder()
-        .result(assignmentSubmissionService.getMySubmission(id))
+        .result(assignmentSubmissionService.getMySubmission(id, allocationId))
         .build();
   }
 }

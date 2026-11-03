@@ -16,6 +16,8 @@ import org.aspectj.lang.ProceedingJoinPoint;
 import org.aspectj.lang.annotation.Around;
 import org.aspectj.lang.annotation.Aspect;
 import org.springframework.stereotype.Component;
+import java.util.Collections;
+import java.util.Objects;
 
 @Aspect
 @Component
@@ -39,10 +41,12 @@ public class RequireEditAccessAspect {
                 log.info("📋 Roadmap info - id: {}, name: {}, ownerId: {}",
                                 roadMap.getId(), roadMap.getName(), roadMap.getOwnerId());
 
-                boolean isOwner = roadMap.getOwnerId().equals(userId);
+                boolean isOwner = Objects.equals(roadMap.getOwnerId(), userId);
                 log.info("🔐 Access check - isOwner: {} (ownerId={} vs userId={})",
                                 isOwner, roadMap.getOwnerId(), userId);
-                RoadMapAccessPermission p = roadMap.getPermissions().stream()
+                RoadMapAccessPermission p = (roadMap.getPermissions() == null
+                                ? Collections.<RoadMapAccessPermission>emptyList()
+                                : roadMap.getPermissions()).stream()
                                 .filter(per -> per.getUserId().equals(userId))
                                 .findFirst()
                                 .orElse(null);

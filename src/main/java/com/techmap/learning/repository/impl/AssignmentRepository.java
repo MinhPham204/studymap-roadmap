@@ -21,7 +21,13 @@ public interface AssignmentRepository extends BaseRepository<Assignment, String>
 
   Page<Assignment> findByTeacherIdAndRoadmapIdAndIsDeletedFalse(String teacherId, String roadmapId, Pageable pageable);
 
+  Page<Assignment> findByTeacherIdAndAllocationIdAndIsDeletedFalse(String teacherId, String allocationId, Pageable pageable);
+
   Optional<Assignment> findByIdAndIsDeletedFalse(String id);
 
   List<Assignment> findByRoadmapIdInAndVisibleTrueAndIsDeletedFalse(List<String> roadmapIds, Sort sort);
+
+  List<Assignment> findByAllocationIdAndVisibleTrueAndIsDeletedFalse(String allocationId, Sort sort);
+
+  List<Assignment> findByAllocationIdAndRoadmapVersionIdAndVisibleTrueAndIsDeletedFalse(String allocationId, String roadmapVersionId, Sort sort);
 }

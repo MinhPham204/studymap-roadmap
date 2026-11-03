@@ -49,7 +49,8 @@ public class StudentQuizController {
       @RequestParam(defaultValue = "10") int size,
       @RequestParam(defaultValue = "title,asc") String sort,
       @RequestParam(required = false) String roadmapId,
-      @RequestParam(required = false) String nodeId) {
+      @RequestParam(required = false) String nodeId,
+      @RequestParam(required = false) String allocationId) {
 
     String studentId = AuthenticationUtil.getUserIdFromToken();
 
@@ -62,7 +63,7 @@ public class StudentQuizController {
 
     Pageable pageable = PageRequest.of(page, size, Sort.by(direction, sortField));
 
-    QuizListResponse response = quizService.getAvailableQuizzes(studentId, roadmapId, nodeId, pageable);
+    QuizListResponse response = quizService.getAvailableQuizzes(studentId, roadmapId, nodeId, allocationId, pageable);
     return ApiResponse.<QuizListResponse>builder()
         .code(1000)
         .message("Available quizzes retrieved successfully")
@@ -71,9 +72,14 @@ public class StudentQuizController {
   }
 
   @GetMapping("/by-node/{nodeId}")
-  public ApiResponse<List<QuizDetailResponse>> getQuizzesByNode(@PathVariable String nodeId) {
+  public ApiResponse<List<QuizDetailResponse>> getQuizzesByNode(
+      @PathVariable String nodeId,
+      @RequestParam(required = false) String roadmapId,
+      @RequestParam(required = false) String allocationId,
+      @RequestParam(required = false) String roadmapVersionId) {
     String studentId = AuthenticationUtil.getUserIdFromToken();
-    List<QuizDetailResponse> result = quizService.getVisibleQuizzesByNode(nodeId, studentId);
+    List<QuizDetailResponse> result = quizService.getVisibleQuizzesByNode(
+        nodeId, studentId, roadmapId, allocationId, roadmapVersionId);
     return ApiResponse.<List<QuizDetailResponse>>builder()
         .code(1000)
         .message("Node quizzes retrieved successfully")
