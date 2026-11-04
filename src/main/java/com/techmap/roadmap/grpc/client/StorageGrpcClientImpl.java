@@ -88,6 +88,7 @@ public class StorageGrpcClientImpl implements IStorageGrpcClient {
         .originalName(fileInfoData.getOriginalName())
         .contentType(fileInfoData.getContentType())
         .size(fileInfoData.getSize())
+        .ownerId(fileInfoData.getOwnerId())
         .downloadUrl(fileInfoData.getDownloadUrl())
         .createdAt(parseCreatedAt(fileInfoData.getCreatedAt()))
         .build();

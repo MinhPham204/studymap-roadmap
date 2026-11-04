@@ -1,5 +1,6 @@
 package com.techmap.roadmap.service;
 
+import com.techmap.roadmap.dto.response.payment.PlanLimitsResponse;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -28,7 +29,7 @@ class PaymentRestClientTest {
     void setUp() {
         RestTemplate restTemplate = new RestTemplate();
         server = MockRestServiceServer.bindTo(restTemplate).build();
-        client = new PaymentRestClient(restTemplate, 5, 50, -1);
+        client = new PaymentRestClient(restTemplate);
         Jwt jwt = Jwt.withTokenValue("test-token").header("alg", "RS256").subject("teacher").build();
         SecurityContextHolder.getContext().setAuthentication(
                 new UsernamePasswordAuthenticationToken(jwt, null, List.of()));
@@ -41,26 +42,27 @@ class PaymentRestClientTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"FREE,5", "PRO,50", "ENTERPRISE,-1"})
-    void readsCurrentSubscriptionAndForwardsBearerToken(String plan, int expected) {
-        server.expect(requestTo("/api/v1/subscriptions/current"))
+    @CsvSource({"5,1", "50,20"})
+    void readsEffectivePlanLimitsAndForwardsBearerToken(int expectedRoadmaps, int storageGb) {
+        server.expect(requestTo("/api/v1/subscriptions/current/plan-limits"))
                 .andExpect(method(HttpMethod.GET))
                 .andExpect(header("Authorization", "Bearer test-token"))
-                .andRespond(withSuccess("{\"code\":1000,\"data\":{\"planType\":\"" + plan + "\"}}", MediaType.APPLICATION_JSON));
-        assertThat(client.getPlanLimits().maxRoadmaps()).isEqualTo(expected);
+                .andRespond(withSuccess("{\"code\":1000,\"data\":{\"planType\":\"PRO\",\"maxRoadmaps\":"
+                        + expectedRoadmaps + ",\"storageGb\":" + storageGb + "}}", MediaType.APPLICATION_JSON));
+        assertThat(client.getPlanLimits()).isEqualTo(new PlanLimitsResponse(expectedRoadmaps, storageGb));
     }
 
     @ParameterizedTest
     @CsvSource({"{}", "{\"data\":{}}", "{\"data\":{\"planType\":\"UNKNOWN\"}}"})
     void invalidSubscriptionDoesNotGrantUnlimitedAccess(String response) {
-        server.expect(requestTo("/api/v1/subscriptions/current"))
+        server.expect(requestTo("/api/v1/subscriptions/current/plan-limits"))
                 .andRespond(withSuccess(response, MediaType.APPLICATION_JSON));
         assertThatIllegalStateException().isThrownBy(client::getPlanLimits);
     }
 
     @Test
     void paymentFailureIsNotTreatedAsFreeOrUnlimited() {
-        server.expect(requestTo("/api/v1/subscriptions/current"))
+        server.expect(requestTo("/api/v1/subscriptions/current/plan-limits"))
                 .andRespond(withStatus(HttpStatus.SERVICE_UNAVAILABLE));
         assertThatThrownBy(client::getPlanLimits).isInstanceOf(org.springframework.web.client.HttpServerErrorException.class);
     }

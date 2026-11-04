@@ -7,6 +7,7 @@ import com.techmap.learning.dto.response.assignment.AssignmentSubmissionResponse
 import com.techmap.learning.entity.Assignment;
 import com.techmap.learning.entity.AssignmentSubmission;
 import com.techmap.learning.enums.ESubmissionStatus;
+import com.techmap.learning.enums.EAssignmentType;
 import com.techmap.learning.mapper.AssignmentSubmissionMapper;
 import com.techmap.learning.repository.impl.AssignmentRepository;
 import com.techmap.learning.repository.impl.AssignmentSubmissionRepository;
@@ -48,6 +49,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Locale;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -57,6 +59,20 @@ import java.util.stream.Collectors;
 @FieldDefaults(level = AccessLevel.PRIVATE, makeFinal = true)
 @Transactional
 public class AssignmentSubmissionServiceImpl implements IAssignmentSubmissionService {
+
+        private static final long MAX_ASSIGNMENT_FILE_BYTES = 10L * 1024 * 1024;
+        private static final java.util.Set<String> DOCUMENT_MIME_TYPES = java.util.Set.of(
+                "application/pdf", "application/msword",
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                "application/vnd.ms-excel", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                "application/zip", "application/x-zip-compressed", "application/x-7z-compressed",
+                "application/vnd.rar", "application/x-rar-compressed", "application/gzip", "application/x-tar",
+                "application/octet-stream");
+        private static final java.util.Set<String> SUBMISSION_EXTENSIONS = java.util.Set.of(
+                ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".zip", ".7z", ".rar", ".tar", ".gz",
+                ".txt", ".md", ".py", ".java", ".js", ".jsx", ".ts", ".tsx", ".c", ".h", ".cpp",
+                ".hpp", ".cs", ".go", ".rs", ".php", ".html", ".css", ".json", ".xml", ".sql",
+                ".sh", ".yml", ".yaml");
 
         AssignmentRepository assignmentRepository;
         AssignmentSubmissionRepository assignmentSubmissionRepository;
@@ -143,13 +159,16 @@ public class AssignmentSubmissionServiceImpl implements IAssignmentSubmissionSer
                 }
                 ensureSubmissionWindowOpen(assignment);
 
+                List<String> submittedFileIds = normalizeFileIds(request.getFileIds());
+                validateSubmissionPayload(assignment, request, submittedFileIds, studentId);
+
                 submission.setRoadmapId(assignment.getRoadmapId());
                 submission.setAllocationId(targetAllocationId);
                 submission.setRoadmapVersionId(assignment.getRoadmapVersionId() != null ? assignment.getRoadmapVersionId()
                         : allocation == null ? null : allocation.getRoadmapVersionId());
                 submission.setStudentName(AuthenticationUtil.getUserNameFromToken());
                 submission.setTextContent(request.getTextContent());
-                submission.setFileIds(normalizeFileIds(request.getFileIds()));
+                submission.setFileIds(submittedFileIds);
                 submission.setStatus(ESubmissionStatus.PENDING);
                 submission.setGrade(null);
                 submission.setFeedback(null);
@@ -177,6 +196,42 @@ public class AssignmentSubmissionServiceImpl implements IAssignmentSubmissionSer
         }
 
         private record ActivityIdentity(String logicalActivityId, String placementId) { }
+
+        private void validateSubmissionPayload(Assignment assignment, SubmitAssignmentRequest request,
+                        List<String> fileIds, String studentId) {
+                if (assignment.getType() == null) return; // Preserve legacy assignments with no recorded type.
+                if (assignment.getType() == EAssignmentType.TEXT_SUBMISSION) {
+                        if (request.getTextContent() == null || request.getTextContent().isBlank() || !fileIds.isEmpty())
+                                throw new AppException(ErrorCode.METHOD_ARGUMENT_NOT_VALID);
+                        return;
+                }
+                if (fileIds.isEmpty()) throw new AppException(ErrorCode.METHOD_ARGUMENT_NOT_VALID);
+                List<AssignmentSubmissionFileResponse> files = storageGrpcClient.getFilesByIds(fileIds);
+                if (files.size() != fileIds.size()) throw new AppException(ErrorCode.METHOD_ARGUMENT_NOT_VALID);
+                for (AssignmentSubmissionFileResponse file : files) {
+                        String name = file.getOriginalName() == null ? "" : file.getOriginalName().toLowerCase(Locale.ROOT);
+                        String contentType = file.getContentType() == null ? "" : file.getContentType().toLowerCase(Locale.ROOT);
+                        int extensionIndex = name.lastIndexOf('.');
+                        String extension = extensionIndex < 0 ? "" : name.substring(extensionIndex);
+                        if (!studentId.equals(file.getOwnerId()) || file.getSize() == null || file.getSize() <= 0
+                                || file.getSize() > MAX_ASSIGNMENT_FILE_BYTES || !SUBMISSION_EXTENSIONS.contains(extension)
+                                || !isAllowedSubmissionMime(extension, contentType)) {
+                                throw new AppException(ErrorCode.METHOD_ARGUMENT_NOT_VALID);
+                        }
+                }
+        }
+
+        private boolean isAllowedSubmissionMime(String extension, String contentType) {
+                if (extension.equals(".pdf")) return contentType.equals("application/pdf");
+                if (extension.equals(".doc")) return contentType.equals("application/msword") || contentType.equals("application/octet-stream");
+                if (extension.equals(".docx")) return contentType.equals("application/vnd.openxmlformats-officedocument.wordprocessingml.document") || contentType.equals("application/octet-stream");
+                if (extension.equals(".xls")) return contentType.equals("application/vnd.ms-excel") || contentType.equals("application/octet-stream");
+                if (extension.equals(".xlsx")) return contentType.equals("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet") || contentType.equals("application/octet-stream");
+                if (java.util.Set.of(".zip", ".7z", ".rar", ".tar", ".gz").contains(extension)) return DOCUMENT_MIME_TYPES.contains(contentType);
+                return contentType.startsWith("text/") || contentType.equals("application/json")
+                        || contentType.equals("application/xml") || contentType.equals("application/javascript")
+                        || contentType.equals("text/javascript") || contentType.equals("application/octet-stream");
+        }
 
         @Override
         @Transactional(readOnly = true)

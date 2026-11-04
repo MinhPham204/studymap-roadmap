@@ -44,6 +44,9 @@ public class Quiz extends BaseModel {
     @Builder.Default
     Boolean visible = true;
 
+    @Field("library_listed")
+    Boolean libraryListed;
+
     @Field("start_date")
     LocalDateTime startDate;
 

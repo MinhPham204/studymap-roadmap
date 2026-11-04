@@ -48,6 +48,9 @@ public class FlashcardSet extends BaseModel {
   @Builder.Default
   Boolean visible = false;
 
+  @Field("library_listed")
+  Boolean libraryListed;
+
   @Field("start_date")
   LocalDateTime startDate;
 

@@ -17,6 +17,7 @@ import org.mapstruct.AfterMapping;
 import org.mapstruct.Mapper;
 import org.mapstruct.Mapping;
 import org.mapstruct.MappingTarget;
+import java.util.List;
 
 @Mapper(componentModel = "spring", uses = { NodeMapper.class, EdgeMapper.class, RoadmapCategoryMapper.class })
 public interface RoadmapMapper {
@@ -26,6 +27,8 @@ public interface RoadmapMapper {
     RoadmapResponse toRoadmapResponse(RoadMap roadMapEntity);
 
     RoadmapDetailResponse toRoadmapDetailResponse(RoadMap roadMapEntity);
+
+    List<NodeResponse> toNodeResponseList(List<Node> nodes);
 
     void updateRoadMap(@MappingTarget RoadMap roadMap, UpdateContentOfRoadmapRequest roadmapRequest);
 

@@ -1,8 +1,6 @@
 package com.techmap.roadmap.service;
 
 import com.techmap.roadmap.dto.request.roadmap.*;
-import com.techmap.roadmap.dto.request.roadmapresource.AddRoadmapResourceRequest;
-import com.techmap.roadmap.dto.request.roadmapresource.RoadmapResourceResponse;
 import com.techmap.roadmap.dto.request.socket.DeleteEdgeSocketRequest;
 import com.techmap.roadmap.dto.response.PageResponse;
 import com.techmap.roadmap.dto.response.roadmap.CreateRoadMapResponse;
@@ -49,12 +47,6 @@ public interface IRoadMapService {
     RoadmapResponse updateRoadmapScope(String roadmapId, EAccessStatusRoadmap scope);
 
     List<RoadMapAccessPermission> getAllPermissionOfRoadmap(String userId);
-
-    RoadmapResourceResponse addResource(String roadmapId, AddRoadmapResourceRequest request);
-
-    void removeResource(String roadmapId, String resourceId);
-
-    List<RoadmapResourceResponse> getResources(String roadmapId);
 
     UpdateImageResponse updateImageOfRoadmap(String roadmapId, UpdateRoadmapImageRequest request);
 

@@ -3,6 +3,7 @@ package com.techmap.roadmap.service.impl;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.techmap.roadmap.entity.RoadmapDraft;
 import com.techmap.roadmap.entity.RoadmapDraftCheckpoint;
+import com.techmap.roadmap.entity.ResourceNode;
 import com.techmap.roadmap.event.RoadmapStreamEvent;
 import com.techmap.roadmap.repository.impl.RoadmapCategoryRepository;
 import org.junit.jupiter.api.Test;
@@ -14,6 +15,7 @@ import org.springframework.data.mongodb.core.query.Update;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
+import java.util.List;
 
 class RoadmapDraftCheckpointTest {
     private final MongoTemplate mongo = mock(MongoTemplate.class);
@@ -75,6 +77,32 @@ class RoadmapDraftCheckpointTest {
                 "r1:9".equals(staged.getCheckpointId())
                         && staged.getCheckpointSequence() == 9
                         && "state-at-9".equals(staged.getStateVector())));
+    }
+
+    @Test
+    void checkpointPreservesNodeResourceMetadataInStagedPublishSnapshot() {
+        RoadmapDraft updated = RoadmapDraft.empty("r1");
+        ResourceNode resource = ResourceNode.builder().resourceId("resource-1").fileId("file-1")
+                .title("Notes").url("/file/file-1/access").kind("PDF").purpose("LESSON")
+                .required(true).order(0).build();
+        String nodes = "[{\"nodeId\":\"n1\",\"label\":\"One\",\"resources\":["
+                + "{\"resourceId\":\"resource-1\",\"fileId\":\"file-1\",\"title\":\"Notes\","
+                + "\"url\":\"/file/file-1/access\",\"kind\":\"PDF\",\"purpose\":\"LESSON\","
+                + "\"required\":true,\"order\":0}]}]";
+        when(mongo.findAndModify(any(Query.class), any(Update.class), any(FindAndModifyOptions.class),
+                eq(RoadmapDraft.class))).thenReturn(updated);
+        when(mongo.exists(any(Query.class), eq(RoadmapDraftCheckpoint.class))).thenReturn(false);
+
+        RoadmapStreamEvent event = RoadmapStreamEvent.builder().eventType("DRAFT_CHECKPOINT")
+                .roadmapId("r1").checkpointId("r1:12").checkpointSequence("12")
+                .nodes(nodes).edges("[]").roadmapInfo("{}").publishRequestId("publish-resource").build();
+        sync.applyDraftSnapshot(event);
+
+        verify(mongo).insert(argThat((RoadmapDraftCheckpoint checkpoint) ->
+                checkpoint.getNodes().get(0).getResources().get(0).getResourceId().equals(resource.getResourceId())
+                        && checkpoint.getNodes().get(0).getResources().get(0).getFileId().equals("file-1")
+                        && checkpoint.getNodes().get(0).getResources().get(0).getRequired()
+                        && checkpoint.getNodes().get(0).getResources().get(0).getOrder() == 0));
     }
 
     private RoadmapStreamEvent event(String roadmapId, String checkpointId, String sequence) {

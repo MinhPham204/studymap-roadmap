@@ -19,17 +19,9 @@ import java.util.Map;
 public class PaymentRestClient {
 
     private final RestTemplate paymentRestTemplate;
-    private final Map<String, Integer> roadmapLimits;
 
-    public PaymentRestClient(RestTemplate paymentRestTemplate,
-            @Value("${app.roadmap-limits.free:5}") int free,
-            @Value("${app.roadmap-limits.pro:50}") int pro,
-            @Value("${app.roadmap-limits.enterprise:-1}") int enterprise) {
-        if (free < -1 || pro < -1 || enterprise < -1) {
-            throw new IllegalArgumentException("Roadmap limits must be -1 (unlimited) or nonnegative");
-        }
+    public PaymentRestClient(RestTemplate paymentRestTemplate) {
         this.paymentRestTemplate = paymentRestTemplate;
-        this.roadmapLimits = Map.of("FREE", free, "PRO", pro, "ENTERPRISE", enterprise);
     }
 
     public PlanLimitsResponse getPlanLimits() {
@@ -39,7 +31,7 @@ public class PaymentRestClient {
         HttpEntity<Void> entity = new HttpEntity<>(headers);
 
         ResponseEntity<Map<String, Object>> response = paymentRestTemplate.exchange(
-                "/api/v1/subscriptions/current",
+                "/api/v1/subscriptions/current/plan-limits",
                 HttpMethod.GET,
                 entity,
                 new ParameterizedTypeReference<>() {});
@@ -52,12 +44,11 @@ public class PaymentRestClient {
         if (!(result instanceof Map<?, ?> resultMap)) {
             throw new IllegalStateException("Unexpected response format from payment-service current subscription endpoint");
         }
-        Object planType = resultMap.get("planType");
-        Integer maxRoadmaps = planType instanceof String name ? roadmapLimits.get(name) : null;
-        if (maxRoadmaps == null) {
-            throw new IllegalStateException("Missing or unsupported subscription plan type");
+        Object maxRoadmaps = resultMap.get("maxRoadmaps");
+        Object storageGb = resultMap.get("storageGb");
+        if (!(maxRoadmaps instanceof Number roadmapCount) || !(storageGb instanceof Number storage)) {
+            throw new IllegalStateException("Missing resource limits in payment-service plan limits response");
         }
-        // This client enforces roadmap count only; storage quotas are handled separately.
-        return new PlanLimitsResponse(maxRoadmaps, 0L);
+        return new PlanLimitsResponse(roadmapCount.intValue(), storage.intValue());
     }
 }

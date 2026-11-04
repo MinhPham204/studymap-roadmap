@@ -315,7 +315,6 @@ public class RoadmapVersionService {
                 .filter(p -> {
                     var decision = previousDecisions.get(p.getId());
                     if (decision != null && "HIDE".equals(decision.getAction())) return false;
-                    if (decision != null && "MOVE_TO_ROADMAP".equals(decision.getAction())) return false;
                     String nodeId = decision != null && "MOVE_TO_NODE".equals(decision.getAction())
                             ? decision.getTargetNodeId() : p.getNodeId();
                     return (decision == null ? p.getScope() : "MOVE_TO_NODE".equals(decision.getAction())
@@ -349,7 +348,7 @@ public class RoadmapVersionService {
                 case MOVE_TO_NODE -> {
                     if (targetNodeId == null || !nodeIds.contains(targetNodeId)) throw new AppException(ErrorCode.METHOD_ARGUMENT_NOT_VALID);
                 }
-                case MOVE_TO_ROADMAP, HIDE -> {
+                case HIDE -> {
                     if (targetNodeId != null) throw new AppException(ErrorCode.METHOD_ARGUMENT_NOT_VALID);
                 }
             }
@@ -376,7 +375,7 @@ public class RoadmapVersionService {
                         com.techmap.classes.ClassActivityPlacement.class).stream()
                 .filter(p -> {
                     var decision = prior.get(p.getId());
-                    if (decision != null && ("HIDE".equals(decision.getAction()) || "MOVE_TO_ROADMAP".equals(decision.getAction()))) return false;
+                    if (decision != null && "HIDE".equals(decision.getAction())) return false;
                     String nodeId = decision != null && "MOVE_TO_NODE".equals(decision.getAction()) ? decision.getTargetNodeId() : p.getNodeId();
                     return (decision == null ? p.getScope() : "MOVE_TO_NODE".equals(decision.getAction())
                             ? RoadmapActivityAttachment.Scope.NODE : p.getScope()) == RoadmapActivityAttachment.Scope.NODE

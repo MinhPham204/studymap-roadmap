@@ -43,7 +43,12 @@ public class SecurityConfig {
         httpSecurity
                 .cors(cors -> cors.configurationSource(corsConfigurationSource()))
                 .authorizeHttpRequests(request -> request
-                        .requestMatchers(PUBLIC_ENDPOINTS).permitAll().anyRequest().authenticated());
+                        .requestMatchers(PUBLIC_ENDPOINTS).permitAll()
+                        // Public Published reads still pass through CheckRoadmapAccess,
+                        // which rejects anonymous access to non-public roadmaps.
+                        .requestMatchers(org.springframework.http.HttpMethod.GET,
+                                "/api/roadmap/*/published").permitAll()
+                        .anyRequest().authenticated());
 
         // Config oauth2 — gateway relays Authorization header, no cookie resolver
         // needed
