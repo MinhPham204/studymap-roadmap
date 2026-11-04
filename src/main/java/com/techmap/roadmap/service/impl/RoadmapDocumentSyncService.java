@@ -259,8 +259,16 @@ public class RoadmapDocumentSyncService {
       return List.of();
     }
     try {
-      return objectMapper.readValue(nodesJson, new TypeReference<>() {
+      List<Node> nodes = objectMapper.readValue(nodesJson, new TypeReference<>() {
       });
+      nodes.stream().filter(node -> node.getResources() != null)
+          .flatMap(node -> node.getResources().stream())
+          .filter(resource -> !resource.isValidResource())
+          .findFirst()
+          .ifPresent(resource -> {
+            throw new IllegalArgumentException("Invalid roadmap node resource metadata");
+          });
+      return nodes;
     } catch (Exception e) {
       throw new RuntimeException("Failed to parse nodes JSON: " + e.getMessage(), e);
     }

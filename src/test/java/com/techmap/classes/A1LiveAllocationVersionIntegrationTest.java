@@ -103,7 +103,7 @@ class A1LiveAllocationVersionIntegrationTest {
             oldAttempt.setQuiz(oldQuiz); mongo.insert(oldAttempt);
             var override = placementService.overridePublishedActivity(first.getId(), allocationA.allocationId(), logicalActivityId,
                     new OverridePublishedActivityRequest("change-1", oldQuiz.getId(), copiedQuiz.getId(),
-                            RoadmapActivityAttachment.AssetType.QUIZ), teacherId);
+                            RoadmapActivityAttachment.AssetType.QUIZ, publishEventId), teacherId);
             assertThat(override.isOverridesSharedActivity()).isTrue();
             assertThat(override.getLogicalActivityId()).isEqualTo(logicalActivityId);
 
@@ -112,7 +112,7 @@ class A1LiveAllocationVersionIntegrationTest {
                     Optional.ofNullable(mongo.findById(invocation.getArgument(0), Quiz.class)));
             QuizServiceImpl quizService = new QuizServiceImpl(quizzes, mock(QuizAttemptRepository.class), mock(QuizMapper.class),
                     roadmaps, mock(IProfileGrpcClient.class), allocations, placementService, versions,
-                    mock(RoadmapAssetMutationGuard.class));
+                    mock(RoadmapAssetMutationGuard.class), mock(com.techmap.learning.service.AssetDuplicateRequestService.class));
             @SuppressWarnings("unchecked")
             List<Quiz> classOne = (List<Quiz>) ReflectionTestUtils.invokeMethod(quizService, "getPublishedQuizAssets",
                     roadmap.getId(), allocationA.allocationId(), studentId, null);
@@ -157,9 +157,9 @@ class A1LiveAllocationVersionIntegrationTest {
             CountDownLatch start = new CountDownLatch(1);
             try (ExecutorService workers = Executors.newFixedThreadPool(2)) {
                 var firstWrite = workers.submit(() -> attemptOverride(placementService, second.getId(), allocationB.allocationId(),
-                        raceActivityId, "race-request-1", oldQuiz.getId(), raceCopyOneId, teacherId, ready, start));
+                        raceActivityId, "race-request-1", oldQuiz.getId(), raceCopyOneId, teacherId, publishEventId, ready, start));
                 var secondWrite = workers.submit(() -> attemptOverride(placementService, second.getId(), allocationB.allocationId(),
-                        raceActivityId, "race-request-2", oldQuiz.getId(), raceCopyTwoId, teacherId, ready, start));
+                        raceActivityId, "race-request-2", oldQuiz.getId(), raceCopyTwoId, teacherId, publishEventId, ready, start));
                 assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
                 start.countDown();
                 assertThat(List.of(firstWrite.get(10, TimeUnit.SECONDS), secondWrite.get(10, TimeUnit.SECONDS)))
@@ -182,13 +182,13 @@ class A1LiveAllocationVersionIntegrationTest {
 
     private boolean attemptOverride(ClassActivityPlacementService service, String classId, String allocationId,
             String logicalActivityId, String requestId, String expectedAssetId, String newAssetId, String teacherId,
-            CountDownLatch ready, CountDownLatch start) throws InterruptedException {
+            String expectedPublishEventId, CountDownLatch ready, CountDownLatch start) throws InterruptedException {
         ready.countDown();
         if (!start.await(5, TimeUnit.SECONDS)) throw new AssertionError("Concurrent override test did not start");
         try {
             service.overridePublishedActivity(classId, allocationId, logicalActivityId,
                     new OverridePublishedActivityRequest(requestId, expectedAssetId, newAssetId,
-                            RoadmapActivityAttachment.AssetType.QUIZ), teacherId);
+                            RoadmapActivityAttachment.AssetType.QUIZ, expectedPublishEventId), teacherId);
             return true;
         } catch (AppException conflict) {
             return false;

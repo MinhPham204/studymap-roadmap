@@ -7,6 +7,7 @@ import com.techmap.roadmap.entity.RoadmapPublishEvent;
 import com.techmap.roadmap.entity.RoadmapPublishedCurrent;
 import com.techmap.roadmap.entity.RoadmapDraft;
 import com.techmap.roadmap.entity.Node;
+import com.techmap.roadmap.entity.ResourceNode;
 import com.techmap.roadmap.entity.RoadmapActivityAttachment;
 import com.techmap.learning.entity.Quiz;
 import com.techmap.classes.ClassActivityPlacement;
@@ -38,7 +39,12 @@ class RoadmapVersionServiceTest {
         RoadmapDraftCheckpoint checkpoint = RoadmapDraftCheckpoint.builder()
                 .id("r1:publish-current-1").roadmapId("r1").publishRequestId("publish-current-1")
                 .checkpointId("r1:12").checkpointSequence(12).name("Current title")
-                .nodes(java.util.List.of(Node.builder().nodeId("n1").label("New node").build()))
+                .nodes(java.util.List.of(
+                        Node.builder().nodeId("n1").label("New node").resources(java.util.List.of(
+                                ResourceNode.builder().resourceId("resource-1").fileId("file-1").title("Notes")
+                                        .url("/storage/file/file-1/access").kind("PDF").purpose("LESSON")
+                                        .required(true).order(0).build()))
+                                .build()))
                 .edges(java.util.List.of())
                 .attachments(java.util.List.of(RoadmapActivityAttachment.builder().logicalActivityId("activity-1")
                         .scope(RoadmapActivityAttachment.Scope.NODE).nodeId("n1")
@@ -66,6 +72,9 @@ class RoadmapVersionServiceTest {
             assertThat(current.getRoadmapId()).isEqualTo("r1");
             assertThat(current.getCheckpointId()).isEqualTo("r1:12");
             assertThat(current.getAttachments()).hasSize(1);
+            assertThat(current.getNodes().get(0).getResources().get(0).getFileId()).isEqualTo("file-1");
+            assertThat(current.getNodes().get(0).getResources().get(0).getRequired()).isTrue();
+            assertThat(current.getNodes().get(0).getResources().get(0).getOrder()).isZero();
             assertThat(current.getLastPublishDeliveryStatus()).isEqualTo("PENDING");
             assertThat(current.getOutboxEntries()).singleElement().satisfies(event -> {
                 assertThat(event.getId()).isEqualTo("r1:publish-current-1");
@@ -187,6 +196,19 @@ class RoadmapVersionServiceTest {
                 .isInstanceOf(AppException.class);
         verify(mongo, never()).findAndModify(any(Query.class), any(Update.class), any(FindAndModifyOptions.class),
                 eq(RoadmapPublishedCurrent.class));
+    }
+
+    @Test
+    void initialBaselineWithoutOutboxIdAllowsFirstPublishPreflight() {
+        var marker = RoadmapPublishedCurrent.OutboxEntry.builder().eventType("INITIAL_BASELINE")
+                .publishedEventId("initial-event").deliveryStatus("SENT").build();
+        when(mongo.findById("r1", RoadmapPublishedCurrent.class)).thenReturn(
+                RoadmapPublishedCurrent.builder().roadmapId("r1").publishEventId("initial-event")
+                        .attachments(java.util.List.of()).outboxEntries(java.util.List.of(marker)).build());
+        when(mongo.findById("r1", RoadmapDraft.class)).thenReturn(
+                RoadmapDraft.builder().id("r1").basePublishEventId("initial-event").build());
+
+        assertThat(service.getAttachmentConflicts("r1")).isEmpty();
     }
 
     @Test

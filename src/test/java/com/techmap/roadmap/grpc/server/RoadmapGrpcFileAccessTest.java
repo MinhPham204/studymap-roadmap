@@ -1,0 +1,140 @@
+package com.techmap.roadmap.grpc.server;
+
+import com.memap.grpc.roadmap.CanAccessRoadmapFileRequest;
+import com.memap.grpc.roadmap.CanAccessRoadmapFileResponse;
+import com.techmap.classes.ClassRoadmapAllocation;
+import com.techmap.classes.Classroom;
+import com.techmap.learning.entity.AssignmentSubmission;
+import com.techmap.roadmap.entity.Node;
+import com.techmap.roadmap.entity.ResourceNode;
+import com.techmap.roadmap.entity.RoadMap;
+import com.techmap.roadmap.entity.RoadmapDraft;
+import com.techmap.roadmap.entity.RoadmapPublishedCurrent;
+import com.techmap.roadmap.enums.EAccessStatusRoadmap;
+import com.techmap.roadmap.repository.impl.RoadMapRepository;
+import io.grpc.stub.StreamObserver;
+import org.junit.jupiter.api.Test;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Query;
+
+import java.util.List;
+import java.util.Optional;
+import java.util.concurrent.atomic.AtomicReference;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+class RoadmapGrpcFileAccessTest {
+    private final RoadMapRepository roadmaps = mock(RoadMapRepository.class);
+    private final MongoTemplate mongo = mock(MongoTemplate.class);
+    private final RoadmapGrpcService service = new RoadmapGrpcService(roadmaps, mongo);
+
+    @Test
+    void anonymousCanAccessFileOnlyWhenItIsInCurrentPublishedPublicSnapshot() {
+        RoadMap roadmap = new RoadMap();
+        roadmap.setScope(EAccessStatusRoadmap.PUBLIC);
+        when(roadmaps.findByIdAndIsDeletedFalse("r1")).thenReturn(Optional.of(roadmap));
+        when(mongo.findById("r1", RoadmapDraft.class)).thenReturn(null);
+        RoadmapPublishedCurrent current = RoadmapPublishedCurrent.builder()
+                .roadmapId("r1").nodes(List.of(Node.builder().resources(List.of(
+                        ResourceNode.builder().fileId("f1").title("Notes").url("/file/f1/access").build()
+                )).build())).build();
+        when(mongo.findById("r1", RoadmapPublishedCurrent.class)).thenReturn(current);
+        when(mongo.find(any(Query.class), eq(ClassRoadmapAllocation.class))).thenReturn(List.of());
+        when(mongo.find(any(Query.class), eq(AssignmentSubmission.class))).thenReturn(List.of());
+
+        CanAccessRoadmapFileResponse allowed = check("f1", "");
+        CanAccessRoadmapFileResponse unrelated = check("f2", "");
+
+        assertThat(allowed.getAllowed()).isTrue();
+        assertThat(allowed.getScope()).isEqualTo("PUBLISHED");
+        assertThat(unrelated.getAllowed()).isFalse();
+    }
+
+    @Test
+    void draftOnlyFileIsVisibleOnlyToRoadmapEditor() {
+        RoadMap roadmap = new RoadMap();
+        roadmap.setOwnerId("owner");
+        when(roadmaps.findByIdAndIsDeletedFalse("r1")).thenReturn(Optional.of(roadmap));
+        RoadmapDraft draft = RoadmapDraft.empty("r1");
+        draft.setNodes(List.of(Node.builder().resources(List.of(ResourceNode.builder().fileId("draft-file").build())).build()));
+        when(mongo.findById("r1", RoadmapDraft.class)).thenReturn(draft);
+        when(mongo.findById("r1", RoadmapPublishedCurrent.class)).thenReturn(null);
+        when(mongo.find(any(Query.class), eq(ClassRoadmapAllocation.class))).thenReturn(List.of());
+        when(mongo.find(any(Query.class), eq(AssignmentSubmission.class))).thenReturn(List.of());
+
+        assertThat(check("draft-file", "owner").getAllowed()).isTrue();
+        assertThat(check("draft-file", "guest").getAllowed()).isFalse();
+    }
+
+    @Test
+    void privatePublishedFileRequiresRoadmapPermissionOrActiveAllocation() {
+        RoadMap roadmap = new RoadMap();
+        roadmap.setScope(EAccessStatusRoadmap.GROUP);
+        when(roadmaps.findByIdAndIsDeletedFalse("r1")).thenReturn(Optional.of(roadmap));
+        when(mongo.findById("r1", RoadmapDraft.class)).thenReturn(null);
+        when(mongo.findById("r1", RoadmapPublishedCurrent.class)).thenReturn(RoadmapPublishedCurrent.builder()
+                .roadmapId("r1").nodes(List.of(Node.builder().resources(List.of(ResourceNode.builder().fileId("private-file").build())).build())).build());
+        when(mongo.find(any(Query.class), eq(ClassRoadmapAllocation.class))).thenReturn(List.of());
+        when(mongo.find(any(Query.class), eq(AssignmentSubmission.class))).thenReturn(List.of());
+        assertThat(check("private-file", "guest").getAllowed()).isFalse();
+
+        when(mongo.find(any(Query.class), eq(ClassRoadmapAllocation.class))).thenReturn(List.of(
+                ClassRoadmapAllocation.builder().id("a1").classId("c1").roadmapId("r1").build(),
+                ClassRoadmapAllocation.builder().id("a2").classId("c2").roadmapId("r1").build()));
+        Classroom classroom = new Classroom();
+        classroom.setStudents(List.of(new Classroom.Student("learner", "Learner", null)));
+        Classroom secondClass = new Classroom();
+        secondClass.setStudents(List.of(new Classroom.Student("learner-2", "Learner 2", null)));
+        when(mongo.findById("c1", Classroom.class)).thenReturn(classroom);
+        when(mongo.findById("c2", Classroom.class)).thenReturn(secondClass);
+        assertThat(check("private-file", "learner").getAllowed()).isTrue();
+        assertThat(check("private-file", "learner-2").getAllowed()).isTrue();
+    }
+
+    @Test
+    void assignmentEvidenceRemainsAvailableToItsLearnerAndNotToOtherLearners() {
+        AssignmentSubmission submission = AssignmentSubmission.builder().roadmapId("r1")
+                .studentId("student-1").fileIds(List.of("evidence-file")).build();
+        when(roadmaps.findByIdAndIsDeletedFalse("r1")).thenReturn(Optional.empty());
+        when(mongo.findById("r1", RoadmapDraft.class)).thenReturn(null);
+        when(mongo.findById("r1", RoadmapPublishedCurrent.class)).thenReturn(null);
+        when(mongo.find(any(Query.class), eq(ClassRoadmapAllocation.class))).thenReturn(List.of());
+        when(mongo.find(any(Query.class), eq(AssignmentSubmission.class))).thenReturn(List.of(submission));
+
+        assertThat(check("evidence-file", "student-1").getAllowed()).isTrue();
+        assertThat(check("evidence-file", "student-2").getAllowed()).isFalse();
+    }
+
+    @Test
+    void assignmentEvidenceIsReadableByResponsibleClassTeacherButNotAnotherTeacher() {
+        AssignmentSubmission submission = AssignmentSubmission.builder().roadmapId("r1").allocationId("a1")
+                .studentId("student-1").fileIds(List.of("evidence-file")).build();
+        when(roadmaps.findByIdAndIsDeletedFalse("r1")).thenReturn(Optional.empty());
+        when(mongo.findById("r1", RoadmapDraft.class)).thenReturn(null);
+        when(mongo.findById("r1", RoadmapPublishedCurrent.class)).thenReturn(null);
+        when(mongo.find(any(Query.class), eq(ClassRoadmapAllocation.class))).thenReturn(List.of());
+        when(mongo.find(any(Query.class), eq(AssignmentSubmission.class))).thenReturn(List.of(submission));
+        when(mongo.findById("a1", ClassRoadmapAllocation.class)).thenReturn(
+                ClassRoadmapAllocation.builder().id("a1").classId("c1").build());
+        Classroom classroom = new Classroom(); classroom.setOwnerId("teacher-1");
+        when(mongo.findById("c1", Classroom.class)).thenReturn(classroom);
+
+        assertThat(check("evidence-file", "teacher-1").getAllowed()).isTrue();
+        assertThat(check("evidence-file", "teacher-2").getAllowed()).isFalse();
+    }
+
+    private CanAccessRoadmapFileResponse check(String fileId, String userId) {
+        AtomicReference<CanAccessRoadmapFileResponse> response = new AtomicReference<>();
+        service.canAccessRoadmapFile(CanAccessRoadmapFileRequest.newBuilder()
+                .setRoadmapId("r1").setFileId(fileId).setUserId(userId).build(), new StreamObserver<>() {
+            @Override public void onNext(CanAccessRoadmapFileResponse value) { response.set(value); }
+            @Override public void onError(Throwable error) { throw new AssertionError(error); }
+            @Override public void onCompleted() { }
+        });
+        return response.get();
+    }
+}

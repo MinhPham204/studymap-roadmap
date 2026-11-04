@@ -14,6 +14,15 @@ import java.util.List;
 @RequestMapping("api/classes/{classId}/allocations/{allocationId}/activities")
 public class ClassActivityPlacementController {
     private final ClassActivityPlacementService service;
+    private final ClassActivityCreationService creationService;
+
+    @PostMapping("/create")
+    @PreAuthorize("hasRole('TEACHER')")
+    public ApiResponse<ClassActivityPlacement> createAndPlace(@PathVariable String classId,
+            @PathVariable String allocationId, @Valid @RequestBody CreateClassActivityRequest request) {
+        return ApiResponse.<ClassActivityPlacement>builder().result(creationService.createAndPlace(classId,
+                allocationId, request, AuthenticationUtil.getUserIdFromToken())).build();
+    }
 
     @PostMapping
     @PreAuthorize("hasRole('TEACHER')")
