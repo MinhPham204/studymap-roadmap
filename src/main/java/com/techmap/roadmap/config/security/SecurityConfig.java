@@ -4,6 +4,9 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.annotation.Order;
+import org.springframework.security.oauth2.jwt.BadJwtException;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
@@ -39,6 +42,25 @@ public class SecurityConfig {
     private final JwtAuthenticationEntryPoint jwtAuthenticationEntryPoint;
 
     @Bean
+    @Order(1)
+    public SecurityFilterChain embeddingSourceSecurity(HttpSecurity http,
+            @Value("${app.embedding-source.issuer:}") String issuer,
+            @Value("${app.embedding-source.jwk-set-uri:}") String jwkSetUri,
+            @Value("${app.embedding-source.client-id:}") String clientId,
+            @Value("${app.embedding-source.service-subject:}") String serviceSubject) throws Exception {
+        // Missing configuration fails closed and does not break unrelated endpoints.
+        JwtDecoder decoder = issuer.isBlank() || jwkSetUri.isBlank() || clientId.isBlank() || serviceSubject.isBlank()
+                ? token -> { throw new BadJwtException("Embedding service identity is not configured"); }
+                : EmbeddingServiceIdentity.decoder(jwkSetUri, issuer, clientId, serviceSubject);
+        return http.securityMatcher("/internal/embedding-sources/**")
+                .authorizeHttpRequests(request -> request.anyRequest().hasAuthority("SCOPE_embedding-source:read"))
+                .oauth2ResourceServer(oauth2 -> oauth2.jwt(jwt -> jwt.decoder(decoder)))
+                .csrf(AbstractHttpConfigurer::disable)
+                .build();
+    }
+
+    @Bean
+    @Order(2)
     public SecurityFilterChain filterChain(HttpSecurity httpSecurity) throws Exception {
         httpSecurity
                 .cors(cors -> cors.configurationSource(corsConfigurationSource()))

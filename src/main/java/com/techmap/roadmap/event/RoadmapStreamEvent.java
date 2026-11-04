@@ -10,6 +10,7 @@ import lombok.Data;
 @Data
 @Builder
 public class RoadmapStreamEvent {
+    private String streamId; // trusted Redis entry id, supplied by consumer
     private String eventType;
     private String roadmapId;
     private String nodes; // JSON array of all nodes

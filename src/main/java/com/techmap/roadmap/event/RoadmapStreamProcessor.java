@@ -43,6 +43,7 @@ public class RoadmapStreamProcessor {
     public RoadmapStreamEvent processEvent(Map<String, String> eventData) {
         // 1. Deserialize fields
         RoadmapStreamEvent event = RoadmapStreamEvent.builder()
+                .streamId(eventData.get("_streamId"))
                 .eventType(eventData.get("eventType"))
                 .roadmapId(eventData.get("roadmapId"))
                 .nodes(eventData.get("nodes"))

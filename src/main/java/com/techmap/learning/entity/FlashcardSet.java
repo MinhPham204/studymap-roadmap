@@ -28,6 +28,10 @@ import java.util.List;
     @CompoundIndex(name = "idx_flashcard_roadmap", def = "{'roadmap_id': 1, 'visible': 1, 'deleted': 1}")
 })
 public class FlashcardSet extends BaseModel {
+  @Field("knowledge_check_publication_id")
+  String knowledgeCheckPublicationId;
+  @Field("knowledge_check_required")
+  Boolean knowledgeCheckRequired;
 
   @Field("title")
   String title;

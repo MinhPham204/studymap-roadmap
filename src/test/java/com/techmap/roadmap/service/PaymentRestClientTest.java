@@ -1,25 +1,31 @@
 package com.techmap.roadmap.service;
 
 import com.techmap.roadmap.dto.response.payment.PlanLimitsResponse;
+import com.techmap.shared.exception.AppException;
+import com.techmap.shared.exception.ErrorCode;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.http.HttpMethod;
-import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
-import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestTemplate;
 
+import java.net.SocketTimeoutException;
 import java.util.List;
 
-import static org.assertj.core.api.Assertions.*;
-import static org.springframework.test.web.client.match.MockRestRequestMatchers.*;
-import static org.springframework.test.web.client.response.MockRestResponseCreators.*;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.header;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withException;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withNoContent;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withServerError;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
 class PaymentRestClientTest {
     private MockRestServiceServer server;
@@ -30,9 +36,8 @@ class PaymentRestClientTest {
         RestTemplate restTemplate = new RestTemplate();
         server = MockRestServiceServer.bindTo(restTemplate).build();
         client = new PaymentRestClient(restTemplate);
-        Jwt jwt = Jwt.withTokenValue("test-token").header("alg", "RS256").subject("teacher").build();
-        SecurityContextHolder.getContext().setAuthentication(
-                new UsernamePasswordAuthenticationToken(jwt, null, List.of()));
+        Jwt jwt = Jwt.withTokenValue("test-token").header("alg", "none").subject("teacher").build();
+        SecurityContextHolder.getContext().setAuthentication(new JwtAuthenticationToken(jwt, List.of()));
     }
 
     @AfterEach
@@ -41,29 +46,66 @@ class PaymentRestClientTest {
         server.verify();
     }
 
-    @ParameterizedTest
-    @CsvSource({"5,1", "50,20"})
-    void readsEffectivePlanLimitsAndForwardsBearerToken(int expectedRoadmaps, int storageGb) {
+    @Test
+    void readsEffectivePlanLimitsAndForwardsBearerToken() {
         server.expect(requestTo("/api/v1/subscriptions/current/plan-limits"))
                 .andExpect(method(HttpMethod.GET))
                 .andExpect(header("Authorization", "Bearer test-token"))
-                .andRespond(withSuccess("{\"code\":1000,\"data\":{\"planType\":\"PRO\",\"maxRoadmaps\":"
-                        + expectedRoadmaps + ",\"storageGb\":" + storageGb + "}}", MediaType.APPLICATION_JSON));
-        assertThat(client.getPlanLimits()).isEqualTo(new PlanLimitsResponse(expectedRoadmaps, storageGb));
-    }
+                .andRespond(withSuccess("{\"code\":1000,\"result\":{\"planType\":\"PRO\","
+                        + "\"maxRoadmaps\":5,\"storageGb\":20}}", MediaType.APPLICATION_JSON));
 
-    @ParameterizedTest
-    @CsvSource({"{}", "{\"data\":{}}", "{\"data\":{\"planType\":\"UNKNOWN\"}}"})
-    void invalidSubscriptionDoesNotGrantUnlimitedAccess(String response) {
-        server.expect(requestTo("/api/v1/subscriptions/current/plan-limits"))
-                .andRespond(withSuccess(response, MediaType.APPLICATION_JSON));
-        assertThatIllegalStateException().isThrownBy(client::getPlanLimits);
+        assertThat(client.getPlanLimits()).isEqualTo(new PlanLimitsResponse(5, 20));
     }
 
     @Test
-    void paymentFailureIsNotTreatedAsFreeOrUnlimited() {
+    void acceptsUnlimitedRoadmapsWithoutConvertingTheLimitToZero() {
         server.expect(requestTo("/api/v1/subscriptions/current/plan-limits"))
-                .andRespond(withStatus(HttpStatus.SERVICE_UNAVAILABLE));
-        assertThatThrownBy(client::getPlanLimits).isInstanceOf(org.springframework.web.client.HttpServerErrorException.class);
+                .andRespond(withSuccess("{\"code\":1000,\"result\":{\"maxRoadmaps\":-1,"
+                        + "\"storageGb\":100}}", MediaType.APPLICATION_JSON));
+
+        assertThat(client.getPlanLimits()).isEqualTo(new PlanLimitsResponse(-1, 100));
+    }
+
+    @Test
+    void invalidSchemasAndLimitsFailClosed() {
+        for (String json : List.of(
+                "{}",
+                "{\"code\":9999,\"result\":{\"maxRoadmaps\":5,\"storageGb\":20}}",
+                "{\"code\":1000,\"result\":{}}",
+                "{\"code\":1000,\"result\":{\"maxRoadmaps\":-2,\"storageGb\":20}}",
+                "{\"code\":1000,\"result\":{\"maxRoadmaps\":-1.5,\"storageGb\":20}}",
+                "{\"code\":1000,\"result\":{\"maxRoadmaps\":5,\"storageGb\":0}}",
+                "{\"code\":1000,\"result\":{\"maxRoadmaps\":\"5\",\"storageGb\":20}}")) {
+            server.reset();
+            server.expect(requestTo("/api/v1/subscriptions/current/plan-limits"))
+                    .andRespond(withSuccess(json, MediaType.APPLICATION_JSON));
+            assertUnavailable();
+            server.verify();
+        }
+    }
+
+    @Test
+    void upstreamErrorsDoNotLeakDetailsOrGrantUnlimitedAccess() {
+        server.expect(requestTo("/api/v1/subscriptions/current/plan-limits"))
+                .andRespond(withServerError().body("private detail"));
+        assertUnavailable();
+
+        server.reset();
+        server.expect(requestTo("/api/v1/subscriptions/current/plan-limits"))
+                .andRespond(withNoContent());
+        assertUnavailable();
+
+        server.reset();
+        server.expect(requestTo("/api/v1/subscriptions/current/plan-limits"))
+                .andRespond(withException(new SocketTimeoutException("timeout")));
+        assertUnavailable();
+    }
+
+    private void assertUnavailable() {
+        assertThatThrownBy(() -> client.getPlanLimits())
+                .isInstanceOfSatisfying(AppException.class, exception -> {
+                    assertThat(exception.getErrorCode()).isEqualTo(ErrorCode.PAYMENT_PLAN_LIMITS_UNAVAILABLE);
+                    assertThat(exception.getMessage()).doesNotContain("private detail");
+                });
     }
 }

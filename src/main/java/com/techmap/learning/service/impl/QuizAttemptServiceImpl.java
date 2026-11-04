@@ -65,6 +65,7 @@ public class QuizAttemptServiceImpl implements QuizAttemptService {
   QuizRepository quizRepository;
   QuizAttemptRepository quizAttemptRepository;
   QuizAttemptMapper quizAttemptMapper;
+  com.techmap.learning.knowledgecheck.AiPublicationAccess publicationAccess;
   MongoTemplate mongoTemplate;
   ClassRoadmapAllocationService allocations;
   LearningRedoRequirementService redoRequirements;
@@ -76,6 +77,7 @@ public class QuizAttemptServiceImpl implements QuizAttemptService {
 
     // 1. Validate quiz exists and is visible
     Quiz quiz = findQuizById(quizId);
+    if (quiz.getKnowledgeCheckPublicationId() != null) publicationAccess.check(quiz, studentId);
     validateQuizAvailability(quiz);
 
     // 2. Check availability window
@@ -128,6 +130,10 @@ public class QuizAttemptServiceImpl implements QuizAttemptService {
 
     // 4. Get quiz questions for evaluation
     Quiz quiz = attempt.getQuiz();
+    if (quiz.getKnowledgeCheckPublicationId() != null && request.getAnswers().stream()
+            .map(AnswerSubmission::getQuestionId).distinct().count() != request.getAnswers().size()) {
+      throw new AppException(ErrorCode.INVALID_REQUEST);
+    }
     List<Question> questions = (quiz.getQuestions() == null ? List.<Question>of() : quiz.getQuestions()).stream()
         .filter(q -> !Boolean.TRUE.equals(q.getDeleted()))
         .toList();
@@ -355,6 +361,7 @@ public class QuizAttemptServiceImpl implements QuizAttemptService {
 
     if (inProgress.isPresent()) {
       QuizAttempt attempt = inProgress.get();
+      if (attempt.getQuiz() != null && attempt.getQuiz().getKnowledgeCheckPublicationId() != null) publicationAccess.check(attempt.getQuiz(), studentId);
       // Check if attempt has expired based on duration
       if (isAttemptExpired(attempt)) {
         log.info("Active attempt {} has expired, auto-submitting with score=0", attempt.getId());
@@ -444,6 +451,7 @@ public class QuizAttemptServiceImpl implements QuizAttemptService {
 
     // 1. Validate quiz exists and is visible
     Quiz quiz = findQuizById(quizId);
+    if (quiz.getKnowledgeCheckPublicationId() != null) publicationAccess.check(quiz, studentId);
     ClassRoadmapAllocation allocation = allocationId == null || allocationId.isBlank() ? null
         : allocations.requireLearnerAllocationForRoadmap(allocationId, quiz.getRoadmapId(), studentId);
     validateQuizAvailability(quiz);
@@ -635,8 +643,11 @@ public class QuizAttemptServiceImpl implements QuizAttemptService {
   }
 
   private QuizAttempt findAttemptById(String attemptId) {
-    return quizAttemptRepository.findByIdAndNotDeleted(attemptId)
+    QuizAttempt attempt = quizAttemptRepository.findByIdAndNotDeleted(attemptId)
         .orElseThrow(() -> new AppException(ErrorCode.ATTEMPT_NOT_FOUND));
+    if (attempt.getQuiz() != null && attempt.getQuiz().getKnowledgeCheckPublicationId() != null) publicationAccess.check(attempt.getQuiz(),
+            com.techmap.shared.utils.AuthenticationUtil.getUserIdFromToken());
+    return attempt;
   }
 
   private void validateHistoricalAllocationAccess(QuizAttempt attempt, String studentId) {

@@ -180,6 +180,7 @@ public class FlashcardService {
       String setId, FlashcardDtos.UpdateSetRequest request, String teacherId) {
     FlashcardSet set = findSet(setId);
     validateOwnership(set, teacherId);
+    if (set.getKnowledgeCheckPublicationId() != null) throw new AppException(ErrorCode.INVALID_REQUEST);
     assertAssetMutable(setId);
     String nextRoadmapId = request.getRoadmapId() != null ? request.getRoadmapId() : set.getRoadmapId();
     validateTeacherRoadmapAccess(nextRoadmapId, teacherId);
@@ -211,6 +212,7 @@ public class FlashcardService {
   public void deleteSet(String setId, String teacherId) {
     FlashcardSet set = findSet(setId);
     validateOwnership(set, teacherId);
+    if (set.getKnowledgeCheckPublicationId() != null) throw new AppException(ErrorCode.INVALID_REQUEST);
     assertAssetMutable(setId);
     set.setDeleted(true);
     set.setDeletedAt(LocalDateTime.now());
@@ -359,7 +361,9 @@ public class FlashcardService {
   public FlashcardDtos.SessionResponse getSession(String sessionId, String studentId) {
     FlashcardStudySession session = sessionRepository.findByIdAndStudentId(sessionId, studentId)
         .orElseThrow(() -> new AppException(ErrorCode.FLASHCARD_SESSION_NOT_FOUND));
-    return toSessionResponse(session, findSet(session.getSetId()));
+    FlashcardSet set = findSet(session.getSetId());
+    if (set.getKnowledgeCheckPublicationId() != null) validateStudentAccess(set, studentId);
+    return toSessionResponse(session, set);
   }
 
   @Transactional
@@ -371,6 +375,7 @@ public class FlashcardService {
       throw new AppException(ErrorCode.INVALID_REQUEST);
     }
     FlashcardSet set = findSet(session.getSetId());
+    if (set.getKnowledgeCheckPublicationId() != null) validateStudentAccess(set, studentId);
     findCard(set, cardId);
     FlashcardStudySession.CardProgress progress = session.getProgress().stream()
         .filter(item -> Objects.equals(item.getCardId(), cardId))
@@ -392,9 +397,11 @@ public class FlashcardService {
   public FlashcardDtos.SessionResponse completeSession(String sessionId, String studentId) {
     FlashcardStudySession session = sessionRepository.findByIdAndStudentId(sessionId, studentId)
         .orElseThrow(() -> new AppException(ErrorCode.FLASHCARD_SESSION_NOT_FOUND));
+    FlashcardSet set = findSet(session.getSetId());
+    if (set.getKnowledgeCheckPublicationId() != null) validateStudentAccess(set, studentId);
     session.setStatus(FlashcardStudySession.Status.COMPLETED);
     session.setCompletedAt(LocalDateTime.now());
-    return toSessionResponse(sessionRepository.save(session), findSet(session.getSetId()));
+    return toSessionResponse(sessionRepository.save(session), set);
   }
 
   @Transactional(readOnly = true)
@@ -422,6 +429,7 @@ public class FlashcardService {
   private FlashcardSet editableSet(String setId, String teacherId) {
     FlashcardSet set = findSet(setId);
     validateOwnership(set, teacherId);
+    if (set.getKnowledgeCheckPublicationId() != null) throw new AppException(ErrorCode.INVALID_REQUEST);
     assertAssetMutable(setId);
     if (Boolean.TRUE.equals(set.getVisible())) throw new AppException(ErrorCode.INVALID_REQUEST);
     return set;
@@ -528,6 +536,7 @@ public class FlashcardService {
     String roadmapName = StringUtils.hasText(set.getRoadmapId())
         ? roadMapRepository.findByIdAndIsDeletedFalse(set.getRoadmapId()).map(RoadMap::getName).orElse("") : "";
     return FlashcardDtos.SetResponse.builder()
+        .knowledgeCheckPublicationId(set.getKnowledgeCheckPublicationId())
         .id(set.getId()).title(set.getTitle()).description(set.getDescription()).teacherId(set.getTeacherId())
         .roadmapId(set.getRoadmapId()).roadmapName(roadmapName).nodeId(set.getNodeId()).visible(set.getVisible())
         .startDate(set.getStartDate()).endDate(set.getEndDate()).createdAt(set.getCreatedAt())

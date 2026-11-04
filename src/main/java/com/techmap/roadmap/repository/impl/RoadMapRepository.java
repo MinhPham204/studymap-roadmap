@@ -13,7 +13,7 @@ import java.util.List;
 import java.util.Optional;
 
 @Repository
-public interface RoadMapRepository extends BaseRepository<RoadMap, String> {
+public interface RoadMapRepository extends BaseRepository<RoadMap, String>, RoadMapRevisionWriter<RoadMap> {
         Optional<RoadMap> findByIdAndIsDeletedFalse(String userId);
 
         long countByOwnerIdAndIsDeletedFalse(String ownerId);

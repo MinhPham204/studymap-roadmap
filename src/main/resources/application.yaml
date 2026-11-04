@@ -58,6 +58,10 @@ spring:
       database: 0
 
 management:
+  health:
+    rabbit:
+      # The optional outbox publisher must not affect existing health when disabled.
+      enabled: ${EMBEDDING_RABBIT_HEALTH_ENABLED:false}
   endpoints:
     web:
       exposure:

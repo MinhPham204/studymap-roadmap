@@ -35,8 +35,6 @@ import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.mockito.ArgumentCaptor;
 
-import java.util.Collections;
-import java.util.List;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -102,14 +100,13 @@ class RoadmapServiceTest {
     }
 
     private void setUpJwtAuthentication(String userId) {
-        Jwt jwt = Jwt.withTokenValue("test-token").header("alg", "RS256").subject(userId).build();
-        JwtAuthenticationToken auth = new JwtAuthenticationToken(jwt, Collections.emptyList());
-        SecurityContextHolder.getContext().setAuthentication(auth);
+        var jwt = Jwt.withTokenValue("unit-fake").header("alg", "none").subject(userId).build();
+        SecurityContextHolder.getContext().setAuthentication(
+                new org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken(jwt));
     }
 
     private CreateRoadMapRequest minimalRequest(String categoryId) {
-        return CreateRoadMapRequest.builder().roadmapCategoryId(categoryId)
-                .teacherIds(List.of()).studentIds(List.of()).build();
+        return CreateRoadMapRequest.builder().roadmapCategoryId(categoryId).build();
     }
 
     // Task 5.1: limit exactly reached → ROADMAP_LIMIT_EXCEEDED thrown
@@ -149,7 +146,7 @@ class RoadmapServiceTest {
         when(roadmapMapper.toRoadMap(request)).thenReturn(mockRoadMap);
         when(roadmapCategoryRepository.findByIdAndIsDeletedFalse("cat-1"))
                 .thenReturn(Optional.of(mockCategory));
-        when(paymentRestClient.getPlanLimits()).thenReturn(new PlanLimitsResponse(-1, -1));
+        when(paymentRestClient.getPlanLimits()).thenReturn(new PlanLimitsResponse(-1, 100L << 30));
         when(roadMapRepository.save(any())).thenReturn(mockRoadMap);
 
         roadmapService.create(request);
@@ -179,7 +176,6 @@ class RoadmapServiceTest {
 
         verify(roadMapRepository).save(any());
     }
-
     @Test
     void createInitializesPublishedAndDraftWithMatchingBaseline() {
         setUpJwtAuthentication("owner");
@@ -210,4 +206,36 @@ class RoadmapServiceTest {
         assertThat(draft.getValue().getBasePublishEventId()).isEqualTo(published.getValue().getPublishEventId());
         assertThat(draft.getValue().getCategory().getId()).isEqualTo("cat-1");
     }
+    @Test
+    void paymentUnavailableDoesNotCreateRoadmapOrPublishNotification() {
+        setUpJwtAuthentication("user-1");
+        var request = minimalRequest("cat-1");
+        when(roadmapMapper.toRoadMap(request)).thenReturn(new RoadMap());
+        when(roadmapCategoryRepository.findByIdAndIsDeletedFalse("cat-1"))
+                .thenReturn(Optional.of(new RoadmapCategory()));
+        when(paymentRestClient.getPlanLimits()).thenThrow(new AppException(ErrorCode.PAYMENT_PLAN_LIMITS_UNAVAILABLE));
+        assertThatThrownBy(() -> roadmapService.create(request)).isInstanceOfSatisfying(AppException.class,
+                e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.PAYMENT_PLAN_LIMITS_UNAVAILABLE));
+        verify(roadMapRepository, never()).save(any());
+        verifyNoInteractions(notificationStreamPublisher);
+    }
+
+    @Test
+    void createEndpointReturnsServiceUnavailableInsteadOfUncategorizedBadRequest() throws Exception {
+        setUpJwtAuthentication("user-1");
+        when(roadmapMapper.toRoadMap(any())).thenReturn(new RoadMap());
+        when(roadmapCategoryRepository.findByIdAndIsDeletedFalse("cat-1"))
+                .thenReturn(Optional.of(new RoadmapCategory()));
+        when(paymentRestClient.getPlanLimits()).thenThrow(new AppException(ErrorCode.PAYMENT_PLAN_LIMITS_UNAVAILABLE));
+        var mvc = org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(
+                new com.techmap.roadmap.controller.RoadMapController(roadmapService))
+                .setControllerAdvice(new com.techmap.shared.exception.GlobalExceptionHandler()).build();
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/api/roadmap")
+                .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                .content("{\"name\":\"Test roadmap\",\"description\":\"Valid description\",\"roadmapCategoryId\":\"cat-1\"}"))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isServiceUnavailable())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.code").value(1033));
+        verify(roadMapRepository, never()).save(any());
+    }
+
 }

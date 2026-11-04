@@ -171,6 +171,7 @@ public class QuizServiceImpl implements QuizService {
 
     Quiz quiz = findQuizById(quizId);
     validateOwnership(quiz, teacherId);
+    if (quiz.getKnowledgeCheckPublicationId() != null) throw new AppException(ErrorCode.QUIZ_NOT_DRAFT);
     if (!assetMutationGuard.isMutable(RoadmapActivityAttachment.AssetType.QUIZ, quizId))
       throw new AppException(com.techmap.learning.exception.ErrorCode.LEARNING_ASSET_IMMUTABLE);
 
@@ -277,6 +278,7 @@ public class QuizServiceImpl implements QuizService {
 
     Quiz quiz = findQuizByIdAndNotDeleted(quizId);
     validateOwnership(quiz, teacherId);
+    if (quiz.getKnowledgeCheckPublicationId() != null) throw new AppException(ErrorCode.QUIZ_NOT_DRAFT);
     if (!assetMutationGuard.isMutable(RoadmapActivityAttachment.AssetType.QUIZ, quizId))
       throw new AppException(com.techmap.learning.exception.ErrorCode.LEARNING_ASSET_IMMUTABLE);
 

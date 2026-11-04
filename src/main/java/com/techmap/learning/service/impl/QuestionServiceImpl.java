@@ -364,6 +364,7 @@ public class QuestionServiceImpl implements QuestionService {
    * Validate that the quiz is in DRAFT status.
    */
   private void validateDraftStatus(Quiz quiz) {
+    if (quiz.getKnowledgeCheckPublicationId() != null) throw new AppException(ErrorCode.QUIZ_NOT_DRAFT);
     // If quiz has a status field, check it. Otherwise, consider visible=false as
     // draft.
     // For now, we allow modification on any non-deleted quiz owned by the teacher.

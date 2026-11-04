@@ -107,6 +107,7 @@ public class QuizMapper {
     int questionCount = quiz.getQuestions() != null ? quiz.getQuestions().size() : 0;
 
     return QuizDetailResponse.builder()
+        .knowledgeCheckPublicationId(quiz.getKnowledgeCheckPublicationId())
         .id(quiz.getId())
         .title(quiz.getTitle())
         .description(quiz.getDescription())
