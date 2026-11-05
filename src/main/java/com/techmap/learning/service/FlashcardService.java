@@ -480,6 +480,12 @@ public class FlashcardService {
     }
   }
 
+  private void validateStudentAccess(FlashcardSet set, String studentId) {
+    if (!isPublishedOrPlacedForStudent(set, studentId)) {
+      throw new AppException(ErrorCode.ACCESS_DENIED);
+    }
+  }
+
   private boolean isPublishedOrPlacedForStudent(FlashcardSet set, String studentId) {
     if (StringUtils.hasText(set.getRoadmapId())) {
       RoadMap roadmap = roadMapRepository.findByIdAndIsDeletedFalse(set.getRoadmapId()).orElse(null);

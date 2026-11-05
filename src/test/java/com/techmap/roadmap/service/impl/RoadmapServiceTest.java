@@ -36,6 +36,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import org.mockito.ArgumentCaptor;
 
 import java.util.Optional;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -146,7 +147,7 @@ class RoadmapServiceTest {
         when(roadmapMapper.toRoadMap(request)).thenReturn(mockRoadMap);
         when(roadmapCategoryRepository.findByIdAndIsDeletedFalse("cat-1"))
                 .thenReturn(Optional.of(mockCategory));
-        when(paymentRestClient.getPlanLimits()).thenReturn(new PlanLimitsResponse(-1, 100L << 30));
+        when(paymentRestClient.getPlanLimits()).thenReturn(new PlanLimitsResponse(-1, 100));
         when(roadMapRepository.save(any())).thenReturn(mockRoadMap);
 
         roadmapService.create(request);
@@ -228,7 +229,8 @@ class RoadmapServiceTest {
                 .thenReturn(Optional.of(new RoadmapCategory()));
         when(paymentRestClient.getPlanLimits()).thenThrow(new AppException(ErrorCode.PAYMENT_PLAN_LIMITS_UNAVAILABLE));
         var mvc = org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(
-                new com.techmap.roadmap.controller.RoadMapController(roadmapService))
+                new com.techmap.roadmap.controller.RoadMapController(roadmapService,
+                        mock(com.techmap.roadmap.service.impl.RoadmapDuplicationService.class)))
                 .setControllerAdvice(new com.techmap.shared.exception.GlobalExceptionHandler()).build();
         mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/api/roadmap")
                 .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
