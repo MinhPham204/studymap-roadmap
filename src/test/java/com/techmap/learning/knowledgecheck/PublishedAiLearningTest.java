@@ -9,11 +9,18 @@ import com.techmap.learning.mapper.QuizAttemptMapper;
 import com.techmap.learning.service.impl.QuizAttemptServiceImpl;
 import com.techmap.learning.service.impl.QuestionServiceImpl;
 import com.techmap.learning.service.FlashcardService;
+import com.techmap.learning.service.LearningRedoRequirementService;
+import com.techmap.learning.service.RoadmapAssetMutationGuard;
+import com.techmap.learning.service.AssetDuplicateRequestService;
 import com.techmap.learning.dto.request.*;
 import com.techmap.learning.exception.AppException;
+import com.techmap.classes.ClassActivityPlacementService;
+import com.techmap.classes.ClassRoadmapAllocationService;
 import com.techmap.roadmap.entity.*;
 import com.techmap.roadmap.enums.ERoadMapPermission;
 import com.techmap.roadmap.repository.impl.RoadMapRepository;
+import com.techmap.roadmap.service.impl.RoadmapVersionService;
+import org.springframework.data.mongodb.core.MongoTemplate;
 import java.util.*;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -23,7 +30,9 @@ class PublishedAiLearningTest {
     final QuizRepository quizzes = mock(QuizRepository.class);
     final QuizAttemptRepository attempts = mock(QuizAttemptRepository.class);
     final RoadMapRepository roadmaps = mock(RoadMapRepository.class);
-    final QuizAttemptServiceImpl service = new QuizAttemptServiceImpl(quizzes, attempts, new QuizAttemptMapper(), new AiPublicationAccess(roadmaps));
+    final QuizAttemptServiceImpl service = new QuizAttemptServiceImpl(quizzes, attempts, new QuizAttemptMapper(),
+            new AiPublicationAccess(roadmaps), mock(MongoTemplate.class), mock(ClassRoadmapAllocationService.class),
+            mock(LearningRedoRequirementService.class));
     final Quiz quiz;
     PublishedAiLearningTest() {
         var question = Question.builder().questionType(QuestionType.SHORT_ANSWER).questionText("Name the language")
@@ -66,7 +75,9 @@ class PublishedAiLearningTest {
                 .cards(List.of(FlashcardSet.Card.builder().id("published-card").frontContent("JVM").backContent("Virtual machine").orderIndex(0).build())).build(); cards.setId("cards");
         when(sets.findByIdAndDeletedFalse("cards")).thenReturn(Optional.of(cards));
         when(sessions.save(any(FlashcardStudySession.class))).thenAnswer(i -> { FlashcardStudySession session=i.getArgument(0);session.setId("session");return session; });
-        var flashcards = new FlashcardService(sets, sessions, roadmaps);
+        var flashcards = new FlashcardService(sets, sessions, roadmaps, mock(RoadmapAssetMutationGuard.class),
+                mock(AssetDuplicateRequestService.class), mock(MongoTemplate.class), mock(RoadmapVersionService.class),
+                mock(ClassRoadmapAllocationService.class), mock(ClassActivityPlacementService.class));
         var result = flashcards.startSession("cards", "student");
         assertThat(result).isNotNull(); verify(sessions).save(any(FlashcardStudySession.class));
         cards.setVisible(false);
