@@ -46,7 +46,7 @@ public enum ErrorCode {
     ASSIGNMENT_GRADING_NOT_OPEN(1028, "Assignments can only be graded after the deadline.", HttpStatus.BAD_REQUEST),
     GLOSSARY_ENTRY_NOT_FOUND(1029, "Glossary entry not found", HttpStatus.NOT_FOUND),
     GLOSSARY_ENTRY_ALREADY_EXISTS(1030, "Glossary entry already exists on this roadmap", HttpStatus.CONFLICT),
-    KNOWLEDGE_CHECK_FAILED(1031, "Knowledge check operation failed", HttpStatus.BAD_REQUEST);
+    KNOWLEDGE_CHECK_FAILED(1031, "Knowledge check operation failed", HttpStatus.BAD_REQUEST),
     CLASS_NOT_FOUND(1031, "Class not found", HttpStatus.NOT_FOUND),
     CLASS_INVITATION_NOT_FOUND(1032, "Class invitation not found", HttpStatus.NOT_FOUND),
     CLASS_GROUP_NOT_FOUND(1033, "Class group not found", HttpStatus.NOT_FOUND),
