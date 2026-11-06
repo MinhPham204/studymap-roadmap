@@ -158,6 +158,26 @@ const database = {
       idx("idx_roadmap_version_request", { requestKey: 1 }, { unique: true }),
       idx("idx_roadmap_version_order", { roadmapId: 1, versionNumber: -1 })
     ], ["Published snapshot bat bien; sua Draft sau nay khong sua version nay."]),
+    RoadmapPublishedCurrent: model("roadmap/entity/RoadmapPublishedCurrent.java", {}, {
+      _id: "String -- @Id; chinh la roadmapId",
+      migrationId: "String", publishEventId: "String", publishRequestId: "String",
+      checkpointId: "String", checkpointSequence: "long", name: "String", description: "String",
+      nodes: "Node[] embedded", edges: "Edge[] embedded",
+      attachments: "RoadmapActivityAttachment[] embedded",
+      category: "RoadmapCategoryResponse embedded", publishedBy: "String", publishedAt: "Instant -> BSON Date",
+      lastPublishRequestKey: "String", lastPublishDeliveryStatus: "String",
+      lastPublishChanges: "RoadmapPublishEvent.Change[] embedded",
+      placementResolutions: "PlacementResolution[] embedded", outboxEntries: "OutboxEntry[] embedded"
+    }, [], ["Nguon Published hien hanh learner-facing; _id duoc dat bang roadmapId.",
+      "Publish thay document nay; khong phai full history/version picker."]),
+    RoadmapPublishEvent: model("roadmap/entity/RoadmapPublishEvent.java", {}, {
+      _id: "String -- @Id", roadmapId: "String", migrationId: "String", publishRequestId: "String",
+      actorId: "String", checkpointId: "String", checkpointSequence: "long", createdAt: "Instant -> BSON Date",
+      deliveryStatus: "String", eventType: "String", previousPublishEventId: "String",
+      publishedEventId: "String", basePublishEventId: "String", affectedAllocationIds: "String[]",
+      changes: "Change[] embedded"
+    }, [idx("idx_roadmap_publish_request", { roadmapId: 1, publishRequestId: 1 }, { unique: true })],
+      ["Audit/idempotency/outbox event gon; khong chua graph roadmap."]),
     RoadmapVersionSequence: model("roadmap/entity/RoadmapVersionSequence.java", {}, {
       _id: "String -- @Id; bang roadmapId", roadmapId: "String",
       sequence: "long -- counter versionNumber cua roadmap"
@@ -165,13 +185,28 @@ const database = {
     ClassRoadmapAllocation: model("classes/ClassRoadmapAllocation.java", {}, {
       _id: "String -- @Id; allocationId", classId: "String -> Classroom._id (logic)",
       roadmapId: "String -> RoadMap._id (logic)",
-      roadmapVersionId: "String -> RoadmapPublishedVersion._id (version duoc giao)",
       assignedBy: "String (teacher user ID)", createdAt: "Instant -> BSON Date",
       updatedAt: "Instant -> BSON Date"
     }, [idx("idx_class_roadmap_allocation", { classId: 1, roadmapId: 1 })], [
-      "Moi lan giao roadmap cho mot lop la mot allocation rieng; tao moi pin Published latest tai thoi diem giao.",
-      "Publish version moi khong tu doi allocation. Giao vien co the chuyen dung allocation nay sang version khac."
+      "Allocation moi va cu tham chieu roadmapId; luong hien hanh doc RoadmapPublishedCurrent.",
+      "roadmapVersionId chi con tren record legacy neu record do da luu truong nay."
     ]),
+    ClassActivityPlacement: model("classes/ClassActivityPlacement.java", {}, {
+      _id: "String -- @Id", logicalActivityId: "String", overridesSharedActivity: "Boolean",
+      allocationId: "String", roadmapId: "String", scope: "String enum RoadmapActivityAttachment.Scope",
+      nodeId: "String", assetType: "String enum RoadmapActivityAttachment.AssetType", assetId: "String",
+      position: "int", createdBy: "String", createdAt: "Instant -> BSON Date", updatedAt: "Instant -> BSON Date",
+      active: "Boolean -- mac dinh true", events: "ChangeEvent[] embedded"
+    }, [idx("idx_allocation_activity_placement", { allocationId: 1, active: 1, position: 1 })],
+      ["Activity placement rieng theo allocation; event lich su duoc embed trong document."]),
+    LearningRedoRequirement: model("learning/entity/LearningRedoRequirement.java", {}, {
+      _id: "String -- @Id", allocationId: "String", roadmapId: "String", logicalActivityId: "String",
+      changeEventId: "String", studentId: "String", assetId: "String",
+      assetType: "String enum RoadmapActivityAttachment.AssetType", requestedBy: "String", reason: "String",
+      createdAt: "Instant -> BSON Date", status: "String enum Status -- mac dinh PENDING",
+      notificationStatus: "String -- mac dinh PENDING", completedResultId: "String", completedAt: "Instant -> BSON Date"
+    }, [idx("idx_redo_allocation_activity_event_student",
+      { allocationId: 1, logicalActivityId: 1, changeEventId: 1, studentId: 1 }, { unique: true })]),
     NodeProgressTracking: model("roadmap/entity/NodeProgressTracking.java", baseDocument, {
       nodeId: "String", roadmapId: "String", userId: "String",
       allocationId: "String -> ClassRoadmapAllocation._id (logic; null voi du lieu/luong legacy)",
@@ -308,15 +343,18 @@ const database = {
     "RoadmapDraftCheckpoint.roadmapId -> RoadMap._id; checkpointId/sequence xac dinh snapshot duoc chot.",
     "RoadmapPublishedVersion.roadmapId -> RoadMap._id; moi version chua snapshot nodes/edges/category rieng.",
     "RoadmapVersionSequence._id -> RoadMap._id; cap so version cho roadmap.",
-    "ClassRoadmapAllocation.classId -> Classroom._id; roadmapId -> RoadMap._id; roadmapVersionId -> RoadmapPublishedVersion._id.",
+    "ClassRoadmapAllocation.classId -> Classroom._id; roadmapId -> RoadMap._id; luong hien hanh doc RoadmapPublishedCurrent.",
+    "RoadmapPublishedCurrent._id -> RoadMap._id; publishEventId -> RoadmapPublishEvent (logic).",
+    "ClassActivityPlacement allocationId -> ClassRoadmapAllocation._id; scope/nodeId/assetId xac dinh noi dung rieng allocation.",
+    "LearningRedoRequirement allocationId -> ClassRoadmapAllocation._id; logicalActivityId/changeEventId xac dinh yeu cau lam lai.",
     "NodeProgressTracking, RoadmapFocusTracking, RoadmapNote, GlossaryEntry, Comment, Reaction, ExcelImportJob -> RoadMap._id (logic)",
     "NodeProgressTracking.allocationId/roadmapVersionId -> allocation/version (logic); du lieu cu co the null.",
     "Comment.replyTo -> Comment._id; Reaction.commentId -> Comment._id (logic)",
-    "Assignment.roadmap_id -> RoadMap._id; allocation_id/roadmap_version_id pin assignment vao version duoc giao.",
-    "AssignmentSubmission.assignment_id -> Assignment._id; allocation_id/roadmap_version_id copy identity cua Assignment.",
+    "Assignment.roadmap_id -> RoadMap._id; allocation_id neu co scope assignment vao allocation.",
+    "AssignmentSubmission.assignment_id -> Assignment._id; allocation_id ghi scope allocation neu co.",
     "Quiz.roadmap_id -> RoadMap._id; Quiz.node_id -> RoadMap.nodes.nodeId (logic)",
     "Question.quiz_id -> Quiz._id; Question.options nhung Option; Quiz.questions nhung Question.",
-    "QuizAttempt.quiz_id -> Quiz._id; allocation_id/roadmap_version_id ghi version attempt; quiz/question/selected_option luu snapshot embedded.",
+    "QuizAttempt.quiz_id -> Quiz._id; allocation_id scope attempt; roadmap_version_id chi giu cho record legacy; quiz/question/selected_option luu snapshot embedded.",
     "FlashcardSet.roadmap_id -> RoadMap._id; FlashcardStudySession.set_id -> FlashcardSet._id (logic)",
     "userId/student_id/teacher_id/ownerId tham chieu nguoi dung qua Keycloak/Profile (logic)."
   ],
@@ -327,12 +365,12 @@ const database = {
     "_id_ unique index do MongoDB tu tao cho collection. Khong tu dong tao cac unique indexes tu file nay.",
     "@NotBlank/@Size la validation Java, khong dong nghia MongoDB co schema validator."
   ],
-  versionedRoadmapFlow: [
+  publishedRoadmapFlow: [
     "Teacher edits -> Hocuspocus/Yjs -> Redis Stream -> RoadmapDraft (mutable snapshot).",
-    "Publish request -> durable RoadmapDraftCheckpoint -> RoadmapPublishedVersion (immutable snapshot).",
-    "Classroom assignment -> ClassRoadmapAllocation pins one roadmapVersionId.",
-    "Learner progress / quiz attempt / assignment submission store allocationId + roadmapVersionId.",
-    "New publish does not change existing allocation or move existing learning evidence."
+    "Publish request -> durable checkpoint -> atomic replacement of RoadmapPublishedCurrent + compact RoadmapPublishEvent.",
+    "ClassRoadmapAllocation references roadmapId; learners read the current Published document.",
+    "Allocation-scoped placements and redo requirements are stored separately from shared Published content.",
+    "Learning evidence remains immutable; roadmapVersionId is retained only when present on legacy records."
   ]
 };
 

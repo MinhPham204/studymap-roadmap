@@ -2,12 +2,23 @@ package com.techmap.roadmap.grpc.server;
 
 import com.memap.grpc.roadmap.*;
 import com.techmap.roadmap.entity.RoadMap;
+import com.techmap.roadmap.entity.RoadmapDraft;
+import com.techmap.roadmap.entity.RoadmapPublishedCurrent;
+import com.techmap.roadmap.entity.Node;
+import com.techmap.roadmap.entity.ResourceNode;
+import com.techmap.roadmap.enums.EAccessStatusRoadmap;
+import com.techmap.classes.ClassRoadmapAllocation;
+import com.techmap.classes.Classroom;
+import com.techmap.learning.entity.AssignmentSubmission;
 import com.techmap.roadmap.enums.ERoadMapPermission;
 import com.techmap.roadmap.repository.impl.RoadMapRepository;
 import io.grpc.stub.StreamObserver;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import net.devh.boot.grpc.server.service.GrpcService;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Criteria;
+import org.springframework.data.mongodb.core.query.Query;
 
 import java.util.List;
 import java.util.Map;
@@ -24,6 +35,7 @@ import java.util.stream.Collectors;
 public class RoadmapGrpcService extends RoadmapLookupServiceGrpc.RoadmapLookupServiceImplBase {
 
   private final RoadMapRepository roadMapRepository;
+  private final MongoTemplate mongo;
 
   /**
    * Get roadmap name by ID (single lookup).
@@ -199,5 +211,70 @@ public class RoadmapGrpcService extends RoadmapLookupServiceGrpc.RoadmapLookupSe
           .build());
       responseObserver.onCompleted();
     }
+  }
+
+  @Override
+  public void canAccessRoadmapFile(CanAccessRoadmapFileRequest request,
+      StreamObserver<CanAccessRoadmapFileResponse> responseObserver) {
+    try {
+      String roadmapId = request.getRoadmapId();
+      String fileId = request.getFileId();
+      String userId = request.getUserId();
+      RoadMap roadmap = roadmapId == null || roadmapId.isBlank() ? null
+          : roadMapRepository.findByIdAndIsDeletedFalse(roadmapId).orElse(null);
+      boolean inDraft = containsFile(mongo.findById(roadmapId, RoadmapDraft.class), fileId);
+      boolean inPublished = containsFile(mongo.findById(roadmapId, RoadmapPublishedCurrent.class), fileId);
+      boolean editor = roadmap != null && userId != null && !userId.isBlank()
+          && (userId.equals(roadmap.getOwnerId()) || roadmap.getPermissions() != null
+              && roadmap.getPermissions().stream().anyMatch(permission -> userId.equals(permission.getUserId())
+                  && (ERoadMapPermission.EDIT.equals(permission.getPermission())
+                      || ERoadMapPermission.OWNER.equals(permission.getPermission()))));
+      boolean viewer = roadmap != null && userId != null && !userId.isBlank()
+          && roadmap.getPermissions() != null && roadmap.getPermissions().stream()
+              .anyMatch(permission -> userId.equals(permission.getUserId()));
+      boolean publicPublished = inPublished && roadmap != null
+          && EAccessStatusRoadmap.PUBLIC.equals(roadmap.getScope());
+      boolean legacyReference = roadmap != null && roadmap.getResources() != null
+          && roadmap.getResources().stream().anyMatch(resource -> fileId.equals(resource.getFileId()));
+      boolean allocatedLearner = inPublished && userId != null && !userId.isBlank()
+          && mongo.find(Query.query(Criteria.where("roadmapId").is(roadmapId)), ClassRoadmapAllocation.class)
+              .stream().anyMatch(allocation -> {
+                Classroom classroom = mongo.findById(allocation.getClassId(), Classroom.class);
+                return classroom != null && classroom.getStudents() != null
+                    && classroom.getStudents().stream().anyMatch(student -> userId.equals(student.userId()));
+              });
+      boolean evidenceReader = userId != null && !userId.isBlank()
+          && mongo.find(Query.query(Criteria.where("roadmapId").is(roadmapId).and("fileIds").is(fileId)),
+              AssignmentSubmission.class).stream().anyMatch(submission -> {
+                if (userId.equals(submission.getStudentId())) return true;
+                ClassRoadmapAllocation allocation = submission.getAllocationId() == null ? null
+                    : mongo.findById(submission.getAllocationId(), ClassRoadmapAllocation.class);
+                Classroom classroom = allocation == null ? null : mongo.findById(allocation.getClassId(), Classroom.class);
+                return classroom != null && userId.equals(classroom.getOwnerId());
+              });
+      boolean allowed = (inDraft && editor) || (inPublished && (editor || viewer || publicPublished || allocatedLearner))
+          || evidenceReader;
+      responseObserver.onNext(CanAccessRoadmapFileResponse.newBuilder().setAllowed(allowed)
+          .setScope(evidenceReader ? "EVIDENCE" : inDraft ? "DRAFT" : inPublished ? "PUBLISHED"
+              : legacyReference ? "LEGACY" : "NONE").build());
+      responseObserver.onCompleted();
+    } catch (Exception exception) {
+      log.error("Failed roadmap file permission lookup: {}", exception.getMessage(), exception);
+      responseObserver.onNext(CanAccessRoadmapFileResponse.newBuilder().setAllowed(false).setScope("NONE").build());
+      responseObserver.onCompleted();
+    }
+  }
+
+  private boolean containsFile(RoadmapDraft draft, String fileId) {
+    return draft != null && containsFile(draft.getNodes(), fileId);
+  }
+
+  private boolean containsFile(RoadmapPublishedCurrent published, String fileId) {
+    return published != null && containsFile(published.getNodes(), fileId);
+  }
+
+  private boolean containsFile(List<Node> nodes, String fileId) {
+    return fileId != null && nodes != null && nodes.stream().filter(node -> node.getResources() != null)
+        .flatMap(node -> node.getResources().stream()).map(ResourceNode::getFileId).anyMatch(fileId::equals);
   }
 }

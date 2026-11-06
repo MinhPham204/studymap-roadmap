@@ -18,6 +18,7 @@ import com.techmap.roadmap.repository.impl.RoadMapRepository;
 import com.techmap.classes.ClassRoadmapAllocation;
 import com.techmap.classes.ClassRoadmapAllocationService;
 import com.techmap.learning.service.RoadmapAssetMutationGuard;
+import com.techmap.learning.service.AssetDuplicateRequestService;
 import com.techmap.shared.exception.AppException;
 import com.techmap.shared.exception.ErrorCode;
 import org.junit.jupiter.api.AfterEach;
@@ -42,6 +43,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -51,6 +53,8 @@ class AssignmentServiceImplTest {
   void allowMutableAssetsByDefault() {
     org.mockito.Mockito.lenient().when(assetMutationGuard.isMutable(any(), org.mockito.ArgumentMatchers.anyString()))
         .thenReturn(true);
+    org.mockito.Mockito.lenient().when(duplicateRequests.reserve(any(), any(), any(), any(), any()))
+        .thenReturn(new AssetDuplicateRequestService.Reservation("reservation", null));
   }
 
   @Mock
@@ -70,6 +74,9 @@ class AssignmentServiceImplTest {
 
   @Mock
   private RoadmapAssetMutationGuard assetMutationGuard;
+
+  @Mock
+  private AssetDuplicateRequestService duplicateRequests;
 
   @InjectMocks
   private AssignmentServiceImpl assignmentService;
@@ -122,6 +129,28 @@ class AssignmentServiceImplTest {
   }
 
   @Test
+  void createLibraryAssignmentListsAnUnattachedAssetWithoutLearnerVisibility() {
+    authenticate("teacher-1", "Teacher One", "ROLE_TEACHER");
+    CreateAssignmentRequest request = new CreateAssignmentRequest("Library assignment", "Description",
+        EAssignmentType.FILE_UPLOAD, false, null, null);
+    Assignment mapped = new Assignment();
+    when(assignmentMapper.toAssignment(request)).thenReturn(mapped);
+    when(assignmentRepository.save(any(Assignment.class))).thenAnswer(invocation -> invocation.getArgument(0));
+    when(assignmentMapper.toAssignmentResponse(any(Assignment.class))).thenReturn(AssignmentResponse.builder().id("assignment-1").build());
+
+    assignmentService.createLibraryAssignment(request);
+
+    ArgumentCaptor<Assignment> captor = ArgumentCaptor.forClass(Assignment.class);
+    verify(assignmentRepository).save(captor.capture());
+    assertThat(captor.getValue().getLibraryListed()).isTrue();
+    assertThat(captor.getValue().getRoadmapId()).isNull();
+    assertThat(captor.getValue().getAllocationId()).isNull();
+    assertThat(captor.getValue().getRoadmapVersionId()).isNull();
+    assertThat(captor.getValue().isVisible()).isFalse();
+    verifyNoInteractions(roadMapRepository);
+  }
+
+  @Test
   void duplicateAssignmentCreatesUnassignedDraftWithoutDeadlineOrAllocation() {
     authenticate("teacher-1", "Teacher One", "ROLE_TEACHER");
     Assignment source = Assignment.builder().teacherId("teacher-1").roadmapId("roadmap-1")
@@ -133,7 +162,7 @@ class AssignmentServiceImplTest {
     when(assignmentRepository.save(any(Assignment.class))).thenAnswer(invocation -> invocation.getArgument(0));
     when(assignmentMapper.toAssignmentResponse(any(Assignment.class))).thenReturn(AssignmentResponse.builder().title("Copy").build());
 
-    assignmentService.duplicateAssignment("assignment-source", new DuplicateContentRequest("Copy"));
+    assignmentService.duplicateAssignment("assignment-source", new DuplicateContentRequest("Copy", "duplicate-request"));
 
     ArgumentCaptor<Assignment> captor = ArgumentCaptor.forClass(Assignment.class);
     verify(assignmentRepository).save(captor.capture());

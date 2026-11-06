@@ -7,6 +7,8 @@ import com.techmap.learning.dto.response.QuizDetailResponse;
 import com.techmap.learning.service.FlashcardService;
 import com.techmap.learning.service.IAssignmentService;
 import com.techmap.learning.service.QuizService;
+import com.techmap.learning.service.QuestionService;
+import com.techmap.learning.dto.request.CreateQuestionRequest;
 import com.techmap.learning.entity.Quiz;
 import com.techmap.roadmap.dto.request.roadmap.CreateAndAttachRoadmapActivityRequest;
 import com.techmap.roadmap.entity.RoadmapActivityAttachment;
@@ -20,6 +22,7 @@ import org.springframework.transaction.annotation.AnnotationTransactionAttribute
 import org.springframework.transaction.interceptor.TransactionInterceptor;
 
 import java.util.UUID;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -37,6 +40,7 @@ class RoadmapActivityCreationTransactionTest {
         try (MongoClient client = MongoClients.create(uri)) {
             MongoTemplate mongo = new MongoTemplate(client, database);
             QuizService quizService = mock(QuizService.class);
+            QuestionService questionService = mock(QuestionService.class);
             IAssignmentService assignmentService = mock(IAssignmentService.class);
             FlashcardService flashcardService = mock(FlashcardService.class);
             RoadmapDraftService draftService = mock(RoadmapDraftService.class);
@@ -49,16 +53,17 @@ class RoadmapActivityCreationTransactionTest {
             when(draftService.attachActivity(anyString(), any(), anyString()))
                     .thenThrow(new AppException(com.techmap.shared.exception.ErrorCode.METHOD_ARGUMENT_NOT_VALID));
 
-            RoadmapActivityCreationService target = new RoadmapActivityCreationService(quizService, assignmentService,
-                    flashcardService, draftService);
+            RoadmapActivityCreationService target = new RoadmapActivityCreationService(quizService, questionService, assignmentService,
+                    flashcardService, draftService, mongo, new com.fasterxml.jackson.databind.ObjectMapper());
             MongoTransactionManager manager = new MongoTransactionManager(mongo.getMongoDatabaseFactory());
             ProxyFactory proxyFactory = new ProxyFactory(target);
             proxyFactory.addAdvice(new TransactionInterceptor(manager, new AnnotationTransactionAttributeSource()));
             RoadmapActivityCreationService service = (RoadmapActivityCreationService) proxyFactory.getProxy();
-            var request = new CreateAndAttachRoadmapActivityRequest(RoadmapActivityAttachment.AssetType.QUIZ,
+            var request = new CreateAndAttachRoadmapActivityRequest("atomic-test-request", RoadmapActivityAttachment.AssetType.QUIZ,
                     RoadmapActivityAttachment.Scope.NODE, "invalid-node", 0,
                     new CreateQuizRequest("Atomic test quiz", null, "roadmap-1", null, false, null, null, 10, 1),
-                    null, null);
+                    null, null, List.of(new CreateQuestionRequest("Question", com.techmap.learning.enums.QuestionType.SHORT_ANSWER,
+                            1, null, null, null, "Answer", List.of())));
 
             assertThatThrownBy(() -> service.createAndAttach("roadmap-1", request, "teacher-1"))
                     .isInstanceOf(AppException.class);

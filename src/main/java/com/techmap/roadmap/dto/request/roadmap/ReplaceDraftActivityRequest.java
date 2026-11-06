@@ -6,4 +6,6 @@ import jakarta.validation.constraints.NotNull;
 
 public record ReplaceDraftActivityRequest(@NotBlank String expectedAssetId,
                                           @NotNull RoadmapActivityAttachment.AssetType assetType,
-                                          @NotBlank String newAssetId) { }
+                                          @NotBlank String newAssetId,
+                                          @NotBlank String expectedCheckpointId,
+                                          long expectedCheckpointSequence) { }

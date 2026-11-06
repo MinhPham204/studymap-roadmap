@@ -6,4 +6,5 @@ import jakarta.validation.constraints.NotNull;
 
 public record OverridePublishedActivityRequest(@NotBlank String requestId,
         @NotBlank String expectedAssetId, @NotBlank String newAssetId,
-        @NotNull RoadmapActivityAttachment.AssetType assetType) { }
+        @NotNull RoadmapActivityAttachment.AssetType assetType,
+        @NotBlank String expectedPublishEventId) { }

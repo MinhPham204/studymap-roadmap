@@ -3,6 +3,7 @@ package com.techmap.learning.controller;
 import com.techmap.learning.dto.ApiResponse;
 import com.techmap.learning.dto.flashcard.FlashcardDtos;
 import com.techmap.learning.service.FlashcardService;
+import com.techmap.roadmap.config.aop.annotation.CheckRoadmapAccess;
 import com.techmap.shared.utils.AuthenticationUtil;
 import jakarta.validation.Valid;
 import lombok.AccessLevel;
@@ -31,6 +32,21 @@ public class FlashcardStudentController {
   @GetMapping("/sets")
   public ApiResponse<List<FlashcardDtos.SetResponse>> availableSets() {
     return response("Available flashcard sets retrieved", flashcardService.getAvailableSets(userId()));
+  }
+
+  @GetMapping("/roadmaps/{roadmapId}/sets")
+  @CheckRoadmapAccess(roadmapIdParam = "roadmapId")
+  public ApiResponse<List<FlashcardDtos.SetResponse>> publishedSetsForRoadmap(@PathVariable String roadmapId) {
+    return response("Published flashcard sets retrieved",
+        flashcardService.getPublishedSetsForRoadmap(roadmapId, userId()));
+  }
+
+  @PostMapping("/roadmaps/{roadmapId}/sets/{setId}/sessions")
+  @CheckRoadmapAccess(roadmapIdParam = "roadmapId")
+  public ApiResponse<FlashcardDtos.SessionResponse> startPublished(
+      @PathVariable String roadmapId, @PathVariable String setId) {
+    return response("Published flashcard session started",
+        flashcardService.startPublishedSession(setId, roadmapId, userId()));
   }
 
   @PostMapping("/sets/{setId}/sessions")

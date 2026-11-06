@@ -6,28 +6,45 @@ import com.techmap.learning.dto.request.assignment.CreateAssignmentRequest;
 import com.techmap.learning.service.FlashcardService;
 import com.techmap.learning.service.IAssignmentService;
 import com.techmap.learning.service.QuizService;
+import com.techmap.learning.service.QuestionService;
+import com.techmap.learning.dto.request.BatchCreateQuestionsRequest;
 import com.techmap.roadmap.dto.request.roadmap.AttachRoadmapActivityRequest;
 import com.techmap.roadmap.dto.request.roadmap.CreateAndAttachRoadmapActivityRequest;
 import com.techmap.roadmap.dto.response.roadmap.CreatedRoadmapActivityResponse;
 import com.techmap.roadmap.entity.RoadmapActivityAttachment;
+import com.techmap.roadmap.entity.RoadmapDraftActivityCreation;
 import com.techmap.shared.exception.AppException;
 import com.techmap.shared.exception.ErrorCode;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.time.Instant;
+import java.util.HexFormat;
+import java.util.UUID;
 
 @Service
 @RequiredArgsConstructor
 public class RoadmapActivityCreationService {
     private final QuizService quizzes;
+    private final QuestionService questions;
     private final IAssignmentService assignments;
     private final FlashcardService flashcards;
     private final RoadmapDraftService drafts;
+    private final MongoTemplate mongo;
+    private final com.fasterxml.jackson.databind.ObjectMapper objectMapper;
 
     @Transactional(transactionManager = "mongoTransactionManager")
     public CreatedRoadmapActivityResponse createAndAttach(String roadmapId,
             CreateAndAttachRoadmapActivityRequest request, String actorId) {
         validatePayload(request);
+        String requestKey = UUID.nameUUIDFromBytes((roadmapId + ":" + actorId + ":" + request.requestId())
+                .getBytes(StandardCharsets.UTF_8)).toString();
+        String fingerprint = fingerprint(request);
+        RoadmapDraftActivityCreation previous = mongo.findById(requestKey, RoadmapDraftActivityCreation.class);
+        if (previous != null) return replay(previous, fingerprint, roadmapId);
         String assetId;
         String title;
         switch (request.assetType()) {
@@ -36,6 +53,7 @@ public class RoadmapActivityCreationService {
                 var created = quizzes.createQuiz(new CreateQuizRequest(input.getTitle(), input.getDescription(),
                         roadmapId, null, false, input.getStartDate(), input.getEndDate(),
                         input.getDurationMinutes(), input.getMaxAttempts()), actorId);
+                questions.batchCreateQuestions(created.getId(), new BatchCreateQuestionsRequest(request.initialQuestions()), actorId);
                 assetId = created.getId();
                 title = created.getTitle();
             }
@@ -61,14 +79,32 @@ public class RoadmapActivityCreationService {
         var draft = drafts.attachActivity(roadmapId, new AttachRoadmapActivityRequest(request.scope(),
                 request.scope() == RoadmapActivityAttachment.Scope.NODE ? request.nodeId() : null,
                 request.assetType(), assetId, request.position()), actorId);
+        mongo.insert(RoadmapDraftActivityCreation.builder().id(requestKey).roadmapId(roadmapId).actorId(actorId)
+                .requestId(request.requestId()).fingerprint(fingerprint).assetType(request.assetType().name())
+                .assetId(assetId).title(title).createdAt(Instant.now()).build());
         return new CreatedRoadmapActivityResponse(request.assetType().name(), assetId, title, draft);
+    }
+
+    private CreatedRoadmapActivityResponse replay(RoadmapDraftActivityCreation previous, String fingerprint, String roadmapId) {
+        if (!previous.getFingerprint().equals(fingerprint)) throw new AppException(ErrorCode.DRAFT_PUBLISHED_CONFLICT);
+        return new CreatedRoadmapActivityResponse(previous.getAssetType(), previous.getAssetId(), previous.getTitle(),
+                drafts.getOrInitialize(roadmapId));
+    }
+
+    private String fingerprint(CreateAndAttachRoadmapActivityRequest request) {
+        try {
+            byte[] bytes = MessageDigest.getInstance("SHA-256").digest(objectMapper.writeValueAsBytes(request));
+            return HexFormat.of().formatHex(bytes);
+        } catch (Exception error) {
+            throw new AppException(ErrorCode.METHOD_ARGUMENT_NOT_VALID);
+        }
     }
 
     private void validatePayload(CreateAndAttachRoadmapActivityRequest request) {
         if (request == null || request.assetType() == null || request.scope() == null
-                || (request.scope() == RoadmapActivityAttachment.Scope.NODE
-                && (request.nodeId() == null || request.nodeId().isBlank()))
-                || (request.scope() == RoadmapActivityAttachment.Scope.ROADMAP && request.nodeId() != null)) {
+                || request.requestId() == null || request.requestId().isBlank() || request.requestId().length() > 100
+                || request.scope() != RoadmapActivityAttachment.Scope.NODE
+                || request.nodeId() == null || request.nodeId().isBlank()) {
             throw new AppException(ErrorCode.METHOD_ARGUMENT_NOT_VALID);
         }
         boolean quiz = request.quiz() != null;
@@ -79,7 +115,10 @@ public class RoadmapActivityCreationService {
             case ASSIGNMENT -> !quiz && assignment && !flashcard;
             case FLASHCARD -> !quiz && !assignment && flashcard;
         };
-        if (!exactPayload || (request.assignment() != null && request.assignment().allocationId() != null)) {
+        if (!exactPayload || (request.assetType() == RoadmapActivityAttachment.AssetType.QUIZ
+                ? request.initialQuestions() == null || request.initialQuestions().isEmpty()
+                : request.initialQuestions() != null && !request.initialQuestions().isEmpty())
+                || (request.assignment() != null && request.assignment().allocationId() != null)) {
             throw new AppException(ErrorCode.METHOD_ARGUMENT_NOT_VALID);
         }
     }

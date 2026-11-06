@@ -18,6 +18,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -88,5 +89,31 @@ class RoadmapAssetUsageServiceTest {
 
         assertThat(usages).extracting(RoadmapAssetUsageService.AssetUsage::state).containsExactly("PUBLISHED", "ALLOCATION_OVERRIDDEN");
         assertThat(usages.get(1).allocationId()).isEqualTo("allocation-1");
+    }
+
+    @Test
+    void readsLegacyRoadmapAttachmentByItsStoredIdentityWithoutMutatingIt() {
+        when(mongo.findById("quiz-legacy", Quiz.class)).thenReturn(Quiz.builder().teacherId("teacher-1").build());
+        var legacy = RoadmapActivityAttachment.builder().logicalActivityId("legacy-activity-id")
+                .scope(RoadmapActivityAttachment.Scope.ROADMAP).assetType(RoadmapActivityAttachment.AssetType.QUIZ)
+                .assetId("quiz-legacy").position(4).build();
+        var published = RoadmapPublishedCurrent.builder().roadmapId("roadmap-1").name("Old roadmap")
+                .attachments(List.of(legacy)).build();
+        when(mongo.find(any(Query.class), any(Class.class))).thenAnswer(invocation -> {
+            Class<?> type = invocation.getArgument(1);
+            if (type == RoadmapPublishedCurrent.class) return List.of(published);
+            return List.of();
+        });
+        RoadMap roadmap = RoadMap.builder().name("Old roadmap").ownerId("teacher-1").build();
+        roadmap.setId("roadmap-1");
+        when(mongo.findById("roadmap-1", RoadMap.class)).thenReturn(roadmap);
+
+        var usage = service.list(RoadmapActivityAttachment.AssetType.QUIZ, "quiz-legacy", "teacher-1").getFirst();
+
+        assertThat(usage.logicalActivityId()).isEqualTo("legacy-activity-id");
+        assertThat(usage.scope()).isEqualTo("ROADMAP");
+        assertThat(usage.nodeId()).isNull();
+        verify(mongo, never()).save(any());
+        verify(mongo, never()).updateFirst(any(Query.class), any(), any(Class.class));
     }
 }

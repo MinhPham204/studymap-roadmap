@@ -24,6 +24,7 @@ message GetFileInfoResponse {
   string download_url = 6;
   string created_at = 7;
   bool found = 8;
+  string owner_id = 9;
 }
 
 message GetFileInfosRequest {
@@ -38,6 +39,7 @@ message FileInfoData {
   int64 size = 5;
   string download_url = 6;
   string created_at = 7;
+  string owner_id = 8;
 }
 
 message GetFileInfosResponse {

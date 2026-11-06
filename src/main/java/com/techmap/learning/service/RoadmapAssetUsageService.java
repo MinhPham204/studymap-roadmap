@@ -21,6 +21,7 @@ import org.springframework.stereotype.Service;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.time.Instant;
 
 @Service
 @RequiredArgsConstructor
@@ -49,7 +50,8 @@ public class RoadmapAssetUsageService {
             for (var attachment : published.getAttachments()) {
                 if (!matches(attachment, type, assetId)) continue;
                 usages.add(new AssetUsage("PUBLISHED", published.getRoadmapId(), published.getName(), attachment.getLogicalActivityId(),
-                        attachment.getLogicalActivityId(), attachment.getScope().name(), attachment.getNodeId(), null, null));
+                        attachment.getLogicalActivityId(), attachment.getScope().name(), attachment.getNodeId(), null, null,
+                        null, null, published.getPublishEventId(), null));
                 for (ClassRoadmapAllocation allocation : roadmapAllocations) {
                     ClassActivityPlacement override = mongo.findOne(Query.query(Criteria.where("allocationId").is(allocation.getId())
                             .and("logicalActivityId").is(attachment.getLogicalActivityId())
@@ -57,7 +59,9 @@ public class RoadmapAssetUsageService {
                     String state = override == null ? "ALLOCATION_SHARED" : "ALLOCATION_OVERRIDDEN";
                     usages.add(new AssetUsage(state, published.getRoadmapId(), published.getName(),
                             override == null ? attachment.getLogicalActivityId() : override.getId(), attachment.getLogicalActivityId(),
-                            attachment.getScope().name(), attachment.getNodeId(), allocation.getId(), allocation.getClassId()));
+                            attachment.getScope().name(), attachment.getNodeId(), allocation.getId(), allocation.getClassId(),
+                            null, null, published.getPublishEventId(), override == null ? null
+                                    : override.getUpdatedAt() == null ? override.getCreatedAt() : override.getUpdatedAt()));
                 }
             }
         }
@@ -68,7 +72,8 @@ public class RoadmapAssetUsageService {
                 if (!Objects.equals(allocation.getRoadmapId(), placement.getRoadmapId())) continue;
                 RoadMap roadmap = mongo.findById(placement.getRoadmapId(), RoadMap.class);
                 usages.add(new AssetUsage("CLASS_PLACEMENT", placement.getRoadmapId(), roadmap == null ? null : roadmap.getName(), placement.getId(),
-                        placement.getLogicalActivityId(), placement.getScope().name(), placement.getNodeId(), placement.getAllocationId(), allocation.getClassId()));
+                        placement.getLogicalActivityId(), placement.getScope().name(), placement.getNodeId(), placement.getAllocationId(), allocation.getClassId(),
+                        null, null, null, placement.getUpdatedAt() == null ? placement.getCreatedAt() : placement.getUpdatedAt()));
             } catch (AppException inaccessibleAllocation) {
                 // Do not reveal another teacher's class placement.
             }
@@ -80,8 +85,10 @@ public class RoadmapAssetUsageService {
                                 RoadmapActivityAttachment.AssetType type, String assetId) {
         if (attachments == null) return;
         for (var attachment : attachments) if (matches(attachment, type, assetId)) {
+            RoadmapDraft draft = mongo.findById(roadmap.getId(), RoadmapDraft.class);
             usages.add(new AssetUsage("DRAFT", roadmap.getId(), roadmap.getName(), attachment.getLogicalActivityId(), attachment.getLogicalActivityId(),
-                    attachment.getScope().name(), attachment.getNodeId(), null, null));
+                    attachment.getScope().name(), attachment.getNodeId(), null, null,
+                    draft == null ? null : draft.getCheckpointId(), draft == null ? null : draft.getCheckpointSequence(), null, null));
         }
     }
 
@@ -103,5 +110,6 @@ public class RoadmapAssetUsageService {
     }
 
     public record AssetUsage(String state, String roadmapId, String roadmapName, String usageId, String logicalActivityId,
-                             String scope, String nodeId, String allocationId, String classId) { }
+                             String scope, String nodeId, String allocationId, String classId,
+                             String checkpointId, Long checkpointSequence, String publishEventId, Instant placementUpdatedAt) { }
 }

@@ -47,18 +47,18 @@ public enum ErrorCode {
     GLOSSARY_ENTRY_NOT_FOUND(1029, "Glossary entry not found", HttpStatus.NOT_FOUND),
     GLOSSARY_ENTRY_ALREADY_EXISTS(1030, "Glossary entry already exists on this roadmap", HttpStatus.CONFLICT),
     KNOWLEDGE_CHECK_FAILED(1031, "Knowledge check operation failed", HttpStatus.BAD_REQUEST),
-    CLASS_NOT_FOUND(1031, "Class not found", HttpStatus.NOT_FOUND),
-    CLASS_INVITATION_NOT_FOUND(1032, "Class invitation not found", HttpStatus.NOT_FOUND),
-    CLASS_GROUP_NOT_FOUND(1033, "Class group not found", HttpStatus.NOT_FOUND),
-    CLASS_GROUP_INVALID_MEMBER(1034, "Group members must be current students of this class", HttpStatus.BAD_REQUEST),
-    CLASS_ANNOUNCEMENT_NOT_FOUND(1035, "Class announcement not found", HttpStatus.NOT_FOUND),
-    BULK_COMPLETION_RETIRED(1036, "Bulk completion is no longer supported. Completion requires learning evidence.", HttpStatus.GONE),
-    COMPLETION_EVIDENCE_REQUIRED(1037, "Completion is calculated from learning requirements and cannot be set manually.", HttpStatus.FORBIDDEN),
+    CLASS_NOT_FOUND(1042, "Class not found", HttpStatus.NOT_FOUND),
+    CLASS_INVITATION_NOT_FOUND(1043, "Class invitation not found", HttpStatus.NOT_FOUND),
+    CLASS_GROUP_NOT_FOUND(1044, "Class group not found", HttpStatus.NOT_FOUND),
+    CLASS_GROUP_INVALID_MEMBER(1045, "Group members must be current students of this class", HttpStatus.BAD_REQUEST),
+    CLASS_ANNOUNCEMENT_NOT_FOUND(1046, "Class announcement not found", HttpStatus.NOT_FOUND),
+    BULK_COMPLETION_RETIRED(1047, "Bulk completion is no longer supported. Completion requires learning evidence.", HttpStatus.GONE),
+    COMPLETION_EVIDENCE_REQUIRED(1048, "Completion is calculated from learning requirements and cannot be set manually.", HttpStatus.FORBIDDEN),
     DRAFT_CHECKPOINT_NOT_CONFIRMED(1038, "Draft checkpoint was not confirmed as persisted. Publish was not created.", HttpStatus.CONFLICT),
     ROADMAP_VERSION_NOT_FOUND(1039, "Published roadmap version was not found.", HttpStatus.NOT_FOUND),
     DRAFT_PUBLISHED_CONFLICT(1040, "The current Published roadmap changed after this Draft was based on it. Review the changes before publishing.", HttpStatus.CONFLICT),
     PLACEMENT_RECONCILIATION_REQUIRED(1041, "Resolve class-only activities on nodes removed from this Draft before publishing.", HttpStatus.CONFLICT),
-    LEARNING_ASSET_IMMUTABLE(1041, "This learning asset is attached to Published content or a class allocation. Duplicate it to make changes.", HttpStatus.CONFLICT);
+    LEARNING_ASSET_IMMUTABLE(1049, "This learning asset is attached to Published content or a class allocation. Duplicate it to make changes.", HttpStatus.CONFLICT);
 
     ErrorCode(int code, String message, HttpStatusCode statusCode) {
         this.code = code;

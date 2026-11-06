@@ -7,6 +7,8 @@ import com.techmap.roadmap.entity.Edge;
 import com.techmap.roadmap.entity.Node;
 import com.techmap.roadmap.entity.RoadMap;
 import com.techmap.roadmap.repository.impl.RoadMapRepository;
+import com.techmap.roadmap.dto.response.payment.PlanLimitsResponse;
+import com.techmap.roadmap.service.PaymentRestClient;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.mongodb.core.MongoTemplate;
@@ -18,6 +20,7 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.*;
 
 class RoadmapDuplicationServiceTest {
@@ -25,7 +28,14 @@ class RoadmapDuplicationServiceTest {
     private final MongoTemplate mongo = mock(MongoTemplate.class);
     private final RoadmapDraftService drafts = mock(RoadmapDraftService.class);
     private final RoadmapVersionService published = mock(RoadmapVersionService.class);
-    private final RoadmapDuplicationService service = new RoadmapDuplicationService(roadmaps, mongo, drafts, published);
+    private final RoadmapFileReferenceClient fileReferences = mock(RoadmapFileReferenceClient.class);
+    private final PaymentRestClient paymentRestClient = mock(PaymentRestClient.class);
+    private final RoadmapDuplicationService service = new RoadmapDuplicationService(roadmaps, mongo, drafts, published,
+            fileReferences, paymentRestClient);
+
+    RoadmapDuplicationServiceTest() {
+        when(paymentRestClient.getPlanLimits()).thenReturn(new PlanLimitsResponse(5, 1));
+    }
 
     @AfterEach
     void clearContext() { RoadmapContext.clear(); }
@@ -48,13 +58,15 @@ class RoadmapDuplicationServiceTest {
             return copy;
         });
 
-        var result = service.duplicate("source-1", new DuplicateRoadmapRequest("Named copy", "PUBLISHED"), "teacher-1");
+        var result = service.duplicate("source-1", new DuplicateRoadmapRequest("Named copy", "PUBLISHED", "request-1", null, null), "teacher-1");
 
         assertThat(result.getId()).isEqualTo("copy-1");
         assertThat(result.getName()).isEqualTo("Named copy");
-        verify(mongo).insert(argThat((com.techmap.roadmap.entity.RoadmapDraft draft) ->
-                "copy-1".equals(draft.getRoadmapId()) && "Named copy".equals(draft.getName())
-                        && draft.getBasePublishEventId() == null));
+        verify(mongo).insert(any(com.techmap.roadmap.entity.RoadmapDraft.class));
+        var insertedDraft = insertedDraft();
+        assertThat(insertedDraft.getRoadmapId()).isEqualTo("copy-1");
+        assertThat(insertedDraft.getName()).isEqualTo("Named copy");
+        assertThat(insertedDraft.getBasePublishEventId()).isNull();
         verify(roadmaps).save(argThat(copy -> copy.getOwnerId().equals("teacher-1")
                 && copy.getPermissions().isEmpty() && copy.getNodes().get(0).getNodeId().equals("node-old") == false));
         verifyNoInteractions(drafts);
@@ -76,7 +88,7 @@ class RoadmapDuplicationServiceTest {
             return copy;
         });
 
-        service.duplicate("source-2", new DuplicateRoadmapRequest("Draft copy", "DRAFT"), "teacher-1");
+        service.duplicate("source-2", new DuplicateRoadmapRequest("Draft copy", "DRAFT", "request-2", null, 0L), "teacher-1");
 
         verify(roadmaps).save(argThat(copy -> {
             var nodes = copy.getNodes();
@@ -97,7 +109,7 @@ class RoadmapDuplicationServiceTest {
         RoadmapContext.setRoadmap(source);
 
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.duplicate("source-view-only",
-                new DuplicateRoadmapRequest("Copy", "PUBLISHED"), "viewer"))
+                new DuplicateRoadmapRequest("Copy", "PUBLISHED", "request-3", null, null), "viewer"))
                 .isInstanceOf(com.techmap.shared.exception.AppException.class);
         verifyNoInteractions(roadmaps, mongo, drafts, published);
     }
@@ -118,14 +130,124 @@ class RoadmapDuplicationServiceTest {
             RoadMap copy = invocation.getArgument(0); copy.setId("copy-3"); return copy;
         });
 
-        service.duplicate("source-3", new DuplicateRoadmapRequest("Copy", "DRAFT"), "teacher-1");
+        service.duplicate("source-3", new DuplicateRoadmapRequest("Copy", "DRAFT", "request-4", null, 0L), "teacher-1");
 
-        verify(mongo).insert(argThat((com.techmap.roadmap.entity.RoadmapDraft draft) -> {
-            RoadmapActivityAttachment attachment = draft.getAttachments().get(0);
-            return !"activity-old".equals(attachment.getLogicalActivityId())
-                    && !"node-3".equals(attachment.getNodeId())
-                    && draft.getNodes().stream().anyMatch(node -> node.getNodeId().equals(attachment.getNodeId()))
-                    && "quiz-1".equals(attachment.getAssetId());
-        }));
+        verify(mongo).insert(any(com.techmap.roadmap.entity.RoadmapDraft.class));
+        var copiedDraft = insertedDraft();
+        RoadmapActivityAttachment attachment = copiedDraft.getAttachments().get(0);
+        assertThat(attachment.getLogicalActivityId()).isNotEqualTo("activity-old");
+        assertThat(attachment.getNodeId()).isNotEqualTo("node-3");
+        assertThat(copiedDraft.getNodes()).anyMatch(node -> node.getNodeId().equals(attachment.getNodeId()));
+        assertThat(attachment.getAssetId()).isEqualTo("quiz-1");
+    }
+
+    @Test
+    void rejectsDraftCopyWhenTheCheckpointChangedAfterPreview() {
+        RoadMap source = RoadMap.builder().ownerId("teacher-1").name("Source").build();
+        source.setId("source-stale");
+        RoadmapContext.setRoadmap(source);
+        when(drafts.requireDraft("source-stale")).thenReturn(com.techmap.roadmap.entity.RoadmapDraft.builder()
+                .id("source-stale").roadmapId("source-stale").checkpointId("checkpoint-5").checkpointSequence(5)
+                .nodes(List.of()).edges(List.of()).build());
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.duplicate("source-stale",
+                new DuplicateRoadmapRequest("Copy", "DRAFT", "request-stale", "checkpoint-4", 4L), "teacher-1"))
+                .isInstanceOf(com.techmap.shared.exception.AppException.class);
+
+        verifyNoInteractions(roadmaps, fileReferences);
+        verify(mongo, never()).insert(any(com.techmap.roadmap.entity.RoadmapDuplicateRequest.class));
+    }
+
+    @Test
+    void returnsTheSameRoadmapForACompletedDuplicateRetry() {
+        Node fileNode = Node.builder().nodeId("node-source").resources(List.of(
+                com.techmap.roadmap.entity.ResourceNode.builder().resourceId("resource-source").fileId("file-shared").build())).build();
+        RoadMap source = RoadMap.builder().ownerId("teacher-1").name("Source").nodes(List.of(fileNode)).edges(List.of()).build();
+        source.setId("source-retry");
+        RoadmapContext.setRoadmap(source);
+        when(published.getCurrent("source-retry")).thenReturn(RoadmapPublishedResponse.builder()
+                .roadmapId("source-retry").publishEventId("event").nodes(List.of()).edges(List.of()).build());
+        when(roadmaps.save(any(RoadMap.class))).thenAnswer(invocation -> {
+            RoadMap copy = invocation.getArgument(0); copy.setId("copy-retry"); return copy;
+        });
+        var request = new DuplicateRoadmapRequest("Retry copy", "PUBLISHED", "request-retry", null, null);
+
+        var first = service.duplicate("source-retry", request, "teacher-1");
+        com.techmap.roadmap.entity.RoadmapDuplicateRequest receipt =
+                org.mockito.Mockito.mockingDetails(mongo).getInvocations().stream()
+                        .filter(invocation -> invocation.getMethod().getName().equals("insert"))
+                        .map(invocation -> invocation.getArgument(0))
+                        .filter(com.techmap.roadmap.entity.RoadmapDuplicateRequest.class::isInstance)
+                        .map(com.techmap.roadmap.entity.RoadmapDuplicateRequest.class::cast).findFirst().orElseThrow();
+        doThrow(new org.springframework.dao.DuplicateKeyException("retry")).when(mongo)
+                .insert(any(com.techmap.roadmap.entity.RoadmapDuplicateRequest.class));
+        when(mongo.findById(receipt.getId(), com.techmap.roadmap.entity.RoadmapDuplicateRequest.class)).thenReturn(receipt);
+
+        var replay = service.duplicate("source-retry", request, "teacher-1");
+
+        assertThat(replay.getId()).isEqualTo(first.getId());
+        verify(roadmaps, times(1)).save(any(RoadMap.class));
+        verify(mongo, times(1)).insert(any(com.techmap.roadmap.entity.RoadmapDraft.class));
+    }
+
+    @Test
+    void rollsBackRoadmapAndStorageReferencesWhenDraftWriteFails() {
+        Node fileNode = Node.builder().nodeId("node-source").resources(List.of(
+                com.techmap.roadmap.entity.ResourceNode.builder().resourceId("resource-source").fileId("file-shared").build())).build();
+        RoadMap source = RoadMap.builder().ownerId("teacher-1").name("Source").nodes(List.of(fileNode)).edges(List.of()).build();
+        source.setId("source-failure");
+        RoadmapContext.setRoadmap(source);
+        when(published.getCurrent("source-failure")).thenReturn(RoadmapPublishedResponse.builder()
+                .roadmapId("source-failure").publishEventId("event").nodes(List.of(fileNode)).edges(List.of()).build());
+        when(roadmaps.save(any(RoadMap.class))).thenAnswer(invocation -> {
+            RoadMap copy = invocation.getArgument(0); copy.setId("copy-failure"); return copy;
+        });
+        doThrow(new IllegalStateException("draft write failed")).when(mongo)
+                .insert(any(com.techmap.roadmap.entity.RoadmapDraft.class));
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.duplicate("source-failure",
+                new DuplicateRoadmapRequest("Failure copy", "PUBLISHED", "request-failure", null, null), "teacher-1"))
+                .isInstanceOf(IllegalStateException.class);
+
+        verify(roadmaps).deleteById("copy-failure");
+        verify(mongo).remove(any(org.springframework.data.mongodb.core.query.Query.class),
+                eq(com.techmap.roadmap.entity.RoadmapDraft.class));
+        verify(mongo).remove(any(org.springframework.data.mongodb.core.query.Query.class),
+                eq(com.techmap.roadmap.entity.RoadmapDuplicateRequest.class));
+        verify(fileReferences).grant("source-failure", "copy-failure", "teacher-1", List.of("file-shared"));
+        verify(fileReferences).revoke("copy-failure", "teacher-1", List.of("file-shared"));
+    }
+
+    @Test
+    void compensatesStorageReferencesWhenGrantResponseFailsAfterPossiblePartialWrite() {
+        Node fileNode = Node.builder().nodeId("node-source").resources(List.of(
+                com.techmap.roadmap.entity.ResourceNode.builder().resourceId("resource-source").fileId("file-shared").build())).build();
+        RoadMap source = RoadMap.builder().ownerId("teacher-1").name("Source").nodes(List.of(fileNode)).edges(List.of()).build();
+        source.setId("source-grant-failure");
+        RoadmapContext.setRoadmap(source);
+        when(published.getCurrent("source-grant-failure")).thenReturn(RoadmapPublishedResponse.builder()
+                .roadmapId("source-grant-failure").publishEventId("event").nodes(List.of(fileNode)).edges(List.of()).build());
+        when(roadmaps.save(any(RoadMap.class))).thenAnswer(invocation -> {
+            RoadMap copy = invocation.getArgument(0); copy.setId("copy-grant-failure"); return copy;
+        });
+        doThrow(new IllegalStateException("storage response lost after write")).when(fileReferences)
+                .grant("source-grant-failure", "copy-grant-failure", "teacher-1", List.of("file-shared"));
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.duplicate("source-grant-failure",
+                new DuplicateRoadmapRequest("Failure copy", "PUBLISHED", "request-grant-failure", null, null), "teacher-1"))
+                .isInstanceOf(IllegalStateException.class);
+
+        verify(fileReferences).revoke("copy-grant-failure", "teacher-1", List.of("file-shared"));
+        verify(roadmaps).deleteById("copy-grant-failure");
+        verify(mongo).remove(any(org.springframework.data.mongodb.core.query.Query.class),
+                eq(com.techmap.roadmap.entity.RoadmapDuplicateRequest.class));
+    }
+
+    private com.techmap.roadmap.entity.RoadmapDraft insertedDraft() {
+        return org.mockito.Mockito.mockingDetails(mongo).getInvocations().stream()
+                .filter(invocation -> invocation.getMethod().getName().equals("insert"))
+                .map(invocation -> invocation.getArgument(0))
+                .filter(com.techmap.roadmap.entity.RoadmapDraft.class::isInstance)
+                .map(com.techmap.roadmap.entity.RoadmapDraft.class::cast).findFirst().orElseThrow();
     }
 }

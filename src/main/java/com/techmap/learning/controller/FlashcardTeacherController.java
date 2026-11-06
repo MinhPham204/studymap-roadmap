@@ -3,6 +3,7 @@ package com.techmap.learning.controller;
 import com.techmap.learning.dto.ApiResponse;
 import com.techmap.learning.dto.flashcard.FlashcardDtos;
 import com.techmap.learning.service.FlashcardService;
+import com.techmap.roadmap.config.aop.annotation.CheckRoadmapAccess;
 import com.techmap.shared.utils.AuthenticationUtil;
 import jakarta.validation.Valid;
 import lombok.AccessLevel;
@@ -48,6 +49,14 @@ public class FlashcardTeacherController {
   @GetMapping("/{setId}")
   public ApiResponse<FlashcardDtos.SetResponse> get(@PathVariable String setId) {
     return response("Flashcard set retrieved", flashcardService.getTeacherSet(setId, userId()));
+  }
+
+  @GetMapping("/{setId}/published")
+  @CheckRoadmapAccess(roadmapIdParam = "roadmapId")
+  public ApiResponse<FlashcardDtos.SetResponse> getPublishedForRoadmap(
+      @PathVariable String setId, @RequestParam String roadmapId) {
+    return response("Published flashcard set retrieved",
+        flashcardService.getPublishedSetForRoadmap(setId, roadmapId));
   }
 
   @PostMapping("/{setId}/duplicate")

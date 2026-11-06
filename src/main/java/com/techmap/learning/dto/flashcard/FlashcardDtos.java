@@ -18,7 +18,8 @@ import java.util.List;
 public final class FlashcardDtos {
   private FlashcardDtos() {}
 
-  public record DuplicateSetRequest(@jakarta.validation.constraints.NotBlank @jakarta.validation.constraints.Size(max = 200) String title) {}
+  public record DuplicateSetRequest(@jakarta.validation.constraints.NotBlank @jakarta.validation.constraints.Size(max = 200) String title,
+                                   @jakarta.validation.constraints.NotBlank @jakarta.validation.constraints.Size(max = 100) String requestId) {}
 
   @Data @Builder @NoArgsConstructor @AllArgsConstructor @FieldDefaults(level = AccessLevel.PRIVATE)
   public static class CreateSetRequest {

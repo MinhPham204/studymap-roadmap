@@ -212,36 +212,6 @@ public class RoadMapController {
                                 .build();
         }
 
-        @PostMapping("/{roadmapId}/resources")
-        @Operation(summary = "Add resource link to roadmap")
-        public ApiResponse<RoadmapResourceResponse> addResource(
-                        @PathVariable String roadmapId,
-                        @Valid @RequestBody AddRoadmapResourceRequest request) {
-                return ApiResponse.<RoadmapResourceResponse>builder()
-                                .result(roadmapService.addResource(roadmapId, request))
-                                .build();
-        }
-
-        @DeleteMapping("/{roadmapId}/resources/{resourceId}")
-        @Operation(summary = "Remove resource link from roadmap")
-        public ApiResponse<Void> removeResource(
-                        @PathVariable String roadmapId,
-                        @PathVariable String resourceId) {
-                roadmapService.removeResource(roadmapId, resourceId);
-                return ApiResponse.<Void>builder()
-                                .message("Resource removed successfully")
-                                .build();
-        }
-
-        @GetMapping("/{roadmapId}/resources")
-        @Operation(summary = "List resource links for roadmap")
-        public ApiResponse<List<RoadmapResourceResponse>> getResources(
-                        @PathVariable String roadmapId) {
-                return ApiResponse.<List<RoadmapResourceResponse>>builder()
-                                .result(roadmapService.getResources(roadmapId))
-                                .build();
-        }
-
         @Operation(summary = "Update image of roadmap")
         @PatchMapping("/image/{roadmapId}")
         public ApiResponse<UpdateImageResponse> updateImageOfRoadmap(
