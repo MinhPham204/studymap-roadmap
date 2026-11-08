@@ -5,7 +5,6 @@ import com.techmap.roadmap.config.aop.annotation.CheckRoadmapAccess;
 import com.techmap.roadmap.config.aop.annotation.RequireEditAccess;
 import com.techmap.roadmap.dto.request.roadmapnote.CreateRoadmapNoteRequest;
 import com.techmap.roadmap.dto.request.roadmapnote.UpdateRoadmapNoteRequest;
-import com.techmap.roadmap.dto.response.PageResponse;
 import com.techmap.roadmap.dto.response.roadmapnote.RoadmapNoteResponse;
 import com.techmap.roadmap.service.IRoadmapNoteService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -22,7 +21,6 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.bind.annotation.ResponseStatus;
 
@@ -55,18 +53,6 @@ public class RoadmapNoteController {
       @PathVariable String roadmapId) {
     return ApiResponse.<RoadmapNoteResponse>builder()
         .result(roadmapNoteService.getNoteByRoadmapAndUser(roadmapId))
-        .build();
-  }
-
-  @Operation(summary = "List all notes on roadmap", description = "Get all notes on a roadmap (owner/editor only)")
-  @GetMapping("/{roadmapId}/notes/all")
-  @CheckRoadmapAccess(roadmapIdParam = "roadmapId")
-  public ApiResponse<PageResponse<RoadmapNoteResponse>> getAllNotes(
-      @PathVariable String roadmapId,
-      @RequestParam(value = "page", required = false, defaultValue = "1") int page,
-      @RequestParam(value = "size", required = false, defaultValue = "10") int size) {
-    return ApiResponse.<PageResponse<RoadmapNoteResponse>>builder()
-        .result(roadmapNoteService.getAllNotesOnRoadmap(roadmapId, page, size))
         .build();
   }
 

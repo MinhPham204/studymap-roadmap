@@ -2,7 +2,6 @@ package com.techmap.roadmap.service;
 
 import com.techmap.roadmap.dto.request.roadmapnote.CreateRoadmapNoteRequest;
 import com.techmap.roadmap.dto.request.roadmapnote.UpdateRoadmapNoteRequest;
-import com.techmap.roadmap.dto.response.PageResponse;
 import com.techmap.roadmap.dto.response.roadmapnote.RoadmapNoteResponse;
 
 /**
@@ -31,19 +30,6 @@ public interface IRoadmapNoteService {
    * @throws RecordNotFoundException if the note or roadmap does not exist
    */
   RoadmapNoteResponse getNoteByRoadmapAndUser(String roadmapId);
-
-  /**
-   * Get all notes on a roadmap (owner/editor only).
-   * 
-   * @param roadmapId the roadmap ID
-   * @param page      the page number (1-indexed)
-   * @param size      the page size
-   * @return paginated notes
-   * @throws AccessDeniedException   if the user is not owner/editor of the
-   *                                 roadmap
-   * @throws RecordNotFoundException if the roadmap does not exist
-   */
-  PageResponse<RoadmapNoteResponse> getAllNotesOnRoadmap(String roadmapId, int page, int size);
 
   /**
    * Update the current user's note on a roadmap.

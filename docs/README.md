@@ -956,12 +956,9 @@ Each user has at most **one note per roadmap** (upsert semantics on create).
 
 ---
 
-### 7.3 Get All Notes on Roadmap (owner/editor only)
+### 7.3 (removed)
 
-- **URL:** `GET /api/roadmap/{roadmapId}/notes/all`
-- **Auth:** Required (owner or EDIT permission)
-
-**Query Parameters:** `page` (default 1), `size` (default 10)
+`GET /api/roadmap/{roadmapId}/notes/all` was removed on 06/11/2026. Notes are personal: the roadmap owner and editors must not read other users' notes. Each user reads only their own note (7.2).
 
 ---
 

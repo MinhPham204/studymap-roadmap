@@ -2,7 +2,6 @@ package com.techmap.roadmap.service.impl;
 
 import com.techmap.roadmap.dto.request.roadmapnote.CreateRoadmapNoteRequest;
 import com.techmap.roadmap.dto.request.roadmapnote.UpdateRoadmapNoteRequest;
-import com.techmap.roadmap.dto.response.PageResponse;
 import com.techmap.roadmap.dto.response.roadmapnote.RoadmapNoteResponse;
 import com.techmap.roadmap.entity.RoadMap;
 import com.techmap.roadmap.entity.RoadMapAccessPermission;
@@ -19,10 +18,6 @@ import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
 import lombok.experimental.FieldDefaults;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.data.domain.Page;
-import org.springframework.data.domain.PageRequest;
-import org.springframework.data.domain.Pageable;
-import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -75,32 +70,6 @@ public class RoadmapNoteService implements IRoadmapNoteService {
         .orElseThrow(() -> new AppException(ErrorCode.RESOURCE_NOT_FOUND));
 
     return roadmapNoteMapper.toRoadmapNoteResponse(note);
-  }
-
-  @Override
-  public PageResponse<RoadmapNoteResponse> getAllNotesOnRoadmap(String roadmapId, int page, int size) {
-    // Verify user has access to the roadmap
-    RoadMap roadmap = getAccessibleRoadmap(roadmapId);
-
-    String userId = AuthenticationUtil.getUserIdFromToken();
-
-    // Only owner or editors can view all notes
-    if (!isOwnerOrEditor(roadmap, userId)) {
-      throw new AppException(ErrorCode.FORBIDDEN);
-    }
-
-    Pageable pageable = PageRequest.of(page - 1, size, Sort.by(Sort.Direction.DESC, "createdDate"));
-    Page<RoadmapNote> notesPage = roadmapNoteRepository.findAllByRoadmapIdAndIsDeletedFalse(roadmapId, pageable);
-
-    return PageResponse.<RoadmapNoteResponse>builder()
-        .data(notesPage.getContent().stream()
-            .map(roadmapNoteMapper::toRoadmapNoteResponse)
-            .toList())
-        .currentPage(page)
-        .pageSize(size)
-        .totalPages(notesPage.getTotalPages())
-        .totalElements(notesPage.getTotalElements())
-        .build();
   }
 
   @Override
@@ -183,21 +152,5 @@ public class RoadmapNoteService implements IRoadmapNoteService {
     }
 
     return roadMap;
-  }
-
-  /**
-   * Helper: Check if user is owner or has edit permission
-   */
-  private boolean isOwnerOrEditor(RoadMap roadmap, String userId) {
-    // Check if owner
-    if (Objects.equals(roadmap.getOwnerId(), userId)) {
-      return true;
-    }
-
-    // Check if has EDIT permission
-    return roadmap.getPermissions() != null && roadmap.getPermissions().stream()
-        .filter(permission -> Objects.equals(permission.getUserId(), userId))
-        .map(RoadMapAccessPermission::getPermission)
-        .anyMatch(permission -> permission == ERoadMapPermission.EDIT || permission == ERoadMapPermission.OWNER);
   }
 }

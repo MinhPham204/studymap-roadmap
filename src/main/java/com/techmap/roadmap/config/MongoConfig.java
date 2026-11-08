@@ -12,6 +12,8 @@ import org.springframework.data.mongodb.repository.config.EnableMongoRepositorie
 @EnableMongoRepositories(basePackages = {
                 "com.techmap.roadmap.repository",
                 "com.techmap.learning.repository",
+                "com.techmap.learning.community",
+                "com.techmap.learning.mylearning",
                 "com.techmap.roadmap.outbox"
 })
 public class MongoConfig {

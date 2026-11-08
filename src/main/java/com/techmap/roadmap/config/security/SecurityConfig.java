@@ -6,6 +6,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.annotation.Order;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.oauth2.jwt.BadJwtException;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -65,7 +66,10 @@ public class SecurityConfig {
         httpSecurity
                 .cors(cors -> cors.configurationSource(corsConfigurationSource()))
                 .authorizeHttpRequests(request -> request
-                        .requestMatchers(PUBLIC_ENDPOINTS).permitAll().anyRequest().authenticated());
+                        .requestMatchers(PUBLIC_ENDPOINTS).permitAll()
+                        // Community is readable by guests; only GET is allowed, writes still need a token.
+                        .requestMatchers(HttpMethod.GET, "/learning/api/v1/community/**", "/api/v1/community/**").permitAll()
+                        .anyRequest().authenticated());
 
         // Config oauth2 — gateway relays Authorization header, no cookie resolver
         // needed
