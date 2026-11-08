@@ -35,7 +35,7 @@ class PaymentRestClientTest {
     void setUp() {
         RestTemplate restTemplate = new RestTemplate();
         server = MockRestServiceServer.bindTo(restTemplate).build();
-        client = new PaymentRestClient(restTemplate);
+        client = new PaymentRestClient(restTemplate, "test-internal-key");
         Jwt jwt = Jwt.withTokenValue("test-token").header("alg", "none").subject("teacher").build();
         SecurityContextHolder.getContext().setAuthentication(new JwtAuthenticationToken(jwt, List.of()));
     }
@@ -47,11 +47,11 @@ class PaymentRestClientTest {
     }
 
     @Test
-    void readsEffectivePlanLimitsAndForwardsBearerToken() {
-        server.expect(requestTo("/api/v1/subscriptions/current/plan-limits"))
+    void readsEffectivePlanLimitsUsingInternalUserLookup() {
+        server.expect(requestTo("/api/v1/internal/subscriptions/plan-limits-for-user?userId=teacher"))
                 .andExpect(method(HttpMethod.GET))
-                .andExpect(header("Authorization", "Bearer test-token"))
-                .andRespond(withSuccess("{\"code\":1000,\"result\":{\"planType\":\"PRO\","
+                .andExpect(header("X-Internal-Api-Key", "test-internal-key"))
+                .andRespond(withSuccess("{\"code\":1000,\"data\":{\"planType\":\"PRO\","
                         + "\"maxRoadmaps\":5,\"storageGb\":20}}", MediaType.APPLICATION_JSON));
 
         assertThat(client.getPlanLimits()).isEqualTo(new PlanLimitsResponse(5, 20));
@@ -59,8 +59,8 @@ class PaymentRestClientTest {
 
     @Test
     void acceptsUnlimitedRoadmapsWithoutConvertingTheLimitToZero() {
-        server.expect(requestTo("/api/v1/subscriptions/current/plan-limits"))
-                .andRespond(withSuccess("{\"code\":1000,\"result\":{\"maxRoadmaps\":-1,"
+        server.expect(requestTo("/api/v1/internal/subscriptions/plan-limits-for-user?userId=teacher"))
+                .andRespond(withSuccess("{\"code\":1000,\"data\":{\"maxRoadmaps\":-1,"
                         + "\"storageGb\":100}}", MediaType.APPLICATION_JSON));
 
         assertThat(client.getPlanLimits()).isEqualTo(new PlanLimitsResponse(-1, 100));
@@ -70,14 +70,14 @@ class PaymentRestClientTest {
     void invalidSchemasAndLimitsFailClosed() {
         for (String json : List.of(
                 "{}",
-                "{\"code\":9999,\"result\":{\"maxRoadmaps\":5,\"storageGb\":20}}",
-                "{\"code\":1000,\"result\":{}}",
-                "{\"code\":1000,\"result\":{\"maxRoadmaps\":-2,\"storageGb\":20}}",
-                "{\"code\":1000,\"result\":{\"maxRoadmaps\":-1.5,\"storageGb\":20}}",
-                "{\"code\":1000,\"result\":{\"maxRoadmaps\":5,\"storageGb\":-1}}",
-                "{\"code\":1000,\"result\":{\"maxRoadmaps\":\"5\",\"storageGb\":20}}")) {
+                "{\"code\":9999,\"data\":{\"maxRoadmaps\":5,\"storageGb\":20}}",
+                "{\"code\":1000,\"data\":{}}",
+                "{\"code\":1000,\"data\":{\"maxRoadmaps\":-2,\"storageGb\":20}}",
+                "{\"code\":1000,\"data\":{\"maxRoadmaps\":-1.5,\"storageGb\":20}}",
+                "{\"code\":1000,\"data\":{\"maxRoadmaps\":5,\"storageGb\":-1}}",
+                "{\"code\":1000,\"data\":{\"maxRoadmaps\":\"5\",\"storageGb\":20}}")) {
             server.reset();
-            server.expect(requestTo("/api/v1/subscriptions/current/plan-limits"))
+            server.expect(requestTo("/api/v1/internal/subscriptions/plan-limits-for-user?userId=teacher"))
                     .andRespond(withSuccess(json, MediaType.APPLICATION_JSON));
             assertUnavailable();
             server.verify();
@@ -86,17 +86,17 @@ class PaymentRestClientTest {
 
     @Test
     void upstreamErrorsDoNotLeakDetailsOrGrantUnlimitedAccess() {
-        server.expect(requestTo("/api/v1/subscriptions/current/plan-limits"))
+        server.expect(requestTo("/api/v1/internal/subscriptions/plan-limits-for-user?userId=teacher"))
                 .andRespond(withServerError().body("private detail"));
         assertUnavailable();
 
         server.reset();
-        server.expect(requestTo("/api/v1/subscriptions/current/plan-limits"))
+        server.expect(requestTo("/api/v1/internal/subscriptions/plan-limits-for-user?userId=teacher"))
                 .andRespond(withNoContent());
         assertUnavailable();
 
         server.reset();
-        server.expect(requestTo("/api/v1/subscriptions/current/plan-limits"))
+        server.expect(requestTo("/api/v1/internal/subscriptions/plan-limits-for-user?userId=teacher"))
                 .andRespond(withException(new SocketTimeoutException("timeout")));
         assertUnavailable();
     }

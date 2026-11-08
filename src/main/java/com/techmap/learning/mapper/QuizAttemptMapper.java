@@ -319,6 +319,7 @@ public class QuizAttemptMapper {
     return OptionAttemptResponse.builder()
         .id(option.getId())
         .optionText(option.getOptionText())
+        .imageUrl(option.getImageUrl())
         .orderIndex(option.getOrderIndex())
         .build();
   }

@@ -10,4 +10,12 @@ public interface RoadmapCategoryRepository extends BaseRepository<RoadmapCategor
     Optional<RoadmapCategory> findByIdAndIsDeletedFalse(String roadmapCategoryId);
 
     List<RoadmapCategory> findAllByIsDeletedFalseAndNameContainingIgnoreCase(String categoryName);
+
+    List<RoadmapCategory> findAllByIsDeletedFalseAndGroupId(String groupId);
+
+    long countByIsDeletedFalseAndGroupId(String groupId);
+
+    List<RoadmapCategory> findAllByIsDeletedFalseAndGroupIdIsNull();
+
+    long countByIsDeletedFalseAndGroupIdIsNull();
 }

@@ -17,4 +17,5 @@ public class RoadmapCategory extends BaseDocument {
     @Indexed(unique = true)
     String name;
     String description;
+    String groupId;
 }

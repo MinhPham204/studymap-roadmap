@@ -109,6 +109,22 @@ public class QuizServiceImpl implements QuizService {
 
   @Override
   @Transactional
+  public QuizDetailResponse createDraftQuiz(CreateQuizRequest request, String teacherId) {
+    if (request == null || !StringUtils.hasText(request.getTitle()) || request.getTitle().trim().length() > 255
+        || (request.getDescription() != null && request.getDescription().length() > 2000)) {
+      throw new AppException(ErrorCode.METHOD_ARGUMENT_NOT_VALID);
+    }
+    Quiz quiz = Quiz.builder().title(request.getTitle().trim())
+        .description(StringUtils.hasText(request.getDescription()) ? request.getDescription().trim() : null)
+        .teacherId(teacherId).roadmapId(null).nodeId(null).visible(false).libraryListed(false)
+        .durationMinutes(request.getDurationMinutes() == null ? 20 : request.getDurationMinutes())
+        .maxAttempts(request.getMaxAttempts() == null ? 1 : request.getMaxAttempts())
+        .startDate(request.getStartDate()).endDate(request.getEndDate()).questions(new ArrayList<>()).build();
+    return quizMapper.toDetailResponse(quizRepository.save(quiz));
+  }
+
+  @Override
+  @Transactional
   public QuizDetailResponse duplicateQuiz(String quizId, DuplicateContentRequest request, String teacherId) {
     Quiz source = findQuizByIdAndNotDeleted(quizId);
     validateOwnership(source, teacherId);
@@ -129,7 +145,7 @@ public class QuizServiceImpl implements QuizService {
         if (question.getOptions() != null) question.getOptions().stream()
             .filter(option -> !Boolean.TRUE.equals(option.getDeleted()))
             .forEach(option -> questionCopy.addOption(Option.builder().optionText(option.getOptionText())
-                .isCorrect(option.getIsCorrect()).orderIndex(option.getOrderIndex()).build()));
+                .imageUrl(option.getImageUrl()).isCorrect(option.getIsCorrect()).orderIndex(option.getOrderIndex()).build()));
         copy.addQuestion(questionCopy);
       });
     }

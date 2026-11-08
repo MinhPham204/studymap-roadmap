@@ -51,8 +51,8 @@ public class RoadmapActivityCreationService {
         switch (request.assetType()) {
             case QUIZ -> {
                 CreateQuizRequest input = request.quiz();
-                var created = quizzes.createQuiz(new CreateQuizRequest(input.getTitle(), input.getDescription(),
-                        roadmapId, null, false, input.getStartDate(), input.getEndDate(),
+                var created = quizzes.createDraftQuiz(new CreateQuizRequest(input.getTitle(), input.getDescription(),
+                        null, null, false, input.getStartDate(), input.getEndDate(),
                         input.getDurationMinutes(), input.getMaxAttempts()), actorId);
                 questions.batchCreateQuestions(created.getId(), new BatchCreateQuestionsRequest(request.initialQuestions()), actorId);
                 assetId = created.getId();
@@ -89,6 +89,38 @@ public class RoadmapActivityCreationService {
         return new CreatedRoadmapActivityResponse(request.assetType().name(), assetId, title, createdAt, draft);
     }
 
+    @Transactional(transactionManager = "mongoTransactionManager")
+    public CreatedRoadmapActivityResponse createAndReplaceDraftQuiz(String roadmapId, String logicalActivityId,
+            com.techmap.roadmap.dto.request.roadmap.CreateAndReplaceDraftQuizRequest request, String actorId) {
+        if (request == null || logicalActivityId == null || logicalActivityId.isBlank()
+                || request.quiz() == null || request.questions() == null || request.questions().isEmpty()) {
+            throw new AppException(ErrorCode.METHOD_ARGUMENT_NOT_VALID);
+        }
+        String requestKey = UUID.nameUUIDFromBytes((roadmapId + ":" + actorId + ":replace:" + logicalActivityId + ":" + request.requestId())
+                .getBytes(StandardCharsets.UTF_8)).toString();
+        String fingerprint = fingerprint(request);
+        RoadmapDraftActivityCreation previous = mongo.findById(requestKey, RoadmapDraftActivityCreation.class);
+        if (previous != null) {
+            if (!previous.getFingerprint().equals(fingerprint)) throw new AppException(ErrorCode.DRAFT_PUBLISHED_CONFLICT);
+            return new CreatedRoadmapActivityResponse(previous.getAssetType(), previous.getAssetId(), previous.getTitle(),
+                    previous.getCreatedAt() == null ? null : previous.getCreatedAt().toString(), drafts.getOrInitialize(roadmapId));
+        }
+
+        CreateQuizRequest input = request.quiz();
+        var created = quizzes.createDraftQuiz(new CreateQuizRequest(input.getTitle(), input.getDescription(),
+                null, null, false, input.getStartDate(), input.getEndDate(), input.getDurationMinutes(), input.getMaxAttempts()), actorId);
+        questions.batchCreateQuestions(created.getId(), new BatchCreateQuestionsRequest(request.questions()), actorId);
+        var draft = drafts.replaceActivity(roadmapId, logicalActivityId,
+                new com.techmap.roadmap.dto.request.roadmap.ReplaceDraftActivityRequest(request.expectedAssetId(),
+                        RoadmapActivityAttachment.AssetType.QUIZ, created.getId(), request.expectedCheckpointId(),
+                        request.expectedCheckpointSequence(), request.expectedNodeId()), actorId);
+        String createdAt = created.getCreatedAt() == null ? null : created.getCreatedAt().toString();
+        mongo.insert(RoadmapDraftActivityCreation.builder().id(requestKey).roadmapId(roadmapId).actorId(actorId)
+                .requestId(request.requestId()).fingerprint(fingerprint).assetType("QUIZ")
+                .assetId(created.getId()).title(created.getTitle()).createdAt(Instant.now()).build());
+        return new CreatedRoadmapActivityResponse("QUIZ", created.getId(), created.getTitle(), createdAt, draft);
+    }
+
     private CreatedRoadmapActivityResponse replay(RoadmapDraftActivityCreation previous, String fingerprint, String roadmapId) {
         if (!previous.getFingerprint().equals(fingerprint)) throw new AppException(ErrorCode.DRAFT_PUBLISHED_CONFLICT);
         return new CreatedRoadmapActivityResponse(previous.getAssetType(), previous.getAssetId(), previous.getTitle(),
@@ -96,6 +128,15 @@ public class RoadmapActivityCreationService {
     }
 
     private String fingerprint(CreateAndAttachRoadmapActivityRequest request) {
+        try {
+            byte[] bytes = MessageDigest.getInstance("SHA-256").digest(objectMapper.writeValueAsBytes(request));
+            return HexFormat.of().formatHex(bytes);
+        } catch (Exception error) {
+            throw new AppException(ErrorCode.METHOD_ARGUMENT_NOT_VALID);
+        }
+    }
+
+    private String fingerprint(Object request) {
         try {
             byte[] bytes = MessageDigest.getInstance("SHA-256").digest(objectMapper.writeValueAsBytes(request));
             return HexFormat.of().formatHex(bytes);

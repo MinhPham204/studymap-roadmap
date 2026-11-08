@@ -122,6 +122,32 @@ public class FlashcardService {
     return toSetResponse(setRepository.save(set), null);
   }
 
+  @Transactional(transactionManager = "mongoTransactionManager")
+  public FlashcardDtos.SetResponse createLibrarySetWithInitialCards(String title, String description,
+      List<FlashcardDtos.CardRequest> initialCards, String teacherId) {
+    if (!StringUtils.hasText(title) || title.trim().length() > 255
+        || (description != null && description.length() > 2000)
+        || initialCards == null || initialCards.isEmpty()
+        || initialCards.stream().anyMatch(card -> card == null || !StringUtils.hasText(card.getFrontContent())
+            || !StringUtils.hasText(card.getBackContent()))) {
+      throw new AppException(ErrorCode.METHOD_ARGUMENT_NOT_VALID);
+    }
+    List<FlashcardSet.Card> cards = new ArrayList<>();
+    for (int index = 0; index < initialCards.size(); index++) {
+      var card = initialCards.get(index);
+      if (card.getFrontContent().trim().length() > 4000 || card.getBackContent().trim().length() > 4000
+          || (card.getHint() != null && card.getHint().length() > 1000)) {
+        throw new AppException(ErrorCode.METHOD_ARGUMENT_NOT_VALID);
+      }
+      cards.add(FlashcardSet.Card.builder().id(UUID.randomUUID().toString())
+          .frontContent(card.getFrontContent().trim()).backContent(card.getBackContent().trim())
+          .hint(trimToNull(card.getHint())).orderIndex(index).build());
+    }
+    FlashcardSet set = FlashcardSet.builder().title(title.trim()).description(trimToNull(description))
+        .teacherId(teacherId).libraryListed(true).visible(false).cards(cards).build();
+    return toSetResponse(setRepository.save(set), null);
+  }
+
   @Transactional(readOnly = true)
   public List<FlashcardDtos.SetResponse> getTeacherSets(String teacherId, String roadmapId) {
     List<FlashcardSet> sets = StringUtils.hasText(roadmapId)

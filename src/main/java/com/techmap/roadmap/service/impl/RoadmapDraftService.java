@@ -115,15 +115,23 @@ public class RoadmapDraftService {
         if (current.getAssetType() != request.assetType() || !Objects.equals(current.getAssetId(), request.expectedAssetId())) {
             throw new AppException(com.techmap.shared.exception.ErrorCode.DRAFT_PUBLISHED_CONFLICT);
         }
+        if (request.expectedNodeId() != null && (current.getScope() != RoadmapActivityAttachment.Scope.NODE
+                || !Objects.equals(current.getNodeId(), request.expectedNodeId()))) {
+            throw new AppException(com.techmap.shared.exception.ErrorCode.DRAFT_PUBLISHED_CONFLICT);
+        }
+        assertOwnedAsset(current.getAssetType(), current.getAssetId(), actorId);
         assertOwnedAsset(request.assetType(), request.newAssetId(), actorId);
         RoadmapActivityAttachment replacement = RoadmapActivityAttachment.builder()
                 .logicalActivityId(current.getLogicalActivityId()).scope(current.getScope()).nodeId(current.getNodeId())
                 .assetType(current.getAssetType()).assetId(request.newAssetId()).position(current.getPosition()).build();
+        var attachmentMatch = org.springframework.data.mongodb.core.query.Criteria.where("logicalActivityId").is(logicalActivityId)
+                .and("assetId").is(request.expectedAssetId()).and("assetType").is(request.assetType());
+        if (request.expectedNodeId() != null) attachmentMatch.and("scope").is(RoadmapActivityAttachment.Scope.NODE)
+                .and("nodeId").is(request.expectedNodeId());
         Query query = Query.query(org.springframework.data.mongodb.core.query.Criteria.where("_id").is(roadmapId)
                 .and("checkpointId").is(draft.getCheckpointId())
-                .and("attachments.logicalActivityId").is(logicalActivityId)
-                .and("attachments.assetId").is(request.expectedAssetId())
-                .and("attachments.assetType").is(request.assetType()));
+                .and("checkpointSequence").is(request.expectedCheckpointSequence())
+                .and("attachments").elemMatch(attachmentMatch));
         var result = mongoTemplate.updateFirst(query,
                 new Update().set("attachments.$", replacement).set("updatedAt", Instant.now()), RoadmapDraft.class);
         if (result.getModifiedCount() == 0) throw new AppException(com.techmap.shared.exception.ErrorCode.DRAFT_PUBLISHED_CONFLICT);

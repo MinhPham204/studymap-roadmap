@@ -4,9 +4,11 @@ import com.techmap.learning.dto.request.BatchCreateQuestionsRequest;
 import com.techmap.learning.dto.request.CreateOptionRequest;
 import com.techmap.learning.dto.request.CreateQuestionRequest;
 import com.techmap.learning.dto.request.ReorderQuestionsRequest;
+import com.techmap.learning.dto.request.SaveQuizContentRequest;
 import com.techmap.learning.dto.request.UpdateQuestionRequest;
 import com.techmap.learning.dto.response.OptionResponse;
 import com.techmap.learning.dto.response.QuestionResponse;
+import com.techmap.learning.dto.response.QuizContentResponse;
 import com.techmap.learning.entity.Option;
 import com.techmap.learning.entity.Question;
 import com.techmap.learning.entity.Quiz;
@@ -16,6 +18,8 @@ import com.techmap.learning.exception.ErrorCode;
 import com.techmap.learning.repository.QuestionRepository;
 import com.techmap.learning.repository.QuizRepository;
 import com.techmap.learning.service.QuestionService;
+import com.techmap.learning.service.RoadmapAssetMutationGuard;
+import com.techmap.roadmap.entity.RoadmapActivityAttachment;
 import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
 import lombok.experimental.FieldDefaults;
@@ -27,8 +31,10 @@ import org.bson.types.ObjectId;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 @Service
@@ -39,6 +45,8 @@ public class QuestionServiceImpl implements QuestionService {
 
   QuizRepository quizRepository;
   QuestionRepository questionRepository;
+  RoadmapAssetMutationGuard assetMutationGuard;
+  com.techmap.learning.mapper.QuizMapper quizMapper;
 
   @Override
   @Transactional
@@ -46,6 +54,7 @@ public class QuestionServiceImpl implements QuestionService {
     log.info("Creating question for quiz: {} by teacher: {}", quizId, teacherId);
 
     Quiz quiz = findQuizAndValidate(quizId, teacherId);
+    requireMutable(quizId);
 
     // Validate question type-specific rules
     validateQuestionTypeRules(request.getQuestionType(), request.getOptions(), request.getCorrectAnswer());
@@ -74,6 +83,7 @@ public class QuestionServiceImpl implements QuestionService {
         CreateOptionRequest optReq = request.getOptions().get(i);
         Option option = Option.builder()
             .optionText(optReq.getOptionText())
+            .imageUrl(optReq.getImageUrl())
             .isCorrect(optReq.getIsCorrect())
             .orderIndex(optReq.getOrderIndex() != null ? optReq.getOrderIndex() : i + 1)
             .build();
@@ -125,6 +135,7 @@ public class QuestionServiceImpl implements QuestionService {
     log.info("Updating question: {} in quiz: {} by teacher: {}", questionId, quizId, teacherId);
 
     Quiz quiz = findQuizAndValidate(quizId, teacherId);
+    requireMutable(quizId);
 
     Question question = questionRepository.findByIdAndQuizIdAndDeletedFalse(questionId, quizId)
         .orElseThrow(() -> new AppException(ErrorCode.QUESTION_NOT_FOUND));
@@ -176,6 +187,7 @@ public class QuestionServiceImpl implements QuestionService {
         CreateOptionRequest optReq = request.getOptions().get(i);
         Option option = Option.builder()
             .optionText(optReq.getOptionText())
+            .imageUrl(optReq.getImageUrl())
             .isCorrect(optReq.getIsCorrect())
             .orderIndex(optReq.getOrderIndex() != null ? optReq.getOrderIndex() : i + 1)
             .build();
@@ -200,6 +212,7 @@ public class QuestionServiceImpl implements QuestionService {
     log.info("Deleting question: {} from quiz: {} by teacher: {}", questionId, quizId, teacherId);
 
     findQuizAndValidate(quizId, teacherId);
+    requireMutable(quizId);
 
     Question question = questionRepository.findByIdAndQuizIdAndDeletedFalse(questionId, quizId)
         .orElseThrow(() -> new AppException(ErrorCode.QUESTION_NOT_FOUND));
@@ -220,6 +233,7 @@ public class QuestionServiceImpl implements QuestionService {
     log.info("Reordering questions in quiz: {} by teacher: {}", quizId, teacherId);
 
     findQuizAndValidate(quizId, teacherId);
+    requireMutable(quizId);
 
     List<String> questionIds = request.getQuestionIds();
     List<Question> questions = questionRepository.findAllByIdInAndDeletedFalse(questionIds);
@@ -266,6 +280,7 @@ public class QuestionServiceImpl implements QuestionService {
         teacherId);
 
     Quiz quiz = findQuizAndValidate(quizId, teacherId);
+    requireMutable(quizId);
 
     // Validate all questions before creating any
     for (int i = 0; i < request.getQuestions().size(); i++) {
@@ -303,6 +318,7 @@ public class QuestionServiceImpl implements QuestionService {
           CreateOptionRequest optReq = qReq.getOptions().get(i);
           Option option = Option.builder()
               .optionText(optReq.getOptionText())
+              .imageUrl(optReq.getImageUrl())
               .isCorrect(optReq.getIsCorrect())
               .orderIndex(optReq.getOrderIndex() != null ? optReq.getOrderIndex() : i + 1)
               .build();
@@ -324,6 +340,96 @@ public class QuestionServiceImpl implements QuestionService {
   }
 
   // ==================== Helper Methods ====================
+
+  @Override
+  @Transactional(transactionManager = "mongoTransactionManager")
+  public QuizContentResponse saveQuizContent(String quizId, SaveQuizContentRequest request, String teacherId) {
+    Quiz quiz = findQuizAndValidate(quizId, teacherId);
+    requireMutable(quizId);
+    if (quiz.getKnowledgeCheckPublicationId() != null) throw new AppException(ErrorCode.QUIZ_NOT_DRAFT);
+
+    List<Question> existing = questionRepository.findByQuizIdAndDeletedFalse(quizId);
+    Map<String, Question> existingById = existing.stream().collect(Collectors.toMap(Question::getId, q -> q));
+    List<Question> nextQuestions = new ArrayList<>();
+    List<SaveQuizContentRequest.QuestionContent> requested = request.getQuestions() == null ? List.of() : request.getQuestions();
+    Set<String> requestedQuestionIds = new HashSet<>();
+    for (int index = 0; index < requested.size(); index++) {
+      var item = requested.get(index);
+      if (item.getId() != null && !requestedQuestionIds.add(item.getId()))
+        throw new AppException(ErrorCode.INVALID_REQUEST);
+      validateQuestionTypeRules(item.getQuestionType(), toCreateOptionContentRequests(item.getOptions()), item.getCorrectAnswer());
+      Question question = item.getId() == null ? new Question() : existingById.get(item.getId());
+      if (question == null) throw new AppException(ErrorCode.QUESTION_NOT_FOUND);
+      question.setQuiz(quiz);
+      question.setQuestionText(item.getQuestionText());
+      question.setQuestionType(item.getQuestionType());
+      question.setPoints(item.getPoints() == null ? 1 : item.getPoints());
+      question.setOrderIndex(index + 1);
+      question.setCodeSnippet(item.getCodeSnippet());
+      question.setImageUrl(item.getImageUrl());
+      question.setExplanation(item.getExplanation());
+      question.setCorrectAnswer(item.getCorrectAnswer());
+
+      Map<String, Option> priorOptions = question.getOptions() == null ? Map.of() : question.getOptions().stream()
+          .filter(option -> !Boolean.TRUE.equals(option.getDeleted()))
+          .filter(option -> option.getId() != null)
+          .collect(Collectors.toMap(Option::getId, option -> option, (left, right) -> left));
+      List<Option> options = new ArrayList<>();
+      List<SaveQuizContentRequest.OptionContent> requestedOptions = item.getOptions() == null ? List.of() : item.getOptions();
+      Set<String> requestedOptionIds = new HashSet<>();
+      for (int optionIndex = 0; optionIndex < requestedOptions.size(); optionIndex++) {
+        var optionItem = requestedOptions.get(optionIndex);
+        if (optionItem.getId() != null && !requestedOptionIds.add(optionItem.getId()))
+          throw new AppException(ErrorCode.INVALID_REQUEST);
+        Option option = optionItem.getId() == null ? new Option() : priorOptions.get(optionItem.getId());
+        if (option == null) throw new AppException(ErrorCode.INVALID_REQUEST);
+        if (option.getId() == null) option.setId(new ObjectId().toHexString());
+        option.setOptionText(optionItem.getOptionText());
+        option.setImageUrl(optionItem.getImageUrl());
+        option.setIsCorrect(optionItem.getIsCorrect());
+        option.setOrderIndex(optionIndex);
+        option.setQuestion(question);
+        options.add(option);
+      }
+      question.setOptions(options);
+      if (question.getId() == null) question.setId(new ObjectId().toHexString());
+      nextQuestions.add(question);
+    }
+
+    List<Question> removed = existing.stream().filter(question -> nextQuestions.stream()
+        .noneMatch(next -> next.getId().equals(question.getId()))).toList();
+    removed.forEach(question -> {
+      question.setDeleted(true);
+      question.setDeletedAt(LocalDateTime.now());
+      question.setDeletedBy(teacherId);
+    });
+
+    quiz.setTitle(request.getTitle().trim());
+    quiz.setDescription(request.getDescription() == null || request.getDescription().isBlank() ? null : request.getDescription().trim());
+    quiz.setDurationMinutes(request.getDurationMinutes());
+    quiz.setMaxAttempts(request.getMaxAttempts());
+    quiz.setStartDate(request.getStartDate());
+    quiz.setEndDate(request.getEndDate());
+    quiz.setQuestions(nextQuestions);
+    Quiz savedQuiz = quizRepository.save(quiz);
+    questionRepository.saveAll(nextQuestions);
+    if (!removed.isEmpty()) questionRepository.saveAll(removed);
+    return QuizContentResponse.builder()
+        .quiz(quizMapper.toDetailResponse(savedQuiz))
+        .questions(nextQuestions.stream().map(this::toQuestionResponse).toList())
+        .build();
+  }
+
+  private List<CreateOptionRequest> toCreateOptionContentRequests(List<SaveQuizContentRequest.OptionContent> options) {
+    if (options == null) return List.of();
+    return options.stream().map(option -> CreateOptionRequest.builder()
+        .optionText(option.getOptionText()).imageUrl(option.getImageUrl()).isCorrect(option.getIsCorrect()).orderIndex(option.getOrderIndex()).build()).toList();
+  }
+
+  private void requireMutable(String quizId) {
+    if (!assetMutationGuard.isMutable(RoadmapActivityAttachment.AssetType.QUIZ, quizId))
+      throw new AppException(ErrorCode.LEARNING_ASSET_IMMUTABLE);
+  }
 
   /**
    * Find quiz by ID, validate ownership and DRAFT status.
@@ -445,6 +551,7 @@ public class QuestionServiceImpl implements QuestionService {
         .filter(o -> !Boolean.TRUE.equals(o.getDeleted()))
         .map(o -> CreateOptionRequest.builder()
             .optionText(o.getOptionText())
+            .imageUrl(o.getImageUrl())
             .isCorrect(o.getIsCorrect())
             .orderIndex(o.getOrderIndex())
             .build())
@@ -460,6 +567,7 @@ public class QuestionServiceImpl implements QuestionService {
         .map(o -> OptionResponse.builder()
             .id(o.getId())
             .optionText(o.getOptionText())
+            .imageUrl(o.getImageUrl())
             .isCorrect(o.getIsCorrect())
             .orderIndex(o.getOrderIndex())
             .build())
