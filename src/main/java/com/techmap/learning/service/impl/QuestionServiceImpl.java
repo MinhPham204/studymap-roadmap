@@ -16,6 +16,8 @@ import com.techmap.learning.exception.ErrorCode;
 import com.techmap.learning.repository.QuestionRepository;
 import com.techmap.learning.repository.QuizRepository;
 import com.techmap.learning.service.QuestionService;
+import com.techmap.learning.service.RoadmapAssetMutationGuard;
+import com.techmap.roadmap.entity.RoadmapActivityAttachment;
 import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
 import lombok.experimental.FieldDefaults;
@@ -39,6 +41,7 @@ public class QuestionServiceImpl implements QuestionService {
 
   QuizRepository quizRepository;
   QuestionRepository questionRepository;
+  RoadmapAssetMutationGuard assetMutationGuard;
 
   @Override
   @Transactional
@@ -326,7 +329,8 @@ public class QuestionServiceImpl implements QuestionService {
   // ==================== Helper Methods ====================
 
   /**
-   * Find quiz by ID, validate ownership and DRAFT status.
+   * Find quiz by ID for a write, validating ownership, DRAFT status and that the quiz is not immutable
+   * (attached to Published content or an active class placement). Every question write path uses this helper.
    */
   private Quiz findQuizAndValidate(String quizId, String teacherId) {
     Quiz quiz = quizRepository.findByIdAndNotDeleted(quizId)
@@ -334,6 +338,9 @@ public class QuestionServiceImpl implements QuestionService {
 
     validateOwnership(quiz, teacherId);
     validateDraftStatus(quiz);
+    if (!assetMutationGuard.isMutable(RoadmapActivityAttachment.AssetType.QUIZ, quizId)) {
+      throw new AppException(ErrorCode.LEARNING_ASSET_IMMUTABLE);
+    }
 
     return quiz;
   }

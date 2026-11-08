@@ -80,8 +80,37 @@ class QuizServiceImplTest {
   @Mock
   private RoadmapAssetMutationGuard assetMutationGuard;
 
+  @Mock
+  private com.techmap.learning.repository.QuestionRepository questionRepository;
+
   @InjectMocks
   private QuizServiceImpl quizService;
+
+  /** Quiz-level writes of a quiz attached to Published or a class placement must be refused untouched. */
+  @Test
+  void immutableQuizRejectsUpdateDeleteAndVisibilityChange() {
+    Quiz quiz = Quiz.builder().teacherId("teacher-1").title("In class").roadmapId("roadmap-1").visible(false).build();
+    quiz.setId("quiz-locked");
+    when(quizRepository.findById("quiz-locked")).thenReturn(Optional.of(quiz));
+    when(quizRepository.findByIdAndNotDeleted("quiz-locked")).thenReturn(Optional.of(quiz));
+    when(assetMutationGuard.isMutable(com.techmap.roadmap.entity.RoadmapActivityAttachment.AssetType.QUIZ, "quiz-locked"))
+        .thenReturn(false);
+    java.util.Map<String, org.junit.jupiter.api.function.Executable> writes = new java.util.LinkedHashMap<>();
+    writes.put("updateQuiz", () -> quizService.updateQuiz("quiz-locked",
+        com.techmap.learning.dto.request.UpdateQuizRequest.builder().title("Changed").build(), "teacher-1"));
+    writes.put("deleteQuiz", () -> quizService.deleteQuiz("quiz-locked", "teacher-1"));
+    writes.put("toggleVisibility", () -> quizService.toggleVisibility("quiz-locked", true, "teacher-1"));
+
+    writes.forEach((name, write) -> assertThatThrownBy(write::execute)
+        .as(name)
+        .isInstanceOfSatisfying(com.techmap.learning.exception.AppException.class,
+            e -> assertThat(e.getErrorCode())
+                .isEqualTo(com.techmap.learning.exception.ErrorCode.LEARNING_ASSET_IMMUTABLE)));
+
+    verify(quizRepository, never()).save(any(Quiz.class));
+    assertThat(quiz.getTitle()).isEqualTo("In class");
+    assertThat(quiz.getDeleted()).isNotEqualTo(true);
+  }
 
   @Test
   void createQuiz_enrichesRoadmapNameUsingLocalRoadmapLookup() {
@@ -230,6 +259,7 @@ class QuizServiceImplTest {
 
   @Test
   void duplicateQuizCreatesIndependentQuestionsAndOptionsWithoutRoadmapPlacement() {
+    // Older quiz: the question exists only in the embedded list (no Question record) -> embedded list is the fallback source.
     Question question = Question.builder().questionText("Question").orderIndex(0).options(List.of(
         Option.builder().optionText("Correct").isCorrect(true).orderIndex(0).build())).build();
     question.setId("old-question");
@@ -238,25 +268,110 @@ class QuizServiceImplTest {
         .nodeId("node-1").visible(true).questions(List.of(question)).build();
     source.setId("quiz-source");
     when(quizRepository.findByIdAndNotDeleted("quiz-source")).thenReturn(Optional.of(source));
-    when(quizRepository.save(any(Quiz.class))).thenAnswer(invocation -> invocation.getArgument(0));
+    when(quizRepository.save(any(Quiz.class))).thenAnswer(invocation -> {
+      Quiz saved = invocation.getArgument(0);
+      if (saved.getId() == null) saved.setId("quiz-copy");
+      return saved;
+    });
+    when(questionRepository.save(any(Question.class))).thenAnswer(invocation -> {
+      Question saved = invocation.getArgument(0);
+      if (saved.getId() == null) saved.setId("copy-question");
+      return saved;
+    });
     when(quizMapper.toDetailResponse(any(Quiz.class))).thenReturn(QuizDetailResponse.builder().title("Copied").build());
 
     QuizDetailResponse result = quizService.duplicateQuiz("quiz-source",
         new com.techmap.learning.dto.request.DuplicateContentRequest("Copied"), "teacher-1");
 
     ArgumentCaptor<Quiz> captor = ArgumentCaptor.forClass(Quiz.class);
-    verify(quizRepository).save(captor.capture());
-    Quiz copy = captor.getValue();
+    verify(quizRepository, times(2)).save(captor.capture()); // empty copy first (to get an id), then with its questions
+    Quiz copy = captor.getAllValues().getLast();
     assertThat(result.getTitle()).isEqualTo("Copied");
-    assertThat(copy.getId()).isNull();
+    assertThat(copy.getId()).isEqualTo("quiz-copy");
     assertThat(copy.getRoadmapId()).isNull();
     assertThat(copy.getNodeId()).isNull();
     assertThat(copy.getVisible()).isFalse();
     assertThat(copy.getQuestions()).singleElement().satisfies(copiedQuestion -> {
-      assertThat(copiedQuestion.getId()).isNull();
+      assertThat(copiedQuestion.getId()).isEqualTo("copy-question").isNotEqualTo("old-question");
+      assertThat(copiedQuestion.getQuizId()).isEqualTo("quiz-copy");
       assertThat(copiedQuestion.getOptions()).singleElement().satisfies(copiedOption ->
-          assertThat(copiedOption.getId()).isNull());
+          assertThat(copiedOption.getId()).isNotNull().isNotEqualTo("old-option"));
     });
+    // the question exists as its own record, which is what the question endpoints read
+    ArgumentCaptor<Question> records = ArgumentCaptor.forClass(Question.class);
+    verify(questionRepository).save(records.capture());
+    assertThat(records.getValue().getQuizId()).isEqualTo("quiz-copy");
+  }
+
+  @Test
+  void duplicateQuizCopiesQuestionRecordsAndPointsTheCorrectAnswerAtTheCopiedOption() {
+    Option goneOption = Option.builder().optionText("Gone").isCorrect(false).orderIndex(3).build();
+    goneOption.setDeleted(true);
+    Question stored = Question.builder().questionText("Pick one").questionType(com.techmap.learning.enums.QuestionType.MULTIPLE_CHOICE)
+        .points(2).orderIndex(1).explanation("Because").correctAnswer("opt-b").options(List.of(
+            Option.builder().optionText("A").isCorrect(false).orderIndex(1).build(),
+            Option.builder().optionText("B").isCorrect(true).orderIndex(2).build(),
+            goneOption)).build();
+    stored.setId("q-stored");
+    stored.getOptions().get(0).setId("opt-a");
+    stored.getOptions().get(1).setId("opt-b");
+    stored.getOptions().get(2).setId("opt-gone");
+    Quiz source = Quiz.builder().title("Source").teacherId("teacher-1").visible(true).questions(List.of()).build();
+    source.setId("quiz-source");
+    when(quizRepository.findByIdAndNotDeleted("quiz-source")).thenReturn(Optional.of(source));
+    when(questionRepository.findByQuizIdAndDeletedFalse("quiz-source")).thenReturn(List.of(stored));
+    when(quizRepository.save(any(Quiz.class))).thenAnswer(invocation -> {
+      Quiz saved = invocation.getArgument(0);
+      if (saved.getId() == null) saved.setId("quiz-copy");
+      return saved;
+    });
+    when(questionRepository.save(any(Question.class))).thenAnswer(invocation -> {
+      Question saved = invocation.getArgument(0);
+      if (saved.getId() == null) saved.setId("copy-q1");
+      return saved;
+    });
+    when(quizMapper.toDetailResponse(any(Quiz.class))).thenReturn(QuizDetailResponse.builder().build());
+
+    quizService.duplicateQuiz("quiz-source", new com.techmap.learning.dto.request.DuplicateContentRequest("Copy"), "teacher-1");
+
+    ArgumentCaptor<Question> records = ArgumentCaptor.forClass(Question.class);
+    verify(questionRepository).save(records.capture());
+    Question copied = records.getValue();
+    assertThat(copied.getQuestionText()).isEqualTo("Pick one");
+    assertThat(copied.getPoints()).isEqualTo(2);
+    assertThat(copied.getExplanation()).isEqualTo("Because");
+    assertThat(copied.getOptions()).hasSize(2); // the deleted option is not copied
+    assertThat(copied.getOptions()).extracting(Option::getId).doesNotContain("opt-a", "opt-b", "opt-gone").doesNotContainNull();
+    Option copiedB = copied.getOptions().stream().filter(o -> "B".equals(o.getOptionText())).findFirst().orElseThrow();
+    assertThat(copied.getCorrectAnswer()).isEqualTo(copiedB.getId()).isNotEqualTo("opt-b");
+    // the source is only read
+    assertThat(stored.getCorrectAnswer()).isEqualTo("opt-b");
+    assertThat(stored.getOptions()).extracting(Option::getId).containsExactly("opt-a", "opt-b", "opt-gone");
+    verify(quizRepository, never()).save(source);
+    verify(questionRepository, never()).save(stored);
+  }
+
+  @Test
+  void duplicateQuizFallsBackToEmbeddedQuestionsAndSkipsDeletedOnes() {
+    Question kept = Question.builder().questionText("Kept").orderIndex(1).options(List.of()).build();
+    Question removed = Question.builder().questionText("Removed").orderIndex(2).options(List.of()).build();
+    removed.setDeleted(true);
+    Quiz source = Quiz.builder().title("Source").teacherId("teacher-1").questions(List.of(kept, removed)).build();
+    source.setId("quiz-source");
+    when(quizRepository.findByIdAndNotDeleted("quiz-source")).thenReturn(Optional.of(source));
+    when(quizRepository.save(any(Quiz.class))).thenAnswer(invocation -> {
+      Quiz saved = invocation.getArgument(0);
+      if (saved.getId() == null) saved.setId("quiz-copy");
+      return saved;
+    });
+    when(questionRepository.save(any(Question.class))).thenAnswer(invocation -> invocation.getArgument(0));
+    when(quizMapper.toDetailResponse(any(Quiz.class))).thenReturn(QuizDetailResponse.builder().build());
+
+    quizService.duplicateQuiz("quiz-source", new com.techmap.learning.dto.request.DuplicateContentRequest("Copy"), "teacher-1");
+
+    ArgumentCaptor<Question> records = ArgumentCaptor.forClass(Question.class);
+    verify(questionRepository).save(records.capture());
+    assertThat(records.getValue().getQuestionText()).isEqualTo("Kept");
   }
 
   @Test

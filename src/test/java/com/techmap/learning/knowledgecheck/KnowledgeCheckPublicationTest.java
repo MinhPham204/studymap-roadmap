@@ -137,4 +137,168 @@ class KnowledgeCheckPublicationTest {
         assertThat(query.getValue().getQueryObject()).containsEntry("ownerId", actor.userId()).doesNotContainKey("source.revision");
         assertThatThrownBy(() -> service.list(new Actor("other", true), "r", "n")).isInstanceOf(DraftException.class);
     }
+
+    // ---- publications list: optional Published-version filter (change harden-assessment-publish-lifecycle, 2.1) ----
+    private KnowledgeCheckPublicationService versionedService() {
+        var v1 = new com.techmap.learning.knowledgecheck.RoadmapPublishedSource("v1", "r", actor.userId(), "Name", "Description",
+                List.of(com.techmap.roadmap.entity.Node.builder().nodeId("n").content("Immutable V1").build()),
+                List.of(), List.of(), 1L, Instant.EPOCH);
+        when(mongo.findOne(any(org.springframework.data.mongodb.core.query.Query.class), eq(RoadmapPublishedSource.class)))
+                .thenReturn(v1);
+        return new KnowledgeCheckPublicationService(drafts, new StoredNodeKnowledgeCheckSource(sourceRepository, mongo, tx), tx, mongo);
+    }
+    private org.bson.Document listQuery() {
+        var query = org.mockito.ArgumentCaptor.forClass(org.springframework.data.mongodb.core.query.Query.class);
+        verify(mongo).find(query.capture(), eq(Publication.class));
+        return query.getValue().getQueryObject();
+    }
+    @Test void versionFilterAddsExactSourceVersionCriterionAndKeepsOwnerScope() {
+        var versioned = versionedService();
+        service.approve(actor, "draft", 0); var receipt = service.publish(actor, "draft", 0, settings);
+        when(mongo.find(any(org.springframework.data.mongodb.core.query.Query.class), eq(Publication.class))).thenReturn(List.of(receipt));
+        assertThat(versioned.list(actor, "r", "n", "v1")).containsExactly(receipt);
+        assertThat(listQuery()).containsEntry("source.versionId", "v1").containsEntry("ownerId", actor.userId())
+                .containsEntry("source.roadmapId", "r").containsEntry("source.nodeId", "n");
+    }
+    @Test void withoutVersionFilterTheQueryIsUnchanged() {
+        for (String none : new String[] {null, "", "  "}) {
+            org.mockito.Mockito.clearInvocations(mongo);
+            when(mongo.find(any(org.springframework.data.mongodb.core.query.Query.class), eq(Publication.class))).thenReturn(List.of());
+            service.list(actor, "r", "n", none);
+            assertThat(listQuery()).doesNotContainKey("source.versionId").containsEntry("ownerId", actor.userId());
+        }
+    }
+    @Test void versionWithoutPublicationsReturnsEmptyListNotAnotherVersionsItems() {
+        var versioned = versionedService();
+        when(mongo.find(any(org.springframework.data.mongodb.core.query.Query.class), eq(Publication.class))).thenReturn(List.of());
+        assertThat(versioned.list(actor, "r", "n", "v1")).isEmpty();
+        assertThat(listQuery()).containsEntry("source.versionId", "v1");
+    }
+    @Test void draftSourcedPublicationCarriesNoVersionIdSoNeverMatchesAVersionFilter() {
+        service.approve(actor, "draft", 0);
+        var receipt = service.publish(actor, "draft", 0, settings);
+        assertThat(receipt.source().kind()).isEqualTo(SourceKind.DRAFT);
+        assertThat(receipt.source().versionId()).isNull();
+    }
+    @Test void unknownVersionOrNodeNotInVersionFailsNotFoundWithoutQueryingPublications() {
+        var versioned = versionedService();
+        assertThatThrownBy(() -> versioned.list(actor, "r", "missing-node", "v1")).isInstanceOfSatisfying(DraftException.class,
+                e -> assertThat(e.reason()).isEqualTo(Reason.NOT_FOUND));
+        when(mongo.findOne(any(org.springframework.data.mongodb.core.query.Query.class), eq(RoadmapPublishedSource.class))).thenReturn(null);
+        assertThatThrownBy(() -> versioned.list(actor, "r", "n", "ghost")).isInstanceOfSatisfying(DraftException.class,
+                e -> assertThat(e.reason()).isEqualTo(Reason.NOT_FOUND));
+        verify(mongo, never()).find(any(org.springframework.data.mongodb.core.query.Query.class), eq(Publication.class));
+    }
+    @Test void versionFilterStillRequiresTheRoadmapOwner() {
+        var versioned = versionedService();
+        assertThatThrownBy(() -> versioned.list(new Actor("other", true), "r", "n", "v1")).isInstanceOfSatisfying(DraftException.class,
+                e -> assertThat(e.reason()).isEqualTo(Reason.FORBIDDEN));
+        verify(mongo, never()).find(any(org.springframework.data.mongodb.core.query.Query.class), eq(Publication.class));
+    }
+    // ---- publications list: access and immutability (2.2) ----
+    @Test void listOfAnotherTeachersOrMissingRoadmapIsRejectedAndReturnsNothing() {
+        when(sourceRepository.findByIdAndIsDeletedFalse("foreign")).thenReturn(Optional.of(
+                RoadMap.builder().ownerId("someone-else").nodes(List.of()).build()));
+        for (String version : new String[] {null, "v1"}) {
+            assertThatThrownBy(() -> versionedService().list(actor, "foreign", "n", version)).isInstanceOfSatisfying(DraftException.class,
+                    e -> assertThat(e.reason()).isEqualTo(Reason.FORBIDDEN));
+            assertThatThrownBy(() -> versionedService().list(actor, "no-such-roadmap", "n", version)).isInstanceOfSatisfying(DraftException.class,
+                    e -> assertThat(e.reason()).isEqualTo(Reason.NOT_FOUND));
+        }
+        verify(mongo, never()).find(any(org.springframework.data.mongodb.core.query.Query.class), eq(Publication.class));
+    }
+    @Test void nonTeacherActorCannotListEvenWithDirectIds() {
+        assertThatThrownBy(() -> service.list(new Actor("student", false), "r", "n", null)).isInstanceOfSatisfying(DraftException.class,
+                e -> assertThat(e.reason()).isEqualTo(Reason.FORBIDDEN));
+        verify(mongo, never()).find(any(org.springframework.data.mongodb.core.query.Query.class), eq(Publication.class));
+    }
+    @Test void studentHttpListWithVersionFilterIsForbiddenAndNeverReachesTheService() throws Exception {
+        var boundary = mock(KnowledgeCheckPublicationService.class);
+        var mvc = MockMvcBuilders.standaloneSetup(new KnowledgeCheckPublicationController(boundary)).build();
+        org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
+                new org.springframework.security.authentication.UsernamePasswordAuthenticationToken("student", "test",
+                        List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_STUDENT"))));
+        try {
+            mvc.perform(get("/api/v1/knowledge-check/publications").param("roadmapId", "r").param("nodeId", "n").param("versionId", "v1"))
+                    .andExpect(status().isForbidden());
+            verifyNoInteractions(boundary);
+        } finally { org.springframework.security.core.context.SecurityContextHolder.clearContext(); }
+    }
+    @Test void publishingAgainAddsAReceiptAndNeverUpdatesTheOlderOne() {
+        service.approve(actor, "draft", 0);
+        var first = service.publish(actor, "draft", 0, settings);
+        var edited = new KnowledgeCheckDraft("draft", actor.userId(), source, draft.items(), Instant.EPOCH, Instant.now(), 1, Status.ACTIVE, null);
+        when(store.find("draft")).thenReturn(Optional.of(edited));
+        service.approve(actor, "draft", 1);
+        var second = service.publish(actor, "draft", 1, settings);
+
+        assertThat(second.id()).isNotEqualTo(first.id());
+        assertThat(first.editRevision()).isZero();
+        assertThat(second.editRevision()).isEqualTo(1);
+        assertThat(storage.get(Publication.class.toString() + first.id())).isEqualTo(first);
+        assertThat(inserted.stream().filter(Publication.class::isInstance)).hasSize(2);
+        var writes = org.mockito.Mockito.mockingDetails(mongo).getInvocations().stream().map(i -> i.getMethod().getName()).toList();
+        assertThat(writes).noneMatch(n -> n.startsWith("save") || n.startsWith("remove") || n.startsWith("update")
+                || n.startsWith("upsert") || n.startsWith("replace") || n.startsWith("findAnd"));
+    }
+    // ---- D02 (confirmed 23/10/2026): required/optional lives at set level only (2.3) ----
+    private void registerDraft(String id, List<Item> items) {
+        var d = new KnowledgeCheckDraft(id, actor.userId(), source, items, Instant.EPOCH, Instant.EPOCH);
+        when(store.find(id)).thenReturn(Optional.of(d));
+    }
+    private void assertRejected(String id, Settings s) {
+        assertThatThrownBy(() -> service.publish(actor, id, 0, s)).isInstanceOfSatisfying(DraftException.class,
+                e -> assertThat(e.reason()).isEqualTo(Reason.INVALID_REQUEST));
+    }
+    @Test void requiredFlagIsDemandedOnlyForThePartsThatExist() {
+        registerDraft("quizOnly", List.of(draft.items().get(0), draft.items().get(1)));
+        registerDraft("cardsOnly", List.of(draft.items().get(2)));
+        service.approve(actor, "quizOnly", 0); service.approve(actor, "cardsOnly", 0);
+
+        assertRejected("quizOnly", new Settings("T", 20, 2, null, false));   // quiz part exists but its flag is missing
+        assertThat(service.publish(actor, "quizOnly", 0, new Settings("T", 20, 2, true, null)).settings().quizRequired()).isTrue();
+        assertRejected("cardsOnly", new Settings("T", 20, 2, true, null));   // flashcard part exists but its flag is missing
+        assertThat(service.publish(actor, "cardsOnly", 0, new Settings("T", 20, 2, null, false)).settings().flashcardRequired()).isFalse();
+
+        service.approve(actor, "draft", 0);                                  // mixed draft needs both flags
+        assertRejected("draft", new Settings("T", 20, 2, true, null));
+        assertRejected("draft", new Settings("T", 20, 2, null, false));
+    }
+    @Test void requiredValuesAreStoredOnTheQuizAndTheFlashcardSetNotOnQuestionsOrCards() {
+        service.approve(actor, "draft", 0);
+        var receipt = service.publish(actor, "draft", 0, new Settings("Java test", 20, 2, true, false));
+
+        assertThat(receipt.settings().quizRequired()).isTrue();
+        assertThat(receipt.settings().flashcardRequired()).isFalse();
+        var quiz = inserted.stream().filter(Quiz.class::isInstance).map(Quiz.class::cast).findFirst().orElseThrow();
+        var cards = inserted.stream().filter(FlashcardSet.class::isInstance).map(FlashcardSet.class::cast).findFirst().orElseThrow();
+        assertThat(quiz.getKnowledgeCheckRequired()).isTrue();
+        assertThat(cards.getKnowledgeCheckRequired()).isFalse();
+        for (Class<?> unit : List.of(Question.class, com.techmap.learning.entity.Option.class, FlashcardSet.Card.class, Item.class)) {
+            assertThat(Arrays.stream(unit.getDeclaredFields()).map(f -> f.getName().toLowerCase()))
+                    .as(unit.getSimpleName() + " has no per-item required flag").noneMatch(n -> n.contains("required"));
+        }
+    }
+    @Test void publishingCreatesOnlyAssessmentArtifactsAndNoCompletionOrProgressRecords() {
+        service.approve(actor, "draft", 0);
+        service.publish(actor, "draft", 0, settings);
+        assertThat(inserted).allSatisfy(doc -> assertThat(doc).isInstanceOfAny(
+                Approval.class, Publication.class, Quiz.class, Question.class, FlashcardSet.class));
+    }
+    @Test void controllerPassesTheOptionalVersionIdThrough() throws Exception {
+        var boundary = mock(KnowledgeCheckPublicationService.class);
+        when(boundary.list(any(), anyString(), anyString(), any())).thenReturn(List.of());
+        var mvc = MockMvcBuilders.standaloneSetup(new KnowledgeCheckPublicationController(boundary)).build();
+        var jwt = org.springframework.security.oauth2.jwt.Jwt.withTokenValue("t").header("alg", "none").subject(actor.userId()).build();
+        org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
+                new org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken(jwt,
+                        List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_TEACHER"))));
+        try {
+            mvc.perform(get("/api/v1/knowledge-check/publications").param("roadmapId", "r").param("nodeId", "n").param("versionId", "v1"))
+                    .andExpect(status().isOk());
+            verify(boundary).list(any(), eq("r"), eq("n"), eq("v1"));
+            mvc.perform(get("/api/v1/knowledge-check/publications").param("roadmapId", "r").param("nodeId", "n")).andExpect(status().isOk());
+            verify(boundary).list(any(), eq("r"), eq("n"), isNull());
+        } finally { org.springframework.security.core.context.SecurityContextHolder.clearContext(); }
+    }
 }

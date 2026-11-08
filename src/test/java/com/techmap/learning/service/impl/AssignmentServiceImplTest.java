@@ -272,6 +272,34 @@ class AssignmentServiceImplTest {
     verify(assignmentRepository, never()).save(any(Assignment.class));
   }
 
+  /** Assignment writes on an asset attached to Published or a class placement must be refused untouched. */
+  @Test
+  void immutableAssignmentRejectsUpdateFileUrlAndDelete() {
+    authenticate("teacher-1", "Teacher", "ROLE_TEACHER");
+    Assignment assignment = Assignment.builder().teacherId("teacher-1").roadmapId("roadmap-1")
+        .title("In class").visible(true).fileUrl("file-1").build();
+    assignment.setId("assignment-locked");
+    when(assignmentRepository.findByIdAndIsDeletedFalse("assignment-locked")).thenReturn(Optional.of(assignment));
+    when(assetMutationGuard.isMutable(com.techmap.roadmap.entity.RoadmapActivityAttachment.AssetType.ASSIGNMENT,
+        "assignment-locked")).thenReturn(false);
+    java.util.Map<String, org.junit.jupiter.api.function.Executable> writes = new java.util.LinkedHashMap<>();
+    writes.put("updateAssignment", () -> assignmentService.updateAssignment("assignment-locked",
+        new com.techmap.learning.dto.request.assignment.UpdateAssignmentRequest("Changed", null, null, null, null)));
+    writes.put("updateFileUrl", () -> assignmentService.updateFileUrl("assignment-locked",
+        new com.techmap.learning.dto.request.assignment.UpdateAssignmentFileUrlRequest("file-2")));
+    writes.put("deleteAssignment", () -> assignmentService.deleteAssignment("assignment-locked"));
+
+    writes.forEach((name, write) -> assertThatThrownBy(write::execute)
+        .as(name)
+        .isInstanceOfSatisfying(com.techmap.shared.exception.AppException.class,
+            e -> assertThat(e.getErrorCode())
+                .isEqualTo(com.techmap.shared.exception.ErrorCode.LEARNING_ASSET_IMMUTABLE)));
+
+    verify(assignmentRepository, never()).save(any(Assignment.class));
+    assertThat(assignment.getTitle()).isEqualTo("In class");
+    assertThat(assignment.getFileUrl()).isEqualTo("file-1");
+  }
+
   private void authenticate(String userId, String name, String role) {
     Jwt jwt = Jwt.withTokenValue("token")
         .header("alg", "none")

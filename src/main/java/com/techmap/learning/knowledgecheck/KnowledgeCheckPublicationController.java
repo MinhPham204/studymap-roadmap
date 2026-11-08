@@ -32,8 +32,9 @@ public class KnowledgeCheckPublicationController {
         return ApiResponse.<KnowledgeCheckPublicationService.Publication>builder().result(service.publish(actor(), id, request.editRevision(), request.settings())).build();
     }
     @GetMapping("/publications")
-    public ApiResponse<List<KnowledgeCheckPublicationService.Publication>> list(@RequestParam String roadmapId, @RequestParam String nodeId) {
-        return ApiResponse.<List<KnowledgeCheckPublicationService.Publication>>builder().result(service.list(actor(), roadmapId, nodeId)).build();
+    public ApiResponse<List<KnowledgeCheckPublicationService.Publication>> list(@RequestParam String roadmapId, @RequestParam String nodeId,
+            @RequestParam(required = false) String versionId) {
+        return ApiResponse.<List<KnowledgeCheckPublicationService.Publication>>builder().result(service.list(actor(), roadmapId, nodeId, versionId)).build();
     }
     @ExceptionHandler(DraftException.class)
     ResponseEntity<ApiResponse<Void>> failure(DraftException failure) {

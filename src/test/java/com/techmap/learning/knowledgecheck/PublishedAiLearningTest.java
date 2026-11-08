@@ -58,7 +58,7 @@ class PublishedAiLearningTest {
     }
     @Test void publishedQuestionCannotBeChangedEvenAfterHidden() {
         quiz.setVisible(false); var questions = mock(QuestionRepository.class);
-        var editor = new QuestionServiceImpl(quizzes, questions);
+        var editor = new QuestionServiceImpl(quizzes, questions, mock(com.techmap.learning.service.RoadmapAssetMutationGuard.class));
         assertThatThrownBy(() -> editor.createQuestion("quiz", null, "teacher")).isInstanceOf(AppException.class);
         verifyNoInteractions(questions);
     }

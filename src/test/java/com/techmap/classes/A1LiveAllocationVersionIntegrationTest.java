@@ -112,7 +112,7 @@ class A1LiveAllocationVersionIntegrationTest {
                     Optional.ofNullable(mongo.findById(invocation.getArgument(0), Quiz.class)));
             QuizServiceImpl quizService = new QuizServiceImpl(quizzes, mock(QuizAttemptRepository.class), mock(QuizMapper.class),
                     roadmaps, mock(IProfileGrpcClient.class), allocations, placementService, versions,
-                    mock(RoadmapAssetMutationGuard.class));
+                    mock(RoadmapAssetMutationGuard.class), mock(com.techmap.learning.repository.QuestionRepository.class));
             @SuppressWarnings("unchecked")
             List<Quiz> classOne = (List<Quiz>) ReflectionTestUtils.invokeMethod(quizService, "getPublishedQuizAssets",
                     roadmap.getId(), allocationA.allocationId(), studentId, null);
