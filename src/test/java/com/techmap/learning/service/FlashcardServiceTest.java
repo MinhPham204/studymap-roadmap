@@ -276,12 +276,13 @@ class FlashcardServiceTest {
     var allocation = com.techmap.classes.ClassRoadmapAllocation.builder().id("allocation-1").classId("class-1").roadmapId("roadmap-1").build();
     var placement = com.techmap.classes.ClassActivityPlacement.builder().allocationId("allocation-1").roadmapId("roadmap-1")
         .assetType(com.techmap.roadmap.entity.RoadmapActivityAttachment.AssetType.FLASHCARD).assetId("set-class").active(true).build();
+    when(allocations.requireLearnerAllocation("allocation-1", "student-1")).thenReturn(allocation);
+    when(roadmapVersions.getCurrent("roadmap-1")).thenReturn(RoadmapPublishedResponse.builder().name("Roadmap").attachments(List.of()).build());
     when(mongo.find(any(org.springframework.data.mongodb.core.query.Query.class), org.mockito.ArgumentMatchers.eq(com.techmap.classes.Classroom.class)))
         .thenReturn(List.of(classroom), List.of(classroom));
     when(mongo.find(any(org.springframework.data.mongodb.core.query.Query.class), org.mockito.ArgumentMatchers.eq(com.techmap.classes.ClassRoadmapAllocation.class)))
         .thenReturn(List.of(allocation), List.of(allocation));
     when(placements.listForLearner("class-1", "allocation-1", "student-1")).thenReturn(List.of(placement));
-    when(setRepository.findById("set-class")).thenReturn(Optional.of(set));
     when(setRepository.findByIdAndDeletedFalse("set-class")).thenReturn(Optional.of(set));
     when(roadMapRepository.findByIdAndIsDeletedFalse("roadmap-1")).thenReturn(Optional.of(com.techmap.roadmap.entity.RoadMap.builder().name("Roadmap").permissions(List.of()).build()));
     when(sessionRepository.findFirstBySetIdAndStudentIdAndStatusOrderByCreatedAtDesc("set-class", "student-1", FlashcardStudySession.Status.IN_PROGRESS))

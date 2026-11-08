@@ -59,6 +59,7 @@ class RoadmapServiceTest {
     @Mock StorageRestClient storageRestClient;
     @Mock PaymentRestClient paymentRestClient;
     @Mock MongoTemplate mongoTemplate;
+    @Mock com.techmap.classes.ClassRoadmapAllocationService classRoadmapAllocationService;
 
     @InjectMocks
     RoadmapService roadmapService;
@@ -66,6 +67,33 @@ class RoadmapServiceTest {
     @BeforeEach
     void initializeSynchronization() {
         TransactionSynchronizationManager.initSynchronization();
+    }
+
+    @Test
+    void sharedPaginationIncludesAllocationsWithoutLosingDirectSharesOrRepeatingRows() {
+        setUpJwtAuthentication("learner");
+        var direct = new RoadMap();
+        direct.setId("direct");
+        var directResponse = com.techmap.roadmap.dto.response.roadmap.RoadmapResponse.builder().id("direct").build();
+        when(roadmapMapper.toRoadmapResponse(direct)).thenReturn(directResponse);
+        when(reactionRepository.countActiveReactionsByRoadmapIdsAndContent(any(), any())).thenReturn(List.of());
+        var firstPage = org.springframework.data.domain.PageRequest.of(0, 2, org.springframework.data.domain.Sort.by("id"));
+        var secondPage = org.springframework.data.domain.PageRequest.of(1, 2, org.springframework.data.domain.Sort.by("id"));
+        when(roadMapRepository.findSharedRoadmaps("learner", firstPage))
+                .thenReturn(new org.springframework.data.domain.PageImpl<>(List.of(direct), firstPage, 1));
+        when(roadMapRepository.findSharedRoadmaps("learner", secondPage))
+                .thenReturn(new org.springframework.data.domain.PageImpl<>(List.of(), secondPage, 1));
+        var first = com.techmap.roadmap.dto.response.roadmap.RoadmapResponse.builder().id("same-roadmap").allocationId("a1").build();
+        var second = com.techmap.roadmap.dto.response.roadmap.RoadmapResponse.builder().id("same-roadmap").allocationId("a2").build();
+        when(classRoadmapAllocationService.listSharedRoadmaps("learner", null)).thenReturn(List.of(first, second));
+
+        var pageOne = roadmapService.getAccessibleRoadmaps(1, 2, null);
+        var pageTwo = roadmapService.getAccessibleRoadmaps(2, 2, null);
+
+        assertThat(pageOne.getTotalElements()).isEqualTo(3);
+        assertThat(pageOne.getTotalPages()).isEqualTo(2);
+        assertThat(pageOne.getData()).containsExactly(directResponse, first);
+        assertThat(pageTwo.getData()).containsExactly(second);
     }
 
     @Test

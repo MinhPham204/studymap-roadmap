@@ -1,6 +1,7 @@
 package com.techmap.roadmap.service.impl;
 
 import com.techmap.roadmap.config.aop.annotation.CheckRoadmapAccess;
+import com.techmap.classes.ClassRoadmapAllocationService;
 import com.techmap.roadmap.config.aop.annotation.CheckRoadmapOwner;
 import com.techmap.roadmap.config.aop.annotation.RequireEditAccess;
 import com.techmap.roadmap.config.aop.context.RoadmapContext;
@@ -74,6 +75,7 @@ public class RoadmapService implements IRoadMapService {
         StorageRestClient storageRestClient;
         PaymentRestClient paymentRestClient;
         MongoTemplate mongoTemplate;
+        ClassRoadmapAllocationService classRoadmapAllocationService;
 
         public CreateRoadMapResponse create(CreateRoadMapRequest roadmapRequest) {
                 RoadMap roadMap = roadmapMapper.toRoadMap(roadmapRequest);
@@ -503,20 +505,28 @@ public class RoadmapService implements IRoadMapService {
                 // b1
                 String userId = AuthenticationUtil.getUserIdFromToken();
                 // b2
-                Pageable pageable = PageRequest.of(page - 1, size);
+                Pageable pageable = PageRequest.of(page - 1, size, org.springframework.data.domain.Sort.by("id"));
                 boolean hasSearch = StringUtils.hasText(search);
                 Page<RoadMap> pageRoadMapData = hasSearch
                                 ? roadMapRepository.findSharedRoadmapsByName(userId, buildNameRegex(search), pageable)
                                 : roadMapRepository.findSharedRoadmaps(userId, pageable);
                 // b4
-                List<RoadmapResponse> listRoadMapResponse = toRoadmapResponses(pageRoadMapData.getContent(), true,
-                                true);
+                List<RoadmapResponse> assigned = classRoadmapAllocationService.listSharedRoadmaps(userId, search);
+                List<RoadmapResponse> listRoadMapResponse = new ArrayList<>(toRoadmapResponses(pageRoadMapData.getContent(), true,
+                                true));
+                long assignedOffset = Math.max(0L, pageable.getOffset() - pageRoadMapData.getTotalElements());
+                if (assignedOffset < assigned.size() && listRoadMapResponse.size() < size) {
+                        int from = (int) assignedOffset;
+                        int to = Math.min(assigned.size(), from + size - listRoadMapResponse.size());
+                        listRoadMapResponse.addAll(assigned.subList(from, to));
+                }
+                long totalElements = pageRoadMapData.getTotalElements() + assigned.size();
                 // b5
                 return PageResponse.<RoadmapResponse>builder()
                                 .currentPage(page)
                                 .pageSize(size)
-                                .totalPages(pageRoadMapData.getTotalPages())
-                                .totalElements(pageRoadMapData.getTotalElements())
+                                .totalPages((int) Math.ceil((double) totalElements / size))
+                                .totalElements(totalElements)
                                 .data(listRoadMapResponse)
                                 .build();
         }

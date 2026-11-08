@@ -16,6 +16,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
@@ -50,8 +51,8 @@ public class FlashcardStudentController {
   }
 
   @PostMapping("/sets/{setId}/sessions")
-  public ApiResponse<FlashcardDtos.SessionResponse> start(@PathVariable String setId) {
-    return response("Flashcard session started", flashcardService.startSession(setId, userId()));
+  public ApiResponse<FlashcardDtos.SessionResponse> start(@PathVariable String setId, @RequestParam(required = false) String allocationId) {
+    return response("Flashcard session started", flashcardService.startSession(setId, userId(), allocationId));
   }
 
   @GetMapping("/sessions/{sessionId}")

@@ -62,6 +62,9 @@ public final class FlashcardDtos {
 
   @Data @Builder @NoArgsConstructor @AllArgsConstructor @FieldDefaults(level = AccessLevel.PRIVATE)
   public static class SetResponse {
+    String allocationId;
+    String classId;
+    String className;
     String id;
     String knowledgeCheckPublicationId;
     String title;
@@ -91,6 +94,7 @@ public final class FlashcardDtos {
 
   @Data @Builder @NoArgsConstructor @AllArgsConstructor @FieldDefaults(level = AccessLevel.PRIVATE)
   public static class SessionResponse {
+    String allocationId;
     String id;
     String setId;
     String studentId;

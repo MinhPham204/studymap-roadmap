@@ -20,6 +20,10 @@ import java.util.Map;
 @FieldDefaults(level = AccessLevel.PRIVATE)
 public class RoadmapResponse {
     String id;
+    String classId;
+    String className;
+    String allocationId;
+    Boolean publishedAvailable;
     String name;
     String description;
     List<NodeResponse> nodes;

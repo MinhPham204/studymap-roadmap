@@ -349,18 +349,63 @@ public class FlashcardService {
             });
       }
     }
-    for (ClassRoadmapAllocation allocation : findLearnerAllocations(studentId)) {
-      placements.listForLearner(allocation.getClassId(), allocation.getId(), studentId).stream()
-          .filter(item -> item.getAssetType() == RoadmapActivityAttachment.AssetType.FLASHCARD)
-          .map(ClassActivityPlacement::getAssetId).map(setRepository::findById).flatMap(java.util.Optional::stream)
-          .forEach(set -> {
-            available.put(set.getId(), set);
-            explicitlyAttachedIds.add(set.getId());
-          });
-    }
-    return available.values().stream().filter(set -> !Boolean.TRUE.equals(set.getDeleted()))
+    List<FlashcardDtos.SetResponse> result = new ArrayList<>(available.values().stream().filter(set -> !Boolean.TRUE.equals(set.getDeleted()))
         .filter(set -> (hasCards(set) || explicitlyAttachedIds.contains(set.getId())) && isWithinSchedule(set, now))
-        .map(set -> toSetResponse(set, buildStudentSummary(set.getId(), studentId))).toList();
+        .map(set -> toSetResponse(set, buildStudentSummary(set.getId(), studentId))).toList());
+    for (ClassRoadmapAllocation allocation : findLearnerAllocations(studentId)) {
+      AllocationFlashcards content = allocationFlashcards(allocation.getId(), studentId);
+      Classroom classroom = mongo.findById(content.allocation().getClassId(), Classroom.class);
+      for (FlashcardSet set : content.sets().values()) {
+        if (Boolean.TRUE.equals(set.getDeleted()) || !isWithinSchedule(set, now)) continue;
+        var row = toSetResponse(set, summarizeSessions(sessionRepository
+            .findBySetIdAndStudentIdAndAllocationId(set.getId(), studentId, allocation.getId())));
+        row.setAllocationId(allocation.getId());
+        row.setClassId(content.allocation().getClassId());
+        row.setClassName(classroom == null ? null : classroom.getName());
+        row.setRoadmapId(content.allocation().getRoadmapId());
+        row.setRoadmapName(content.roadmapName());
+        result.add(row);
+      }
+    }
+    return result;
+  }
+
+  private record AllocationFlashcards(ClassRoadmapAllocation allocation, String roadmapName, Map<String, FlashcardSet> sets) {}
+
+  private ClassRoadmapAllocation authorizedAllocation(String allocationId, String studentId) {
+    try {
+      return allocations.requireLearnerAllocation(allocationId, studentId);
+    } catch (com.techmap.shared.exception.AppException failure) {
+      throw new AppException(ErrorCode.ACCESS_DENIED);
+    }
+  }
+
+  private AllocationFlashcards allocationFlashcards(String allocationId, String studentId) {
+    ClassRoadmapAllocation allocation = authorizedAllocation(allocationId, studentId);
+    RoadmapPublishedResponse published;
+    try {
+      published = roadmapVersions.getCurrent(allocation.getRoadmapId());
+    } catch (com.techmap.shared.exception.AppException failure) {
+      if (failure.getErrorCode() != com.techmap.shared.exception.ErrorCode.ROADMAP_VERSION_NOT_FOUND) throw failure;
+      return new AllocationFlashcards(allocation, "", Map.of());
+    }
+    List<ClassActivityPlacement> classItems = placements.listForLearner(allocation.getClassId(), allocationId, studentId);
+    Set<String> overrides = classItems.stream().filter(ClassActivityPlacement::isOverridesSharedActivity)
+        .map(ClassActivityPlacement::getLogicalActivityId).filter(Objects::nonNull).collect(Collectors.toSet());
+    Map<String, FlashcardSet> sets = new LinkedHashMap<>();
+    if (published.attachments() != null) published.attachments().stream()
+        .filter(item -> item.getAssetType() == RoadmapActivityAttachment.AssetType.FLASHCARD)
+        .filter(item -> !overrides.contains(item.getLogicalActivityId()))
+        .map(RoadmapActivityAttachment::getAssetId).filter(StringUtils::hasText)
+        .map(setRepository::findByIdAndDeletedFalse).flatMap(java.util.Optional::stream)
+        .forEach(set -> sets.put(set.getId(), set));
+    roadmapVersions.getLegacyClassFlashcards(allocation.getRoadmapId()).stream()
+        .filter(set -> StringUtils.hasText(set.getId()) && !Boolean.TRUE.equals(set.getDeleted()))
+        .forEach(set -> sets.putIfAbsent(set.getId(), set));
+    classItems.stream().filter(item -> item.getAssetType() == RoadmapActivityAttachment.AssetType.FLASHCARD)
+        .map(ClassActivityPlacement::getAssetId).map(setRepository::findByIdAndDeletedFalse).flatMap(java.util.Optional::stream)
+        .forEach(set -> sets.put(set.getId(), set));
+    return new AllocationFlashcards(allocation, published.name(), sets);
   }
 
   @Transactional
@@ -368,6 +413,47 @@ public class FlashcardService {
     FlashcardSet set = findSet(setId);
     validateAvailable(set, studentId);
     return startOrResumeSession(set, studentId);
+  }
+
+  @Transactional
+  public FlashcardDtos.SessionResponse startSession(String setId, String studentId, String allocationId) {
+    if (!StringUtils.hasText(allocationId)) return startSession(setId, studentId);
+    AllocationFlashcards content = allocationFlashcards(allocationId, studentId);
+    FlashcardSet set = content.sets().get(setId);
+    if (set == null || !hasCards(set) || !isWithinSchedule(set, LocalDateTime.now())) {
+      throw new AppException(ErrorCode.FLASHCARD_SET_NOT_AVAILABLE);
+    }
+    FlashcardStudySession session = sessionRepository
+        .findFirstBySetIdAndStudentIdAndAllocationIdAndStatusOrderByCreatedAtDesc(setId, studentId, allocationId,
+            FlashcardStudySession.Status.IN_PROGRESS)
+        .orElseGet(() -> sessionRepository.save(FlashcardStudySession.builder()
+            .setId(setId).studentId(studentId).allocationId(allocationId).classId(content.allocation().getClassId())
+            .roadmapId(content.allocation().getRoadmapId()).roadmapName(content.roadmapName())
+            .setSnapshot(snapshotSet(set)).startedAt(LocalDateTime.now()).build()));
+    return toSessionResponse(session, sessionSetForStudent(session, studentId));
+  }
+
+  private FlashcardSet snapshotSet(FlashcardSet source) {
+    FlashcardSet copy = FlashcardSet.builder().title(source.getTitle()).description(source.getDescription())
+        .teacherId(source.getTeacherId()).roadmapId(source.getRoadmapId()).nodeId(source.getNodeId())
+        .visible(source.getVisible()).startDate(source.getStartDate()).endDate(source.getEndDate())
+        .cards(source.getCards().stream().map(card -> FlashcardSet.Card.builder().id(card.getId())
+            .frontContent(card.getFrontContent()).backContent(card.getBackContent()).hint(card.getHint())
+            .orderIndex(card.getOrderIndex()).build()).toList()).build();
+    copy.setId(source.getId());
+    return copy;
+  }
+
+  private FlashcardSet sessionSetForStudent(FlashcardStudySession session, String studentId) {
+    if (StringUtils.hasText(session.getAllocationId())) {
+      ClassRoadmapAllocation allocation = authorizedAllocation(session.getAllocationId(), studentId);
+      if (!Objects.equals(allocation.getRoadmapId(), session.getRoadmapId()) || session.getSetSnapshot() == null
+          || !Objects.equals(session.getSetId(), session.getSetSnapshot().getId())) throw new AppException(ErrorCode.ACCESS_DENIED);
+      return session.getSetSnapshot();
+    }
+    FlashcardSet set = findSet(session.getSetId());
+    if (set.getKnowledgeCheckPublicationId() != null) validateStudentAccess(set, studentId);
+    return set;
   }
 
   private FlashcardDtos.SessionResponse startOrResumeSession(FlashcardSet set, String studentId) {
@@ -384,8 +470,7 @@ public class FlashcardService {
   public FlashcardDtos.SessionResponse getSession(String sessionId, String studentId) {
     FlashcardStudySession session = sessionRepository.findByIdAndStudentId(sessionId, studentId)
         .orElseThrow(() -> new AppException(ErrorCode.FLASHCARD_SESSION_NOT_FOUND));
-    FlashcardSet set = findSet(session.getSetId());
-    if (set.getKnowledgeCheckPublicationId() != null) validateStudentAccess(set, studentId);
+    FlashcardSet set = sessionSetForStudent(session, studentId);
     return toSessionResponse(session, set);
   }
 
@@ -397,8 +482,7 @@ public class FlashcardService {
     if (session.getStatus() == FlashcardStudySession.Status.COMPLETED) {
       throw new AppException(ErrorCode.INVALID_REQUEST);
     }
-    FlashcardSet set = findSet(session.getSetId());
-    if (set.getKnowledgeCheckPublicationId() != null) validateStudentAccess(set, studentId);
+    FlashcardSet set = sessionSetForStudent(session, studentId);
     findCard(set, cardId);
     FlashcardStudySession.CardProgress progress = session.getProgress().stream()
         .filter(item -> Objects.equals(item.getCardId(), cardId))
@@ -420,8 +504,7 @@ public class FlashcardService {
   public FlashcardDtos.SessionResponse completeSession(String sessionId, String studentId) {
     FlashcardStudySession session = sessionRepository.findByIdAndStudentId(sessionId, studentId)
         .orElseThrow(() -> new AppException(ErrorCode.FLASHCARD_SESSION_NOT_FOUND));
-    FlashcardSet set = findSet(session.getSetId());
-    if (set.getKnowledgeCheckPublicationId() != null) validateStudentAccess(set, studentId);
+    FlashcardSet set = sessionSetForStudent(session, studentId);
     session.setStatus(FlashcardStudySession.Status.COMPLETED);
     session.setCompletedAt(LocalDateTime.now());
     return toSessionResponse(sessionRepository.save(session), set);
@@ -576,14 +659,25 @@ public class FlashcardService {
     List<FlashcardDtos.ProgressResponse> progress = session.getProgress().stream()
         .map(item -> FlashcardDtos.ProgressResponse.builder().cardId(item.getCardId()).rating(item.getRating())
             .reviewCount(item.getReviewCount()).lastReviewedAt(item.getLastReviewedAt()).build()).toList();
-    return FlashcardDtos.SessionResponse.builder()
+    var setResponse = toSetResponse(set, null);
+    if (StringUtils.hasText(session.getAllocationId())) {
+      setResponse.setAllocationId(session.getAllocationId());
+      setResponse.setClassId(session.getClassId());
+      setResponse.setRoadmapId(session.getRoadmapId());
+      setResponse.setRoadmapName(session.getRoadmapName());
+    }
+    return FlashcardDtos.SessionResponse.builder().allocationId(session.getAllocationId())
         .id(session.getId()).setId(session.getSetId()).studentId(session.getStudentId()).status(session.getStatus())
         .currentIndex(session.getCurrentIndex()).startedAt(session.getStartedAt()).completedAt(session.getCompletedAt())
-        .progress(progress).flashcardSet(toSetResponse(set, null)).build();
+        .progress(progress).flashcardSet(setResponse).build();
   }
 
   private FlashcardDtos.SessionSummary buildStudentSummary(String setId, String studentId) {
     List<FlashcardStudySession> sessions = sessionRepository.findBySetIdAndStudentId(setId, studentId);
+    return summarizeSessions(sessions);
+  }
+
+  private FlashcardDtos.SessionSummary summarizeSessions(List<FlashcardStudySession> sessions) {
     FlashcardStudySession active = sessions.stream()
         .filter(session -> session.getStatus() == FlashcardStudySession.Status.IN_PROGRESS).findFirst().orElse(null);
     FlashcardStudySession latest = active != null ? active : sessions.stream()

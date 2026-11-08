@@ -19,6 +19,60 @@ import static org.mockito.Mockito.*;
 
 class ClassRoadmapAllocationServiceTest {
     @Test
+    void sharedRoadmapsKeepEachAllocationAndUsePublishedMetadataOnly() {
+        MongoTemplate mongo = mock(MongoTemplate.class);
+        var classroom = classroom();
+        classroom.setName("Algorithms class");
+        classroom.setStudents(List.of(new Classroom.Student("learner", "Learner", Instant.now())));
+        when(mongo.find(any(Query.class), eq(Classroom.class))).thenReturn(List.of(classroom));
+        when(mongo.find(any(Query.class), eq(ClassRoadmapAllocation.class))).thenReturn(List.of(
+                ClassRoadmapAllocation.builder().id("allocation-1").classId("class").roadmapId("roadmap").build(),
+                ClassRoadmapAllocation.builder().id("allocation-2").classId("class").roadmapId("roadmap").build(),
+                ClassRoadmapAllocation.builder().id("unpublished").classId("class").roadmapId("draft-only").build()));
+        var source = RoadMap.builder().name("Private draft name").ownerId("teacher").build();
+        source.setId("roadmap");
+        when(mongo.find(any(Query.class), eq(RoadMap.class))).thenReturn(List.of(source));
+        var versions = mock(RoadmapVersionService.class);
+        when(versions.getCurrentSummaries(List.of("roadmap"))).thenReturn(java.util.Map.of("roadmap",
+                com.techmap.roadmap.dto.response.roadmap.RoadmapPublishedResponse.builder()
+                        .roadmapId("roadmap").name("Published Algorithms").build()));
+        var service = new ClassRoadmapAllocationService(mongo, mock(RoadMapRepository.class), versions);
+
+        var rows = service.listSharedRoadmaps("learner", "Algorithms");
+
+        assertThat(rows).extracting(com.techmap.roadmap.dto.response.roadmap.RoadmapResponse::getAllocationId)
+                .containsExactly("allocation-1", "allocation-2");
+        assertThat(rows).allSatisfy(row -> {
+            assertThat(row.getName()).isEqualTo("Published Algorithms");
+            assertThat(row.getClassId()).isEqualTo("class");
+            assertThat(row.getClassName()).isEqualTo("Algorithms class");
+            assertThat(row.getNodes()).isEmpty();
+        });
+        var query = org.mockito.ArgumentCaptor.forClass(Query.class);
+        verify(mongo).find(query.capture(), eq(Classroom.class));
+        assertThat(query.getValue().getQueryObject().get("students.userId")).isEqualTo("learner");
+        verify(mongo).find(query.capture(), eq(RoadMap.class));
+        assertThat(query.getValue().getQueryObject().get("is_deleted")).isEqualTo(false);
+        verify(versions).getCurrentSummaries(List.of("roadmap"));
+        assertThat(service.listSharedRoadmaps("learner", "Private draft")).isEmpty();
+        assertThat(service.listSharedRoadmaps("learner", ".*")).isEmpty();
+        when(versions.getCurrentSummaries(List.of("roadmap"))).thenReturn(java.util.Map.of());
+        assertThat(service.listSharedRoadmaps("learner", null)).hasSize(2).allSatisfy(row -> {
+            assertThat(row.getPublishedAvailable()).isFalse();
+            assertThat(row.getName()).isEqualTo("Assigned roadmap");
+            assertThat(row.getDescription()).doesNotContain("Private draft");
+        });
+    }
+
+    @Test
+    void sharedRoadmapsDisappearWhenLearnerHasNoCurrentMembership() {
+        MongoTemplate mongo = mock(MongoTemplate.class);
+        when(mongo.find(any(Query.class), eq(Classroom.class))).thenReturn(List.of());
+        var service = new ClassRoadmapAllocationService(mongo, mock(RoadMapRepository.class), mock(RoadmapVersionService.class));
+        assertThat(service.listSharedRoadmaps("removed-learner", null)).isEmpty();
+        verify(mongo, never()).find(any(Query.class), eq(ClassRoadmapAllocation.class));
+    }
+    @Test
     void createStoresRoadmapScopedAllocationsWithoutPinningVersion() {
         MongoTemplate mongo = mock(MongoTemplate.class);
         RoadMapRepository roadmaps = mock(RoadMapRepository.class);
