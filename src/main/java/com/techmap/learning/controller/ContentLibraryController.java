@@ -2,6 +2,7 @@ package com.techmap.learning.controller;
 
 import com.techmap.learning.entity.Assignment;
 import com.techmap.learning.entity.FlashcardSet;
+import com.techmap.learning.dto.flashcard.FlashcardDtos;
 import com.techmap.learning.entity.Quiz;
 import com.techmap.learning.service.QuizService;
 import com.techmap.learning.service.QuestionService;
@@ -121,7 +122,7 @@ public class ContentLibraryController {
             for (int optionIndex = 0; optionIndex < input.options().size(); optionIndex++) {
                 SaveContentCopyRequest.OptionCopy optionInput = input.options().get(optionIndex);
                 Option option = Option.builder().optionText(optionInput.optionText().trim())
-                        .isCorrect(optionInput.isCorrect()).orderIndex(optionIndex + 1).build();
+                        .imageUrl(optionInput.imageUrl()).isCorrect(optionInput.isCorrect()).orderIndex(optionIndex + 1).build();
                 option.setId(new ObjectId().toHexString());
                 question.addOption(option);
             }
@@ -243,11 +244,13 @@ public class ContentLibraryController {
             }
             case ASSIGNMENT -> {
                 var asset = assignments.createLibraryAssignment(new CreateAssignmentRequest(request.title(),
-                        request.description(), request.assignmentType(), false, null, null));
+                        request.description(), request.assignmentType(), false, null, null, null, request.fileUrl()));
                 yield new LibraryAsset(asset.getId(), "ASSIGNMENT", asset.getTitle(), asset.getDescription(), true);
             }
             case FLASHCARD -> {
-                var asset = flashcards.createLibrarySet(request.title(), request.description(), teacherId);
+                var asset = request.initialCards() == null || request.initialCards().isEmpty()
+                        ? flashcards.createLibrarySet(request.title(), request.description(), teacherId)
+                        : flashcards.createLibrarySetWithInitialCards(request.title(), request.description(), request.initialCards(), teacherId);
                 yield new LibraryAsset(asset.getId(), "FLASHCARD", asset.getTitle(), asset.getDescription(), true);
             }
         };
@@ -269,7 +272,8 @@ public class ContentLibraryController {
         }
         var created = quizzes.createLibraryQuiz(request.title(), request.description(), request.durationMinutes(),
                 request.maxAttempts(), teacherId);
-        questions.batchCreateQuestions(created.getId(), new BatchCreateQuestionsRequest(request.questions()), teacherId);
+        if (request.questions() != null && !request.questions().isEmpty())
+            questions.batchCreateQuestions(created.getId(), new BatchCreateQuestionsRequest(request.questions()), teacherId);
         duplicateRequests.complete(reservation, created.getId());
         Object saved = mongo.findById(created.getId(), Quiz.class);
         return ApiResponse.<LibraryAsset>builder().result(toAsset(saved)).build();
@@ -319,7 +323,7 @@ public class ContentLibraryController {
                                     question.getExplanation(), question.getCorrectAnswer(), question.getPoints(),
                                     question.getOptions().stream().filter(option -> !Boolean.TRUE.equals(option.getDeleted()))
                                             .map(option -> new OptionPreview(option.getId(), option.getOptionText(),
-                                                    option.getIsCorrect(), option.getOrderIndex())).toList())).toList(), null, quiz.getLibraryListed());
+                                                    option.getImageUrl(), option.getIsCorrect(), option.getOrderIndex())).toList())).toList(), null, quiz.getLibraryListed());
             case Assignment assignment -> new LibraryPreview(assignment.getId(), "ASSIGNMENT", assignment.getTitle(),
                     assignment.getDescription(), assignment.getType() == null ? null : assignment.getType().name(),
                     assignment.getFileUrl(), null, null, null, null, assignment.getLibraryListed());
@@ -393,12 +397,14 @@ public class ContentLibraryController {
             @jakarta.validation.constraints.Size(max = 2000) String description,
             EAssignmentType assignmentType,
             @jakarta.validation.constraints.Min(1) Integer durationMinutes,
-            @jakarta.validation.constraints.Min(1) Integer maxAttempts) { }
+            @jakarta.validation.constraints.Min(1) Integer maxAttempts,
+            @jakarta.validation.constraints.Size(max = 2048) String fileUrl,
+            @Valid @jakarta.validation.constraints.Size(max = 500) List<FlashcardDtos.CardRequest> initialCards) { }
     public record CreateLibraryQuizWithQuestionsRequest(@NotBlank @Size(max = 100) String requestId,
             @NotBlank @Size(max = 255) String title, @Size(max = 2000) String description,
             @jakarta.validation.constraints.Min(1) Integer durationMinutes,
             @jakarta.validation.constraints.Min(1) Integer maxAttempts,
-            @NotEmpty @Size(max = 50) List<@Valid CreateQuestionRequest> questions) { }
+            @Size(max = 50) List<@Valid CreateQuestionRequest> questions) { }
     public record LibraryAsset(String id, String assetType, String title, String description, Boolean listed) { }
     public record LibraryPage(List<LibraryAsset> data, int page, int size, long totalElements, int totalPages) { }
     public record LibraryPreview(String id, String assetType, String title, String description, String assignmentType,
@@ -406,6 +412,6 @@ public class ContentLibraryController {
             List<FlashcardPreview> cards, Boolean listed) { }
     public record QuestionPreview(String id, String questionText, String questionType, String codeSnippet,
             String imageUrl, String explanation, String correctAnswer, Integer points, List<OptionPreview> options) { }
-    public record OptionPreview(String id, String optionText, Boolean isCorrect, Integer orderIndex) { }
+    public record OptionPreview(String id, String optionText, String imageUrl, Boolean isCorrect, Integer orderIndex) { }
     public record FlashcardPreview(String id, String frontContent, String backContent, String hint, Integer orderIndex) { }
 }

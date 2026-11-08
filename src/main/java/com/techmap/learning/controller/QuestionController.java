@@ -3,8 +3,10 @@ package com.techmap.learning.controller;
 import com.techmap.learning.dto.ApiResponse;
 import com.techmap.learning.dto.request.CreateQuestionRequest;
 import com.techmap.learning.dto.request.ReorderQuestionsRequest;
+import com.techmap.learning.dto.request.SaveQuizContentRequest;
 import com.techmap.learning.dto.request.UpdateQuestionRequest;
 import com.techmap.learning.dto.response.QuestionResponse;
+import com.techmap.learning.dto.response.QuizContentResponse;
 import com.techmap.learning.service.QuestionService;
 import jakarta.validation.Valid;
 import lombok.AccessLevel;
@@ -37,6 +39,19 @@ import java.util.List;
 public class QuestionController {
 
   QuestionService questionService;
+
+  @PutMapping("/content")
+  public ApiResponse<QuizContentResponse> saveQuizContent(
+      @PathVariable String quizId,
+      @Valid @RequestBody SaveQuizContentRequest request) {
+    QuizContentResponse response = questionService.saveQuizContent(
+        quizId, request, AuthenticationUtil.getUserIdFromToken());
+    return ApiResponse.<QuizContentResponse>builder()
+        .code(1000)
+        .message("Quiz content saved successfully")
+        .result(response)
+        .build();
+  }
 
   /**
    * Create a new question in a quiz.

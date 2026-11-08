@@ -35,6 +35,7 @@ public record SaveContentCopyRequest(
 
     public record OptionCopy(
             @NotBlank @Size(max = 2000) String optionText,
+            @Size(max = 500) String imageUrl,
             @NotNull Boolean isCorrect,
             @NotNull Integer orderIndex) { }
 

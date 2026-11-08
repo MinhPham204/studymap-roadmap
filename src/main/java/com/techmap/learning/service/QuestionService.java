@@ -3,7 +3,9 @@ package com.techmap.learning.service;
 import com.techmap.learning.dto.request.BatchCreateQuestionsRequest;
 import com.techmap.learning.dto.request.CreateQuestionRequest;
 import com.techmap.learning.dto.request.ReorderQuestionsRequest;
+import com.techmap.learning.dto.request.SaveQuizContentRequest;
 import com.techmap.learning.dto.request.UpdateQuestionRequest;
+import com.techmap.learning.dto.response.QuizContentResponse;
 import com.techmap.learning.dto.response.QuestionResponse;
 
 import java.util.List;
@@ -12,6 +14,8 @@ import java.util.List;
  * Service interface for Question management operations within quizzes.
  */
 public interface QuestionService {
+
+  QuizContentResponse saveQuizContent(String quizId, SaveQuizContentRequest request, String teacherId);
 
   /**
    * Create a new question in a quiz.

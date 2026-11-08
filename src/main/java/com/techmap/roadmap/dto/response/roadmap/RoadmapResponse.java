@@ -31,4 +31,5 @@ public class RoadmapResponse {
     ECreationSource creationSource;
     ERoadMapPermission permission;
     int totalStar;
+    boolean hasPublished;
 }

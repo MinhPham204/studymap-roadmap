@@ -24,6 +24,9 @@ public class Option extends BaseModel {
   @Field("option_text")
   String optionText;
 
+  @Field("image_url")
+  String imageUrl;
+
   @Field("is_correct")
   @Builder.Default
   Boolean isCorrect = false;

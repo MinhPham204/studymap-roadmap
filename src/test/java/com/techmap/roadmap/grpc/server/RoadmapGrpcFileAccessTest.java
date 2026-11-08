@@ -2,9 +2,16 @@ package com.techmap.roadmap.grpc.server;
 
 import com.memap.grpc.roadmap.CanAccessRoadmapFileRequest;
 import com.memap.grpc.roadmap.CanAccessRoadmapFileResponse;
+import com.memap.grpc.roadmap.CanAccessQuizAttemptFileRequest;
+import com.memap.grpc.roadmap.FileReferenceRequest;
+import com.memap.grpc.roadmap.FileReferenceResponse;
 import com.techmap.classes.ClassRoadmapAllocation;
 import com.techmap.classes.Classroom;
 import com.techmap.learning.entity.AssignmentSubmission;
+import com.techmap.learning.entity.Option;
+import com.techmap.learning.entity.Question;
+import com.techmap.learning.entity.Quiz;
+import com.techmap.learning.entity.QuizAttempt;
 import com.techmap.roadmap.entity.Node;
 import com.techmap.roadmap.entity.ResourceNode;
 import com.techmap.roadmap.entity.RoadMap;
@@ -13,6 +20,8 @@ import com.techmap.roadmap.entity.RoadmapPublishedCurrent;
 import com.techmap.roadmap.enums.EAccessStatusRoadmap;
 import com.techmap.roadmap.repository.impl.RoadMapRepository;
 import io.grpc.stub.StreamObserver;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.techmap.classes.ClassRoadmapAllocationService;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.query.Query;
@@ -30,7 +39,8 @@ import static org.mockito.Mockito.when;
 class RoadmapGrpcFileAccessTest {
     private final RoadMapRepository roadmaps = mock(RoadMapRepository.class);
     private final MongoTemplate mongo = mock(MongoTemplate.class);
-    private final RoadmapGrpcService service = new RoadmapGrpcService(roadmaps, mongo);
+    private final ClassRoadmapAllocationService allocations = mock(ClassRoadmapAllocationService.class);
+    private final RoadmapGrpcService service = new RoadmapGrpcService(roadmaps, mongo, allocations, new ObjectMapper());
 
     @Test
     void anonymousCanAccessFileOnlyWhenItIsInCurrentPublishedPublicSnapshot() {
@@ -143,10 +153,62 @@ class RoadmapGrpcFileAccessTest {
         assertThat(check("evidence-file", "teacher-2").getAllowed()).isFalse();
     }
 
+    @Test
+    void quizAttemptImageAccessRequiresExactSnapshotFileAndAttemptLearner() {
+        Quiz snapshot = Quiz.builder().teacherId("teacher").questions(List.of(Question.builder()
+                .imageUrl("/file/question-image/download")
+                .options(List.of(Option.builder().imageUrl("/file/option-image/download").build()))
+                .build())).build();
+        QuizAttempt attempt = QuizAttempt.builder().studentId("student").quiz(snapshot).build();
+        when(mongo.findById("attempt-1", QuizAttempt.class)).thenReturn(attempt);
+
+        assertThat(checkAttempt("attempt-1", "option-image", "student").getAllowed()).isTrue();
+        assertThat(checkAttempt("attempt-1", "unrelated-image", "student").getAllowed()).isFalse();
+        assertThat(checkAttempt("attempt-1", "option-image", "other-student").getAllowed()).isFalse();
+    }
+
+    @Test
+    void classAttemptImageAccessChecksHistoricalAllocationMembership() {
+        Quiz snapshot = Quiz.builder().teacherId("teacher").roadmapId("r1").questions(List.of(Question.builder()
+                .options(List.of(Option.builder().imageUrl("/file/history-image/download").build())).build())).build();
+        QuizAttempt attempt = QuizAttempt.builder().studentId("student").allocationId("allocation-1")
+                .roadmapVersionId("roadmap-version-1").quiz(snapshot).build();
+        when(mongo.findById("attempt-history", QuizAttempt.class)).thenReturn(attempt);
+
+        assertThat(checkAttempt("attempt-history", "history-image", "student").getAllowed()).isTrue();
+        assertThat(checkAttempt("attempt-history", "history-image", "other-student").getAllowed()).isFalse();
+        org.mockito.Mockito.verify(allocations).requireHistoricalLearnerVersion(
+                "allocation-1", "r1", "roadmap-version-1", "student");
+    }
+
+    @Test
+    void learningFileReferenceCheckFindsOptionIllustrations() {
+        when(mongo.exists(any(Query.class), eq(Question.class))).thenReturn(true);
+        AtomicReference<FileReferenceResponse> response = new AtomicReference<>();
+        service.isLearningFileReferenced(FileReferenceRequest.newBuilder().setFileId("option-image").build(), new StreamObserver<>() {
+            @Override public void onNext(FileReferenceResponse value) { response.set(value); }
+            @Override public void onError(Throwable error) { throw new AssertionError(error); }
+            @Override public void onCompleted() { }
+        });
+        assertThat(response.get().getVerified()).isTrue();
+        assertThat(response.get().getReferenced()).isTrue();
+    }
+
     private CanAccessRoadmapFileResponse check(String fileId, String userId) {
         AtomicReference<CanAccessRoadmapFileResponse> response = new AtomicReference<>();
         service.canAccessRoadmapFile(CanAccessRoadmapFileRequest.newBuilder()
                 .setRoadmapId("r1").setFileId(fileId).setUserId(userId).build(), new StreamObserver<>() {
+            @Override public void onNext(CanAccessRoadmapFileResponse value) { response.set(value); }
+            @Override public void onError(Throwable error) { throw new AssertionError(error); }
+            @Override public void onCompleted() { }
+        });
+        return response.get();
+    }
+
+    private CanAccessRoadmapFileResponse checkAttempt(String attemptId, String fileId, String userId) {
+        AtomicReference<CanAccessRoadmapFileResponse> response = new AtomicReference<>();
+        service.canAccessQuizAttemptFile(CanAccessQuizAttemptFileRequest.newBuilder()
+                .setAttemptId(attemptId).setFileId(fileId).setUserId(userId).build(), new StreamObserver<>() {
             @Override public void onNext(CanAccessRoadmapFileResponse value) { response.set(value); }
             @Override public void onError(Throwable error) { throw new AssertionError(error); }
             @Override public void onCompleted() { }

@@ -129,7 +129,7 @@ public class QuizServiceImpl implements QuizService {
         if (question.getOptions() != null) question.getOptions().stream()
             .filter(option -> !Boolean.TRUE.equals(option.getDeleted()))
             .forEach(option -> questionCopy.addOption(Option.builder().optionText(option.getOptionText())
-                .isCorrect(option.getIsCorrect()).orderIndex(option.getOrderIndex()).build()));
+                .imageUrl(option.getImageUrl()).isCorrect(option.getIsCorrect()).orderIndex(option.getOrderIndex()).build()));
         copy.addQuestion(questionCopy);
       });
     }

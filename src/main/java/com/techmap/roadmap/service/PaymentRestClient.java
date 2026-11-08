@@ -5,6 +5,7 @@ import com.techmap.roadmap.dto.response.payment.PlanLimitsResponse;
 import com.techmap.shared.exception.AppException;
 import com.techmap.shared.exception.ErrorCode;
 import com.techmap.shared.utils.AuthenticationUtil;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
@@ -12,9 +13,11 @@ import org.springframework.http.HttpMethod;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestTemplate;
 import org.springframework.web.client.HttpClientErrorException;
+import org.springframework.web.client.RestClientResponseException;
 import org.springframework.beans.factory.annotation.Value;
 
 @Service
+@Slf4j
 public class PaymentRestClient {
     private final RestTemplate paymentRestTemplate;
     private final String internalApiKey;
@@ -62,12 +65,13 @@ public class PaymentRestClient {
     public PlanLimitsResponse getPlanLimits() {
         try {
             var headers = new HttpHeaders();
-            headers.set(HttpHeaders.AUTHORIZATION, AuthenticationUtil.getRawTokenString());
+            headers.set("X-Internal-Api-Key", internalApiKey);
             var response = paymentRestTemplate.exchange(
-                    "/api/v1/subscriptions/current/plan-limits",
+                    "/api/v1/internal/subscriptions/plan-limits-for-user?userId={userId}",
                     HttpMethod.GET,
                     new HttpEntity<Void>(headers),
-                    JsonNode.class);
+                    JsonNode.class,
+                    AuthenticationUtil.getUserIdFromToken());
 
             JsonNode envelope = response.getBody();
             if (!response.getStatusCode().is2xxSuccessful()
@@ -77,7 +81,8 @@ public class PaymentRestClient {
                 throw new IllegalArgumentException("Invalid payment plan limits response");
             }
 
-            JsonNode limits = envelope.get("result");
+            // payment-service ApiResponse serializes its payload as `data` (not `result`).
+            JsonNode limits = envelope.get("data");
             if (limits == null || !limits.isObject()
                     || !isInteger(limits.get("maxRoadmaps"))
                     || (!isInteger(limits.get("storageGb")) && !isLong(limits.get("uploadBytesPerPeriod")))) {
@@ -95,6 +100,12 @@ public class PaymentRestClient {
             String periodId = limits.hasNonNull("periodId") ? limits.get("periodId").asText() : null;
             return new PlanLimitsResponse(maxRoadmaps, storageGb, periodId, uploadBytes);
         } catch (RuntimeException failure) {
+            String reason = failure instanceof RestClientResponseException responseFailure
+                    ? "HTTP " + responseFailure.getStatusCode().value()
+                    : failure instanceof IllegalArgumentException invalidResponse
+                            ? invalidResponse.getMessage()
+                            : failure.getClass().getSimpleName();
+            log.warn("Could not retrieve plan limits from payment-service: {}", reason);
             // Fail closed and avoid leaking upstream response details.
             throw new AppException(ErrorCode.PAYMENT_PLAN_LIMITS_UNAVAILABLE);
         }

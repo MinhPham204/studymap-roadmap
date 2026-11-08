@@ -43,6 +43,8 @@ Authorization: Bearer <access_token>
 
 | Endpoint           | Method | Teacher | Admin | Student |
 | ------------------ | ------ | ------: | ----: | ------: |
+| List category groups | GET    |      ✅ |    ✅ |      ❌ |
+| Create/update/delete group | POST/PUT/DELETE | ❌ | ✅ | ❌ |
 | Get all categories | GET    |      ✅ |    ✅ |      ❌ |
 | Get category by id | GET    |      ✅ |    ✅ |      ❌ |
 | Create category    | POST   |      ❌ |    ✅ |      ❌ |
@@ -79,7 +81,9 @@ The controller wraps all responses in the same structure:
 {
   "id": "67f0a123bcde4567890f1111",
   "name": "Backend",
-  "description": "Roadmaps related to backend engineering"
+  "description": "Roadmaps related to backend engineering",
+  "groupId": "group-1",
+  "groupName": "Information Technology"
 }
 ```
 
@@ -88,7 +92,8 @@ The controller wraps all responses in the same structure:
 ```json
 {
   "name": "Backend",
-  "description": "Roadmaps related to backend engineering"
+  "description": "Roadmaps related to backend engineering",
+  "groupId": "group-1"
 }
 ```
 
@@ -96,6 +101,14 @@ The controller wraps all responses in the same structure:
 
 - `name` is required and cannot be blank
 - `description` is required and cannot be blank
+- `groupId` is required for create/update and must refer to an active group
+
+### Category groups
+
+- `GET /api/roadmap-category/groups` lists active groups and their category counts. Legacy categories appear under `Chưa phân nhóm` with the synthetic ID `__ungrouped__`.
+- `POST /api/roadmap-category/groups` creates `{ "name": "Information Technology" }` (ADMIN only).
+- `PUT /api/roadmap-category/groups/{id}` renames a group (ADMIN only).
+- `DELETE /api/roadmap-category/groups/{id}` soft-deletes an empty group. The server rejects deletion while active categories reference it.
 
 ---
 
@@ -126,12 +139,16 @@ Authorization: Bearer <access_token>
     {
       "id": "cat-1",
       "name": "Backend",
-      "description": "Backend development roadmap"
+      "description": "Backend development roadmap",
+      "groupId": "group-1",
+      "groupName": "Information Technology"
     },
     {
       "id": "cat-2",
       "name": "Frontend",
-      "description": "Frontend development roadmap"
+      "description": "Frontend development roadmap",
+      "groupId": "group-1",
+      "groupName": "Information Technology"
     }
   ]
 }
@@ -139,7 +156,7 @@ Authorization: Bearer <access_token>
 
 ### Frontend usage
 
-Use this endpoint to populate:
+Use this endpoint together with `GET /api/roadmap-category/groups` to populate:
 
 - roadmap creation dropdowns
 - roadmap edit forms
@@ -171,7 +188,9 @@ Authorization: Bearer <access_token>
   "result": {
     "id": "cat-1",
     "name": "Backend",
-    "description": "Backend development roadmap"
+    "description": "Backend development roadmap",
+    "groupId": "group-1",
+    "groupName": "Information Technology"
   }
 }
 ```
@@ -198,7 +217,8 @@ Content-Type: application/json
 ```json
 {
   "name": "DevOps",
-  "description": "Roadmaps for deployment, cloud, and CI/CD"
+  "description": "Roadmaps for deployment, cloud, and CI/CD",
+  "groupId": "group-1"
 }
 ```
 
@@ -238,7 +258,8 @@ Content-Type: application/json
 ```json
 {
   "name": "Backend Engineering",
-  "description": "Updated backend learning roadmaps"
+  "description": "Updated backend learning roadmaps",
+  "groupId": "group-1"
 }
 ```
 
@@ -251,7 +272,9 @@ Content-Type: application/json
   "result": {
     "id": "cat-1",
     "name": "Backend Engineering",
-    "description": "Updated backend learning roadmaps"
+    "description": "Updated backend learning roadmaps",
+    "groupId": "group-1",
+    "groupName": "Information Technology"
   }
 }
 ```
@@ -327,8 +350,8 @@ Occurs when:
 
 ### For teachers
 
-- call the list API when opening roadmap create or edit screens
-- render category options in a select component
+- call both the group and category list APIs when opening roadmap create or edit screens
+- render categories grouped by group name and keep the selected `roadmapCategoryId`
 - do not show management buttons such as create, edit, or delete
 
 ### For admins
@@ -352,11 +375,20 @@ export interface RoadmapCategoryResponse {
   id: string;
   name: string;
   description: string;
+  groupId: string;
+  groupName: string;
 }
 
 export interface RoadmapCategoryRequest {
   name: string;
   description: string;
+  groupId: string;
+}
+
+export interface RoadmapCategoryGroupResponse {
+  id: string;
+  name: string;
+  categoryCount: number;
 }
 ```
 

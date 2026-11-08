@@ -22,6 +22,9 @@ public class CreateOptionRequest {
   @NotBlank(message = "Option text is required")
   String optionText;
 
+  @jakarta.validation.constraints.Size(max = 500, message = "Image URL must not exceed 500 characters")
+  String imageUrl;
+
   @NotNull(message = "isCorrect flag is required")
   Boolean isCorrect;
 

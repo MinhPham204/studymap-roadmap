@@ -78,6 +78,18 @@ public class RoadmapAssetUsageService {
                 // Do not reveal another teacher's class placement.
             }
         }
+        if (type == RoadmapActivityAttachment.AssetType.QUIZ) {
+            Quiz quiz = mongo.findById(assetId, Quiz.class);
+            if (quiz != null && Objects.equals(teacherId, quiz.getTeacherId())
+                    && (org.springframework.util.StringUtils.hasText(quiz.getRoadmapId())
+                    || org.springframework.util.StringUtils.hasText(quiz.getNodeId()))) {
+                RoadMap roadmap = org.springframework.util.StringUtils.hasText(quiz.getRoadmapId())
+                        ? mongo.findById(quiz.getRoadmapId(), RoadMap.class) : null;
+                usages.add(new AssetUsage("LEGACY_DIRECT", quiz.getRoadmapId(), roadmap == null ? null : roadmap.getName(),
+                        quiz.getId(), quiz.getId(), org.springframework.util.StringUtils.hasText(quiz.getNodeId()) ? "NODE" : "ROADMAP",
+                        quiz.getNodeId(), null, null, null, null, null, null));
+            }
+        }
         return List.copyOf(usages);
     }
 

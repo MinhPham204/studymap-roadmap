@@ -15,4 +15,7 @@ public class CreateRoadmapCategoryRequest {
 
     @NotBlank(message = "Roadmap category description cannot be blank")
     String description;
+
+    @NotBlank(message = "Roadmap category group is required")
+    String groupId;
 }

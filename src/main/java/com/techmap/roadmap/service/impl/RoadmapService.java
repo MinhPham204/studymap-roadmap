@@ -41,6 +41,8 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Criteria;
+import org.springframework.data.mongodb.core.query.Query;
 import org.bson.types.ObjectId;
 import java.time.Instant;
 import com.techmap.roadmap.dto.response.roadmapcategory.RoadmapCategoryResponse;
@@ -628,16 +630,37 @@ public class RoadmapService implements IRoadMapService {
         private List<RoadmapResponse> toRoadmapResponses(List<RoadMap> roadMaps, boolean includeNodes,
                         boolean includeEdges) {
                 Map<String, Integer> totalStarsByRoadmapId = getTotalStarsByRoadmapIds(roadMaps);
+                List<String> roadmapIds = roadMaps.stream()
+                                .map(RoadMap::getId)
+                                .filter(StringUtils::hasText)
+                                .toList();
+                Set<String> publishedRoadmapIds = roadmapIds.isEmpty() ? Set.of()
+                                : mongoTemplate.find(Query.query(Criteria.where("roadmapId").in(roadmapIds)),
+                                                RoadmapPublishedCurrent.class)
+                                                .stream()
+                                                .filter(this::hasExplicitPublish)
+                                                .map(RoadmapPublishedCurrent::getRoadmapId)
+                                                .collect(Collectors.toSet());
                 return roadMaps.stream()
                                 .map(roadMap -> toRoadmapResponse(roadMap, includeNodes, includeEdges,
-                                                totalStarsByRoadmapId))
+                                                totalStarsByRoadmapId, publishedRoadmapIds.contains(roadMap.getId())))
                                 .toList();
         }
 
+        private boolean hasExplicitPublish(RoadmapPublishedCurrent published) {
+                return published != null && published.getOutboxEntries() != null && published.getOutboxEntries().stream()
+                                .anyMatch(entry -> StringUtils.hasText(entry.getPublishRequestId()));
+        }
+
+        private boolean hasExplicitPublish(String roadmapId) {
+                return hasExplicitPublish(mongoTemplate.findById(roadmapId, RoadmapPublishedCurrent.class));
+        }
+
         private RoadmapResponse toRoadmapResponse(RoadMap roadMap, boolean includeNodes, boolean includeEdges,
-                        Map<String, Integer> totalStarsByRoadmapId) {
+                        Map<String, Integer> totalStarsByRoadmapId, boolean hasPublished) {
                 RoadmapResponse response = roadmapMapper.toRoadmapResponse(roadMap);
                 response.setTotalStar(totalStarsByRoadmapId.getOrDefault(roadMap.getId(), 0));
+                response.setHasPublished(hasPublished);
                 if (!includeNodes) {
                         response.setNodes(null);
                 }
@@ -833,7 +856,8 @@ public class RoadmapService implements IRoadMapService {
                 roadMap.setScope(scope == EAccessStatusRoadmap.PUBLIC ? EAccessStatusRoadmap.PUBLIC
                                 : EAccessStatusRoadmap.GROUP);
                 roadMapRepository.save(roadMap);
-                return toRoadmapResponse(roadMap, false, false, getTotalStarsByRoadmapIds(List.of(roadMap)));
+                return toRoadmapResponse(roadMap, false, false, getTotalStarsByRoadmapIds(List.of(roadMap)),
+                                hasExplicitPublish(roadMap.getId()));
         }
 
         @Override
