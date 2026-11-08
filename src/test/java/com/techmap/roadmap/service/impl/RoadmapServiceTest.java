@@ -306,8 +306,7 @@ class RoadmapServiceTest {
                 .thenReturn(Optional.of(new RoadmapCategory()));
         when(paymentRestClient.getPlanLimits()).thenThrow(new AppException(ErrorCode.PAYMENT_PLAN_LIMITS_UNAVAILABLE));
         var mvc = org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(
-                new com.techmap.roadmap.controller.RoadMapController(roadmapService,
-                        mock(com.techmap.roadmap.service.impl.RoadmapDuplicationService.class)))
+                new com.techmap.roadmap.controller.RoadMapController(roadmapService, mock(com.techmap.roadmap.service.impl.RoadmapDuplicationService.class)))
                 .setControllerAdvice(new com.techmap.shared.exception.GlobalExceptionHandler()).build();
         mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/api/roadmap")
                 .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
