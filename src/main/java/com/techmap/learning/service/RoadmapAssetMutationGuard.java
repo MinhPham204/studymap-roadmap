@@ -28,6 +28,9 @@ public class RoadmapAssetMutationGuard {
             usedByLegacyDirectReference = quiz != null
                     && (org.springframework.util.StringUtils.hasText(quiz.getRoadmapId())
                     || org.springframework.util.StringUtils.hasText(quiz.getNodeId()));
+            boolean usedByAttempt = mongo.exists(Query.query(Criteria.where("quizId").is(assetId)
+                    .and("deleted").ne(true)), com.techmap.learning.entity.QuizAttempt.class);
+            if (usedByAttempt) return false;
         }
         return !usedByDraft && !usedByPublished && !usedByClass && !usedByLegacyDirectReference;
     }
