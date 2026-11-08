@@ -72,6 +72,14 @@ public class GlobalExceptionHandler {
         return ResponseEntity.status(errorCode.getStatusCode()).body(apiResponse);
     }
 
+    @ExceptionHandler(VideoGateException.class)
+    ResponseEntity<ApiResponse<java.util.List<VideoGateException.MissingVideo>>> handlingVideoGate(VideoGateException exception) {
+        var code = ErrorCode.VIDEO_GATE_NOT_MET;
+        return ResponseEntity.status(code.getStatusCode()).body(
+                ApiResponse.<java.util.List<VideoGateException.MissingVideo>>builder()
+                        .code(code.getCode()).message(code.getMessage()).result(exception.getMissingVideos()).build());
+    }
+
     @ExceptionHandler(AccessDeniedException.class)
     ResponseEntity<ApiResponse<Void>> handlingAccessDeniedException(AccessDeniedException exception) {
         log.info("Access Denied: {}", exception.getMessage());

@@ -58,7 +58,11 @@ public enum ErrorCode {
     ROADMAP_VERSION_NOT_FOUND(1039, "Published roadmap version was not found.", HttpStatus.NOT_FOUND),
     DRAFT_PUBLISHED_CONFLICT(1040, "The current Published roadmap changed after this Draft was based on it. Review the changes before publishing.", HttpStatus.CONFLICT),
     PLACEMENT_RECONCILIATION_REQUIRED(1041, "Resolve class-only activities on nodes removed from this Draft before publishing.", HttpStatus.CONFLICT),
-    LEARNING_ASSET_IMMUTABLE(1049, "This learning asset is attached to Published content or a class allocation. Duplicate it to make changes.", HttpStatus.CONFLICT);
+    LEARNING_ASSET_IMMUTABLE(1049, "This learning asset is attached to Published content or a class allocation. Duplicate it to make changes.", HttpStatus.CONFLICT),
+    RESOURCE_STUDY_SESSION_INVALID(1050, "Study session is missing, expired or does not match this resource.", HttpStatus.CONFLICT),
+    RESOURCE_READER_END_REQUIRED(1051, "Reach the end in the reader before confirming completion.", HttpStatus.CONFLICT),
+    RESOURCE_STUDY_REVISION_CHANGED(1052, "Published resource changed. Reopen the current content.", HttpStatus.CONFLICT),
+    RESOURCE_STUDY_KIND_INVALID(1053, "This resource does not support the requested study action.", HttpStatus.BAD_REQUEST);
 
     ErrorCode(int code, String message, HttpStatusCode statusCode) {
         this.code = code;

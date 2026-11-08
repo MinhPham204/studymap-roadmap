@@ -20,5 +20,13 @@ public record CreateAndAttachRoadmapActivityRequest(
         @Valid CreateQuizRequest quiz,
         @Valid CreateAssignmentRequest assignment,
         @Valid FlashcardDtos.CreateSetRequest flashcard,
-        @Valid List<CreateQuestionRequest> initialQuestions) {
+        @Valid List<CreateQuestionRequest> initialQuestions,
+        @Valid List<FlashcardDtos.CardRequest> initialCards) {
+
+    public CreateAndAttachRoadmapActivityRequest(String requestId, RoadmapActivityAttachment.AssetType assetType,
+            RoadmapActivityAttachment.Scope scope, String nodeId, Integer position, CreateQuizRequest quiz,
+            CreateAssignmentRequest assignment, FlashcardDtos.CreateSetRequest flashcard,
+            List<CreateQuestionRequest> initialQuestions) {
+        this(requestId, assetType, scope, nodeId, position, quiz, assignment, flashcard, initialQuestions, null);
+    }
 }

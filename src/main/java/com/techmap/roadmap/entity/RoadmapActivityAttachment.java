@@ -13,6 +13,7 @@ public class RoadmapActivityAttachment {
     AssetType assetType;
     String assetId;
     int position;
+    java.util.List<String> requiredVideoResourceIds;
 
     public enum Scope { ROADMAP, NODE }
     public enum AssetType { QUIZ, ASSIGNMENT, FLASHCARD }

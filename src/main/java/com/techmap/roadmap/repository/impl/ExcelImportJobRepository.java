@@ -7,6 +7,7 @@ import org.springframework.data.mongodb.repository.MongoRepository;
 import org.springframework.stereotype.Repository;
 
 import java.util.Optional;
+import com.techmap.roadmap.enums.EImportJobStatus;
 
 @Repository
 public interface ExcelImportJobRepository extends MongoRepository<ExcelImportJob, String> {
@@ -16,4 +17,6 @@ public interface ExcelImportJobRepository extends MongoRepository<ExcelImportJob
     Optional<ExcelImportJob> findByIdAndRequestedBy(String id, String requestedBy);
 
     Optional<ExcelImportJob> findByIdAndRoadmapId(String id, String roadmapId);
+
+    Page<ExcelImportJob> findByStatusOrderByCreatedAtDesc(EImportJobStatus status, Pageable pageable);
 }

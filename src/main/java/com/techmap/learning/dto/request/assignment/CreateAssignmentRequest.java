@@ -20,10 +20,16 @@ public record CreateAssignmentRequest(
 
         Date endDate,
 
-        String allocationId) {
+        String allocationId,
+
+        @Size(max = 2048, message = "Attachment URL cannot exceed 2048 characters") String fileUrl) {
 
     public CreateAssignmentRequest(String title, String description, EAssignmentType type, boolean visible, Date startDate, Date endDate) {
-        this(title, description, type, visible, startDate, endDate, null);
+        this(title, description, type, visible, startDate, endDate, null, null);
+    }
+
+    public CreateAssignmentRequest(String title, String description, EAssignmentType type, boolean visible, Date startDate, Date endDate, String allocationId) {
+        this(title, description, type, visible, startDate, endDate, allocationId, null);
     }
 }
 

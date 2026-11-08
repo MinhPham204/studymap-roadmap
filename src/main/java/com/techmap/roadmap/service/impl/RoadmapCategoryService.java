@@ -5,6 +5,7 @@ import com.techmap.roadmap.dto.response.roadmapcategory.RoadmapCategoryResponse;
 import com.techmap.roadmap.entity.RoadmapCategory;
 import com.techmap.roadmap.mapper.RoadmapCategoryMapper;
 import com.techmap.roadmap.repository.impl.RoadmapCategoryRepository;
+import com.techmap.roadmap.audit.AdminAuditOutboxWriter;
 import com.techmap.roadmap.service.IRoadmapCategoryService;
 import com.techmap.shared.exception.AppException;
 import com.techmap.shared.exception.ErrorCode;
@@ -26,6 +27,7 @@ import java.util.List;
 public class RoadmapCategoryService implements IRoadmapCategoryService {
     RoadmapCategoryRepository roadmapCategoryRepository;
     RoadmapCategoryMapper roadmapCategoryMapper;
+    AdminAuditOutboxWriter auditOutbox;
 
     @Override
     public List<RoadmapCategoryResponse> getAllRoadmapCategory(String categoryName) {
@@ -43,28 +45,37 @@ public class RoadmapCategoryService implements IRoadmapCategoryService {
     }
 
     @Override
-    public Boolean createRoadmapCategory(CreateRoadmapCategoryRequest request) {
+    public Boolean createRoadmapCategory(CreateRoadmapCategoryRequest request, String actor) {
         RoadmapCategory roadmapCategory = roadmapCategoryRepository.save(RoadmapCategory.builder()
                 .name(request.getName().trim())
                 .description(request.getDescription().trim())
                 .build());
+        auditOutbox.write("roadmap.category.create." + roadmapCategory.getId(), actor, roadmapCategory.getId(),
+                "ROADMAP_CATEGORY_CREATE", java.util.Map.of(), categoryState(roadmapCategory));
         return roadmapCategory != null;
     }
 
     @Override
     public RoadmapCategoryResponse updateRoadmapCategory(String roadmapCategoryId,
-            CreateRoadmapCategoryRequest request) {
+            CreateRoadmapCategoryRequest request, String actor) {
         RoadmapCategory roadmapCategory = getActiveCategoryById(roadmapCategoryId);
+        var before = categoryState(roadmapCategory);
         roadmapCategory.setName(request.getName().trim());
         roadmapCategory.setDescription(request.getDescription().trim());
-        return roadmapCategoryMapper.toRoadmapCategoryResponse(roadmapCategoryRepository.save(roadmapCategory));
+        RoadmapCategory saved = roadmapCategoryRepository.save(roadmapCategory);
+        auditOutbox.write("roadmap.category.update." + saved.getId() + "." + java.util.UUID.randomUUID(), actor, saved.getId(),
+                "ROADMAP_CATEGORY_UPDATE", before, categoryState(saved));
+        return roadmapCategoryMapper.toRoadmapCategoryResponse(saved);
     }
 
     @Override
-    public Boolean deleteRoadmapCategory(String roadmapCategoryId) {
+    public Boolean deleteRoadmapCategory(String roadmapCategoryId, String actor) {
         RoadmapCategory roadmapCategory = getActiveCategoryById(roadmapCategoryId);
+        var before = categoryState(roadmapCategory);
         roadmapCategory.setIsDeleted(true);
         roadmapCategoryRepository.save(roadmapCategory);
+        auditOutbox.write("roadmap.category.delete." + roadmapCategoryId + "." + java.util.UUID.randomUUID(),
+                actor, roadmapCategoryId, "ROADMAP_CATEGORY_DELETE", before, categoryState(roadmapCategory));
         return true;
     }
 
@@ -76,5 +87,10 @@ public class RoadmapCategoryService implements IRoadmapCategoryService {
     private RoadmapCategory getActiveCategoryById(String roadmapCategoryId) {
         return roadmapCategoryRepository.findByIdAndIsDeletedFalse(roadmapCategoryId)
                 .orElseThrow(() -> new AppException(ErrorCode.ROADMAP_CATEGORY_NOT_EXIST));
+    }
+
+    private java.util.Map<String, Object> categoryState(RoadmapCategory category) {
+        return java.util.Map.of("categoryId", category.getId(), "name", category.getName(),
+                "description", category.getDescription() == null ? "" : category.getDescription());
     }
 }

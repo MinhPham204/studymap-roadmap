@@ -43,13 +43,13 @@ class RoadmapActivityCreationServiceTest {
     }
 
     @Test
-    void createsAssignmentWithoutClassAllocationAndAttachesItToSelectedDraftNode() {
+    void createsAssignmentWithoutClassAllocationAndAttachesItToSelectedDraftRoadmap() {
         setupIdempotency();
         when(assignments.createAssignment(eq("roadmap-1"), any())).thenReturn(AssignmentResponse.builder()
                 .id("assignment-1").title("Practice").build());
         when(drafts.attachActivity(eq("roadmap-1"), any(), eq("teacher-1"))).thenReturn(mock(RoadmapDraftResponse.class));
         var request = new CreateAndAttachRoadmapActivityRequest("request-assignment", RoadmapActivityAttachment.AssetType.ASSIGNMENT,
-                RoadmapActivityAttachment.Scope.NODE, "node-1", 2, null,
+                RoadmapActivityAttachment.Scope.ROADMAP, null, 2, null,
                 new CreateAssignmentRequest("Practice", "Description", EAssignmentType.TEXT_SUBMISSION, false,
                         new Date(1000), new Date(2000), null), null, null);
 
@@ -58,16 +58,17 @@ class RoadmapActivityCreationServiceTest {
         assertThat(result.assetId()).isEqualTo("assignment-1");
         var attached = org.mockito.ArgumentCaptor.forClass(AttachRoadmapActivityRequest.class);
         verify(drafts).attachActivity(eq("roadmap-1"), attached.capture(), eq("teacher-1"));
-        assertThat(attached.getValue().scope()).isEqualTo(RoadmapActivityAttachment.Scope.NODE);
-        assertThat(attached.getValue().nodeId()).isEqualTo("node-1");
+        assertThat(attached.getValue().scope()).isEqualTo(RoadmapActivityAttachment.Scope.ROADMAP);
+        assertThat(attached.getValue().nodeId()).isNull();
         assertThat(attached.getValue().assetId()).isEqualTo("assignment-1");
-        verify(assignments).createAssignment(eq("roadmap-1"), argThat(value -> value.allocationId() == null && !value.visible()));
+        verify(assignments).createAssignment(eq("roadmap-1"), argThat(value -> value.allocationId() == null
+                && !value.visible() && value.startDate() == null && value.endDate() == null));
     }
 
     @Test
     void createsFlashcardSetAsHiddenLibraryAssetBeforeDraftAttachment() {
         setupIdempotency();
-        when(flashcards.createSet(any(), eq("teacher-1"))).thenAnswer(invocation -> {
+        when(flashcards.createSetWithInitialCards(any(), any(), eq("teacher-1"))).thenAnswer(invocation -> {
             FlashcardDtos.CreateSetRequest created = invocation.getArgument(0);
             assertThat(created.getRoadmapId()).isEqualTo("roadmap-1");
             assertThat(created.getNodeId()).isNull();
@@ -78,7 +79,8 @@ class RoadmapActivityCreationServiceTest {
         FlashcardDtos.CreateSetRequest content = FlashcardDtos.CreateSetRequest.builder().title("Vocabulary")
                 .description("Unit terms").visible(true).build();
         var request = new CreateAndAttachRoadmapActivityRequest("request-flashcard", RoadmapActivityAttachment.AssetType.FLASHCARD,
-                RoadmapActivityAttachment.Scope.NODE, "node-1", 0, null, null, content, null);
+                RoadmapActivityAttachment.Scope.ROADMAP, null, 0, null, null, content, null,
+                java.util.List.of(FlashcardDtos.CardRequest.builder().frontContent("Term").backContent("Definition").build()));
 
         var result = service.createAndAttach("roadmap-1", request, "teacher-1");
 
@@ -86,6 +88,7 @@ class RoadmapActivityCreationServiceTest {
         verify(drafts).attachActivity(eq("roadmap-1"), argThat(value ->
                 value.assetType() == RoadmapActivityAttachment.AssetType.FLASHCARD && value.assetId().equals("flashcard-1")),
                 eq("teacher-1"));
+        verify(flashcards).createSetWithInitialCards(eq(content), anyList(), eq("teacher-1"));
     }
 
     @Test
@@ -101,7 +104,7 @@ class RoadmapActivityCreationServiceTest {
         when(drafts.attachActivity(eq("roadmap-1"), any(), eq("teacher-1"))).thenReturn(mock(RoadmapDraftResponse.class));
         when(drafts.getOrInitialize("roadmap-1")).thenReturn(mock(RoadmapDraftResponse.class));
         var request = new CreateAndAttachRoadmapActivityRequest("same-request", RoadmapActivityAttachment.AssetType.ASSIGNMENT,
-                RoadmapActivityAttachment.Scope.NODE, "node-1", 0, null,
+                RoadmapActivityAttachment.Scope.ROADMAP, null, 0, null,
                 new CreateAssignmentRequest("Practice", "Text", EAssignmentType.TEXT_SUBMISSION, false, null, null, null), null, null);
 
         var first = service.createAndAttach("roadmap-1", request, "teacher-1");
@@ -113,7 +116,38 @@ class RoadmapActivityCreationServiceTest {
     }
 
     @Test
-    void rejectsRoadmapScopedCreation() {
+    void rejectsNodeScopedCreationForAssignment() {
+        var request = new CreateAndAttachRoadmapActivityRequest("request-node-assignment", RoadmapActivityAttachment.AssetType.ASSIGNMENT,
+                RoadmapActivityAttachment.Scope.NODE, "node-1", 0, null,
+                new CreateAssignmentRequest("Practice", "Text", EAssignmentType.TEXT_SUBMISSION, false, null, null, null), null, null);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.createAndAttach("roadmap-1", request, "teacher-1"))
+                .isInstanceOf(com.techmap.shared.exception.AppException.class);
+        verifyNoInteractions(quizzes, assignments, flashcards, drafts, mongo);
+    }
+
+    @Test
+    void rejectsAssignmentWithoutLearnerInstructionsBeforePersisting() {
+        var request = new CreateAndAttachRoadmapActivityRequest("request-no-instructions", RoadmapActivityAttachment.AssetType.ASSIGNMENT,
+                RoadmapActivityAttachment.Scope.ROADMAP, null, 0, null,
+                new CreateAssignmentRequest("Practice", "   ", EAssignmentType.TEXT_SUBMISSION, false, null, null, null), null, null);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.createAndAttach("roadmap-1", request, "teacher-1"))
+                .isInstanceOf(com.techmap.shared.exception.AppException.class);
+        verifyNoInteractions(assignments, drafts, mongo);
+    }
+
+    @Test
+    void rejectsFlashcardSetWithoutACompleteFirstCardBeforePersisting() {
+        var request = new CreateAndAttachRoadmapActivityRequest("request-invalid-card", RoadmapActivityAttachment.AssetType.FLASHCARD,
+                RoadmapActivityAttachment.Scope.ROADMAP, null, 0, null, null,
+                FlashcardDtos.CreateSetRequest.builder().title("Vocabulary").build(), null,
+                java.util.List.of(FlashcardDtos.CardRequest.builder().frontContent("Term").backContent(" ").build()));
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.createAndAttach("roadmap-1", request, "teacher-1"))
+                .isInstanceOf(com.techmap.shared.exception.AppException.class);
+        verifyNoInteractions(flashcards, drafts, mongo);
+    }
+
+    @Test
+    void rejectsRoadmapScopedCreationWithoutAssetPayload() {
         var request = new CreateAndAttachRoadmapActivityRequest("request-roadmap", RoadmapActivityAttachment.AssetType.QUIZ,
                 RoadmapActivityAttachment.Scope.ROADMAP, null, 0, null, null, null, null);
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.createAndAttach("roadmap-1", request, "teacher-1"))

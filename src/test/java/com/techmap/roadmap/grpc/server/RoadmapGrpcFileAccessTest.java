@@ -51,7 +51,23 @@ class RoadmapGrpcFileAccessTest {
 
         assertThat(allowed.getAllowed()).isTrue();
         assertThat(allowed.getScope()).isEqualTo("PUBLISHED");
+        assertThat(allowed.getVerified()).isTrue();
         assertThat(unrelated.getAllowed()).isFalse();
+        assertThat(unrelated.getVerified()).isTrue();
+    }
+
+    @Test
+    void lookupFailureIsNotReportedAsVerifiedNoReference() {
+        when(roadmaps.findByIdAndIsDeletedFalse("r1")).thenThrow(new IllegalStateException("database unavailable"));
+        when(mongo.findById("r1", RoadmapDraft.class)).thenReturn(null);
+        when(mongo.findById("r1", RoadmapPublishedCurrent.class)).thenReturn(null);
+        when(mongo.find(any(Query.class), eq(AssignmentSubmission.class))).thenThrow(
+                new IllegalStateException("evidence source unavailable"));
+
+        CanAccessRoadmapFileResponse result = check("file", "");
+
+        assertThat(result.getScope()).isEqualTo("UNKNOWN");
+        assertThat(result.getVerified()).isFalse();
     }
 
     @Test

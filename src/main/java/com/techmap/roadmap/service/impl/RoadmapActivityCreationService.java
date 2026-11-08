@@ -47,6 +47,7 @@ public class RoadmapActivityCreationService {
         if (previous != null) return replay(previous, fingerprint, roadmapId);
         String assetId;
         String title;
+        String createdAt;
         switch (request.assetType()) {
             case QUIZ -> {
                 CreateQuizRequest input = request.quiz();
@@ -56,22 +57,25 @@ public class RoadmapActivityCreationService {
                 questions.batchCreateQuestions(created.getId(), new BatchCreateQuestionsRequest(request.initialQuestions()), actorId);
                 assetId = created.getId();
                 title = created.getTitle();
+                createdAt = created.getCreatedAt() == null ? null : created.getCreatedAt().toString();
             }
             case ASSIGNMENT -> {
                 CreateAssignmentRequest input = request.assignment();
                 var created = assignments.createAssignment(roadmapId, new CreateAssignmentRequest(input.title(),
-                        input.description(), input.type(), false, input.startDate(), input.endDate(), null));
+                        input.description(), input.type(), false, null, null, null, input.fileUrl()));
                 assetId = created.getId();
                 title = created.getTitle();
+                createdAt = created.getCreatedDate() == null ? null : created.getCreatedDate().toInstant().toString();
             }
             case FLASHCARD -> {
                 FlashcardDtos.CreateSetRequest input = request.flashcard();
                 input.setRoadmapId(roadmapId);
                 input.setNodeId(null);
                 input.setVisible(false);
-                var created = flashcards.createSet(input, actorId);
+                var created = flashcards.createSetWithInitialCards(input, request.initialCards(), actorId);
                 assetId = created.getId();
                 title = created.getTitle();
+                createdAt = created.getCreatedAt() == null ? null : created.getCreatedAt().toString();
             }
             default -> throw new AppException(ErrorCode.METHOD_ARGUMENT_NOT_VALID);
         }
@@ -82,13 +86,13 @@ public class RoadmapActivityCreationService {
         mongo.insert(RoadmapDraftActivityCreation.builder().id(requestKey).roadmapId(roadmapId).actorId(actorId)
                 .requestId(request.requestId()).fingerprint(fingerprint).assetType(request.assetType().name())
                 .assetId(assetId).title(title).createdAt(Instant.now()).build());
-        return new CreatedRoadmapActivityResponse(request.assetType().name(), assetId, title, draft);
+        return new CreatedRoadmapActivityResponse(request.assetType().name(), assetId, title, createdAt, draft);
     }
 
     private CreatedRoadmapActivityResponse replay(RoadmapDraftActivityCreation previous, String fingerprint, String roadmapId) {
         if (!previous.getFingerprint().equals(fingerprint)) throw new AppException(ErrorCode.DRAFT_PUBLISHED_CONFLICT);
         return new CreatedRoadmapActivityResponse(previous.getAssetType(), previous.getAssetId(), previous.getTitle(),
-                drafts.getOrInitialize(roadmapId));
+                previous.getCreatedAt() == null ? null : previous.getCreatedAt().toString(), drafts.getOrInitialize(roadmapId));
     }
 
     private String fingerprint(CreateAndAttachRoadmapActivityRequest request) {
@@ -103,8 +107,10 @@ public class RoadmapActivityCreationService {
     private void validatePayload(CreateAndAttachRoadmapActivityRequest request) {
         if (request == null || request.assetType() == null || request.scope() == null
                 || request.requestId() == null || request.requestId().isBlank() || request.requestId().length() > 100
-                || request.scope() != RoadmapActivityAttachment.Scope.NODE
-                || request.nodeId() == null || request.nodeId().isBlank()) {
+                || (request.scope() == RoadmapActivityAttachment.Scope.NODE
+                    ? request.assetType() != RoadmapActivityAttachment.AssetType.QUIZ
+                        || request.nodeId() == null || request.nodeId().isBlank()
+                    : request.nodeId() != null)) {
             throw new AppException(ErrorCode.METHOD_ARGUMENT_NOT_VALID);
         }
         boolean quiz = request.quiz() != null;
@@ -115,10 +121,19 @@ public class RoadmapActivityCreationService {
             case ASSIGNMENT -> !quiz && assignment && !flashcard;
             case FLASHCARD -> !quiz && !assignment && flashcard;
         };
+        boolean quizQuestionsValid = request.initialQuestions() != null && !request.initialQuestions().isEmpty();
+        boolean noQuizQuestions = request.initialQuestions() == null || request.initialQuestions().isEmpty();
+        boolean flashcardCardsValid = request.initialCards() != null && !request.initialCards().isEmpty()
+                && request.initialCards().stream().allMatch(card -> card != null
+                    && org.springframework.util.StringUtils.hasText(card.getFrontContent())
+                    && org.springframework.util.StringUtils.hasText(card.getBackContent()));
+        boolean noFlashcardCards = request.initialCards() == null || request.initialCards().isEmpty();
         if (!exactPayload || (request.assetType() == RoadmapActivityAttachment.AssetType.QUIZ
-                ? request.initialQuestions() == null || request.initialQuestions().isEmpty()
-                : request.initialQuestions() != null && !request.initialQuestions().isEmpty())
-                || (request.assignment() != null && request.assignment().allocationId() != null)) {
+                ? !quizQuestionsValid || !noFlashcardCards
+                : !noQuizQuestions)
+                || (request.assetType() == RoadmapActivityAttachment.AssetType.FLASHCARD ? !flashcardCardsValid : !noFlashcardCards)
+                || (request.assignment() != null && (request.assignment().allocationId() != null
+                    || request.assignment().description() == null || request.assignment().description().isBlank()))) {
             throw new AppException(ErrorCode.METHOD_ARGUMENT_NOT_VALID);
         }
     }

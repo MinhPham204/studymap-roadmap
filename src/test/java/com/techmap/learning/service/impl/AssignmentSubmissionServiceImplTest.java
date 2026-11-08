@@ -50,6 +50,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -580,6 +581,7 @@ class AssignmentSubmissionServiceImplTest {
 
         ArgumentCaptor<AssignmentSubmission> captor = ArgumentCaptor.forClass(AssignmentSubmission.class);
         verify(assignmentSubmissionRepository).save(captor.capture());
+        verifyNoInteractions(mongoTemplate);
 
         assertThat(captor.getValue().getGrade()).isEqualTo(95);
         assertThat(captor.getValue().getFeedback()).isEqualTo("Great job");

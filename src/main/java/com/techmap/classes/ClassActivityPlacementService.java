@@ -45,14 +45,17 @@ public class ClassActivityPlacementService {
         if (!Objects.equals(classId, allocation.getClassId())) throw new AppException(ErrorCode.CANNOT_ACCESS_RESOURCE);
         if (request.requestId() == null || request.requestId().isBlank())
             throw new AppException(ErrorCode.METHOD_ARGUMENT_NOT_VALID);
-        if (request.scope() != RoadmapActivityAttachment.Scope.NODE || request.nodeId() == null)
+        boolean roadmapScope = request.scope() == RoadmapActivityAttachment.Scope.ROADMAP && request.nodeId() == null;
+        boolean nodeScope = request.scope() == RoadmapActivityAttachment.Scope.NODE
+                && request.assetType() == RoadmapActivityAttachment.AssetType.QUIZ && request.nodeId() != null;
+        if (!roadmapScope && !nodeScope)
             throw new AppException(ErrorCode.METHOD_ARGUMENT_NOT_VALID);
         String placementId = placementId(allocationId, request.requestId());
         ClassActivityPlacement replay = mongo.findById(placementId, ClassActivityPlacement.class);
         if (replay != null) return requireSameCreateRequest(replay, request, allocationId, teacherId, requestFingerprint);
         var published = versions.getCurrent(allocation.getRoadmapId());
-        if (published.nodes() == null || published.nodes().stream()
-                .noneMatch(node -> Objects.equals(node.getNodeId(), request.nodeId()))) {
+        if (nodeScope && (published.nodes() == null || published.nodes().stream()
+                .noneMatch(node -> Objects.equals(node.getNodeId(), request.nodeId())))) {
             throw new AppException(ErrorCode.METHOD_ARGUMENT_NOT_VALID);
         }
         assertOwnedSupportedAsset(request.assetType(), request.assetId(), teacherId);
@@ -128,9 +131,7 @@ public class ClassActivityPlacementService {
                 || !Objects.equals(shared.getAssetId(), request.expectedAssetId())) {
             throw new AppException(ErrorCode.DRAFT_PUBLISHED_CONFLICT);
         }
-        if (shared.getScope() != RoadmapActivityAttachment.Scope.NODE || shared.getNodeId() == null)
-            throw new AppException(ErrorCode.METHOD_ARGUMENT_NOT_VALID);
-        if (shared.getScope() == RoadmapActivityAttachment.Scope.NODE && (published.nodes() == null
+        if (shared.getScope() == RoadmapActivityAttachment.Scope.NODE && (shared.getNodeId() == null || published.nodes() == null
                 || published.nodes().stream().noneMatch(node -> Objects.equals(shared.getNodeId(), node.getNodeId())))) {
             throw new AppException(ErrorCode.METHOD_ARGUMENT_NOT_VALID);
         }

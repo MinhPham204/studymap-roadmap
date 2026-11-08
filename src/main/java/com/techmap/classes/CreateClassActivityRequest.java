@@ -9,7 +9,7 @@ import jakarta.validation.constraints.Size;
 public record CreateClassActivityRequest(
         @NotBlank @Size(max = 100) String requestId,
         @NotNull RoadmapActivityAttachment.AssetType assetType,
-        @NotBlank String nodeId,
+        String nodeId,
         @NotBlank @Size(max = 255) String title,
         @Size(max = 2000) String description,
         EAssignmentType assignmentType,

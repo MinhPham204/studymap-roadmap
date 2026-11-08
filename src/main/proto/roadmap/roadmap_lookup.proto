@@ -23,7 +23,7 @@ service RoadmapLookupService {
 }
 
 message CanAccessRoadmapFileRequest { string roadmap_id = 1; string file_id = 2; string user_id = 3; }
-message CanAccessRoadmapFileResponse { bool allowed = 1; string scope = 2; }
+message CanAccessRoadmapFileResponse { bool allowed = 1; string scope = 2; bool verified = 3; }
 
 // Request message for single roadmap name lookup
 message GetRoadmapNameRequest {

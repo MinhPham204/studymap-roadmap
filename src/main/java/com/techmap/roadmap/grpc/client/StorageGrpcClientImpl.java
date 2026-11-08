@@ -4,6 +4,7 @@ import com.memap.grpc.storage.FileInfoData;
 import com.memap.grpc.storage.FileLookupServiceGrpc;
 import com.memap.grpc.storage.GetFileInfosRequest;
 import com.memap.grpc.storage.GetFileInfosResponse;
+import com.memap.grpc.storage.GetFileInfoRequest;
 import com.techmap.learning.dto.response.assignment.AssignmentSubmissionFileResponse;
 import io.grpc.StatusRuntimeException;
 import lombok.extern.slf4j.Slf4j;
@@ -26,6 +27,21 @@ public class StorageGrpcClientImpl implements IStorageGrpcClient {
   private final long deadlineMs;
 
   private FileLookupServiceGrpc.FileLookupServiceBlockingStub storageStub;
+
+  @Override
+  public VideoMetadata getVideoMetadata(String fileId) {
+    if (storageStub == null || fileId == null || fileId.isBlank()) return null;
+    try {
+      var response = storageStub.withDeadlineAfter(deadlineMs, TimeUnit.MILLISECONDS)
+          .getFileInfo(GetFileInfoRequest.newBuilder().setFileId(fileId).build());
+      if (!response.getFound() || !"video/mp4".equalsIgnoreCase(response.getContentType())
+          || response.getVideoDurationMillis() <= 0) return null;
+      return new VideoMetadata(fileId, response.getContentType(), response.getVideoDurationMillis());
+    } catch (StatusRuntimeException unavailable) {
+      log.warn("Video metadata lookup failed for fileId {}: {}", fileId, unavailable.getStatus().getCode());
+      return null;
+    }
+  }
 
   public StorageGrpcClientImpl(@Value("${grpc.client.storage-service.deadline:5000}") long deadlineMs) {
     this.deadlineMs = deadlineMs;

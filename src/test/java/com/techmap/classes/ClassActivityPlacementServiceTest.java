@@ -59,20 +59,24 @@ class ClassActivityPlacementServiceTest {
     }
 
     @Test
-    void rejectsNewRoadmapScopedClassPlacement() {
+    void createsRoadmapScopedClassPlacementForQuiz() {
         when(allocations.requireTeacherAllocation("allocation-1", "teacher-1"))
                 .thenReturn(ClassRoadmapAllocation.builder().id("allocation-1").classId("class-1")
                         .roadmapId("roadmap-1").build());
+        when(versions.getCurrent("roadmap-1")).thenReturn(RoadmapPublishedResponse.builder().roadmapId("roadmap-1")
+                .nodes(List.of()).build());
+        when(mongo.findById("quiz-1", Quiz.class)).thenReturn(Quiz.builder().teacherId("teacher-1").build());
+        when(mongo.insert(any(ClassActivityPlacement.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
-        assertThatThrownBy(() -> service.place("class-1", "allocation-1", new ClassActivityPlacementRequest(
+        var result = service.place("class-1", "allocation-1", new ClassActivityPlacementRequest(
                 "create-roadmap", RoadmapActivityAttachment.Scope.ROADMAP, null, RoadmapActivityAttachment.AssetType.QUIZ,
-                "quiz-1", 0), "teacher-1")).isInstanceOf(AppException.class);
-        verify(versions, never()).getCurrent(any());
-        verify(mongo, never()).save(any(ClassActivityPlacement.class));
+                "quiz-1", 0), "teacher-1");
+        assertThat(result.getScope()).isEqualTo(RoadmapActivityAttachment.Scope.ROADMAP);
+        assertThat(result.getNodeId()).isNull();
     }
 
     @Test
-    void createsFlashcardPlacementAtPublishedNode() {
+    void createsFlashcardPlacementAtRoadmapScope() {
         when(allocations.requireTeacherAllocation("allocation-1", "teacher-1"))
                 .thenReturn(ClassRoadmapAllocation.builder().id("allocation-1").classId("class-1")
                         .roadmapId("roadmap-1").build());
@@ -82,11 +86,12 @@ class ClassActivityPlacementServiceTest {
         when(mongo.insert(any(ClassActivityPlacement.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
         var result = service.place("class-1", "allocation-1", new ClassActivityPlacementRequest(
-                "create-flashcard", RoadmapActivityAttachment.Scope.NODE, "node-1", RoadmapActivityAttachment.AssetType.FLASHCARD,
+                "create-flashcard", RoadmapActivityAttachment.Scope.ROADMAP, null, RoadmapActivityAttachment.AssetType.FLASHCARD,
                 "set-1", 0), "teacher-1");
 
         assertThat(result.getAssetType()).isEqualTo(RoadmapActivityAttachment.AssetType.FLASHCARD);
-        assertThat(result.getNodeId()).isEqualTo("node-1");
+        assertThat(result.getScope()).isEqualTo(RoadmapActivityAttachment.Scope.ROADMAP);
+        assertThat(result.getNodeId()).isNull();
     }
 
     @Test

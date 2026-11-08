@@ -28,6 +28,7 @@ public class ClassActivityPlacement {
     RoadmapActivityAttachment.AssetType assetType;
     String assetId;
     int position;
+    List<String> requiredVideoResourceIds;
     String createdBy;
     Instant createdAt;
     Instant updatedAt;

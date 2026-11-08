@@ -100,6 +100,7 @@ public class AssignmentServiceImpl implements IAssignmentService {
     String teacherId = AuthenticationUtil.getUserIdFromToken();
 
     Assignment assignment = assignmentMapper.toAssignment(request);
+    if (request.fileUrl() != null && !request.fileUrl().isBlank()) assignment.setFileUrl(request.fileUrl().trim());
     assignment.setRoadmapId(roadmap.getId());
     assignment.setTeacherId(teacherId);
     assignment.setLibraryListed(false);

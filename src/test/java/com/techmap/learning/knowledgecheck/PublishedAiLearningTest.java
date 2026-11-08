@@ -30,9 +30,10 @@ class PublishedAiLearningTest {
     final QuizRepository quizzes = mock(QuizRepository.class);
     final QuizAttemptRepository attempts = mock(QuizAttemptRepository.class);
     final RoadMapRepository roadmaps = mock(RoadMapRepository.class);
-    final QuizAttemptServiceImpl service = new QuizAttemptServiceImpl(quizzes, attempts, new QuizAttemptMapper(), new AiPublicationAccess(roadmaps),
-            mock(org.springframework.data.mongodb.core.MongoTemplate.class), mock(com.techmap.classes.ClassRoadmapAllocationService.class),
-            mock(com.techmap.learning.service.LearningRedoRequirementService.class));
+    final QuizAttemptServiceImpl service = new QuizAttemptServiceImpl(quizzes, attempts, new QuizAttemptMapper(),
+            new AiPublicationAccess(roadmaps), mock(MongoTemplate.class), mock(ClassRoadmapAllocationService.class),
+            mock(LearningRedoRequirementService.class), mock(com.techmap.roadmap.service.impl.VideoQuizGateService.class),
+            mock(com.techmap.roadmap.service.impl.ResourceStudyService.class));
     final Quiz quiz;
     PublishedAiLearningTest() {
         var question = Question.builder().questionType(QuestionType.SHORT_ANSWER).questionText("Name the language")

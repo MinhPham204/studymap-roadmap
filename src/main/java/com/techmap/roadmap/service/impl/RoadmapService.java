@@ -84,11 +84,17 @@ public class RoadmapService implements IRoadMapService {
                 roadMap.setCategory(roadmapCategory);
                 // Set owner id
                 String ownerId = AuthenticationUtil.getUserIdFromToken();
-                enforceRoadmapLimit(ownerId);
+                PlanLimitsResponse limits = enforceRoadmapLimit(ownerId);
                 roadMap.setOwnerId(ownerId);
+                roadMap.setCreationPeriodId(limits.periodId());
                 // Set member permissions
                 roadMap.setPermissions(buildMemberPermissions(roadmapRequest, ownerId));
                 // Set tracking for current user
+                String quotaOperationId = java.util.UUID.randomUUID().toString();
+                if (limits.periodId() != null && !limits.periodId().isBlank()) {
+                        paymentRestClient.reserveRoadmapCreation(ownerId, limits.periodId(), quotaOperationId);
+                }
+                try {
                 RoadMap savedRoadMap = roadMapRepository.save(roadMap);
 
                 String initialPublishEventId = new ObjectId().toHexString();
@@ -112,6 +118,9 @@ public class RoadmapService implements IRoadMapService {
                                 .category(category).nodes(new ArrayList<>()).edges(new ArrayList<>())
                                 .basePublishEventId(initialPublishEventId).checkpointSequence(0)
                                 .updatedAt(createdAt).build());
+                if (limits.periodId() != null && !limits.periodId().isBlank()) {
+                        paymentRestClient.commitRoadmapCreation(ownerId, limits.periodId(), quotaOperationId);
+                }
 
                 // Build notifications while the request's authentication is available.
                 String senderName = AuthenticationUtil.getUserNameFromToken();
@@ -147,6 +156,13 @@ public class RoadmapService implements IRoadMapService {
                                 .description(savedRoadMap.getDescription())
                                 .creationSource(savedRoadMap.getCreationSource())
                                 .build();
+                } catch (RuntimeException failure) {
+                        if (limits.periodId() != null && !limits.periodId().isBlank()) {
+                                try { paymentRestClient.releaseRoadmapCreation(ownerId, limits.periodId(), quotaOperationId); }
+                                catch (RuntimeException releaseFailure) { failure.addSuppressed(releaseFailure); }
+                        }
+                        throw failure;
+                }
         }
 
         @Override
@@ -164,7 +180,7 @@ public class RoadmapService implements IRoadMapService {
                 }
 
                 String ownerId = AuthenticationUtil.getUserIdFromToken();
-                enforceRoadmapLimit(ownerId);
+                PlanLimitsResponse limits = enforceRoadmapLimit(ownerId);
                 List<Node> nodes = roadmapRequest.getNodes().stream().map(this::toNode).toList();
                 List<Edge> edges = roadmapRequest.getEdges().stream().map(this::toEdge).toList();
 
@@ -173,14 +189,31 @@ public class RoadmapService implements IRoadMapService {
                                 .description(roadmapRequest.getDescription())
                                 .category(roadmapCategory)
                                 .ownerId(ownerId)
+                                .creationPeriodId(limits.periodId())
                                 .creationSource(ECreationSource.AI_GENERATED)
                                 .permissions(buildMemberPermissions(roadmapRequest, ownerId))
                                 .nodes(new ArrayList<>(nodes))
                                 .edges(new ArrayList<>(edges))
                                 .build();
 
-                RoadMap savedRoadMap = roadMapRepository.save(roadMap);
-                seedNodeTrackingForOwner(savedRoadMap.getId(), ownerId, roadmapRequest.getNodes());
+                String quotaOperationId = java.util.UUID.randomUUID().toString();
+                if (limits.periodId() != null && !limits.periodId().isBlank()) {
+                        paymentRestClient.reserveRoadmapCreation(ownerId, limits.periodId(), quotaOperationId);
+                }
+                RoadMap savedRoadMap;
+                try {
+                        savedRoadMap = roadMapRepository.save(roadMap);
+                        seedNodeTrackingForOwner(savedRoadMap.getId(), ownerId, roadmapRequest.getNodes());
+                        if (limits.periodId() != null && !limits.periodId().isBlank()) {
+                                paymentRestClient.commitRoadmapCreation(ownerId, limits.periodId(), quotaOperationId);
+                        }
+                } catch (RuntimeException failure) {
+                        if (limits.periodId() != null && !limits.periodId().isBlank()) {
+                                try { paymentRestClient.releaseRoadmapCreation(ownerId, limits.periodId(), quotaOperationId); }
+                                catch (RuntimeException releaseFailure) { failure.addSuppressed(releaseFailure); }
+                        }
+                        throw failure;
+                }
 
                 return CreateRoadMapResponse.builder()
                                 .id(savedRoadMap.getId())
@@ -632,15 +665,18 @@ public class RoadmapService implements IRoadMapService {
                                                 count -> Math.toIntExact(count.getTotalStar())));
         }
 
-        private void enforceRoadmapLimit(String ownerId) {
+        private PlanLimitsResponse enforceRoadmapLimit(String ownerId) {
                 PlanLimitsResponse limits = paymentRestClient.getPlanLimits();
                 if (limits.maxRoadmaps() == -1) {
-                        return;
+                        return limits;
                 }
-                long count = roadMapRepository.countByOwnerIdAndIsDeletedFalse(ownerId);
+                long count = limits.periodId() == null || limits.periodId().isBlank()
+                        ? roadMapRepository.countByOwnerIdAndIsDeletedFalse(ownerId)
+                        : roadMapRepository.countByOwnerIdAndCreationPeriodId(ownerId, limits.periodId());
                 if (count >= limits.maxRoadmaps()) {
                         throw new AppException(ErrorCode.ROADMAP_LIMIT_EXCEEDED);
                 }
+                return limits;
         }
 
         private String buildNameRegex(String keyword) {

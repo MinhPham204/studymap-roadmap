@@ -105,6 +105,41 @@ class FlashcardServiceTest {
   }
 
   @Test
+  void createsRoadmapSetAndItsFirstValidCardsInOneSave() {
+    var roadmap = com.techmap.roadmap.entity.RoadMap.builder().ownerId("teacher-1").permissions(List.of()).build();
+    when(roadMapRepository.findByIdAndIsDeletedFalse("roadmap-1")).thenReturn(Optional.of(roadmap));
+    when(setRepository.save(any(FlashcardSet.class))).thenAnswer(invocation -> {
+      FlashcardSet saved = invocation.getArgument(0); saved.setId("roadmap-set"); return saved;
+    });
+    var request = FlashcardDtos.CreateSetRequest.builder().title("Vocabulary").roadmapId("roadmap-1").visible(false).build();
+    var cards = List.of(FlashcardDtos.CardRequest.builder().frontContent("  term ").backContent(" meaning ").build());
+
+    var result = service.createSetWithInitialCards(request, cards, "teacher-1");
+
+    org.mockito.ArgumentCaptor<FlashcardSet> saved = org.mockito.ArgumentCaptor.forClass(FlashcardSet.class);
+    verify(setRepository).save(saved.capture());
+    assertThat(result.getId()).isEqualTo("roadmap-set");
+    assertThat(saved.getValue().getRoadmapId()).isEqualTo("roadmap-1");
+    assertThat(saved.getValue().getNodeId()).isNull();
+    assertThat(saved.getValue().getCards()).singleElement().satisfies(card -> {
+      assertThat(card.getFrontContent()).isEqualTo("term");
+      assertThat(card.getBackContent()).isEqualTo("meaning");
+    });
+  }
+
+  @Test
+  void rejectsEmptyOrIncompleteInitialFlashcardsWithoutSavingASet() {
+    var request = FlashcardDtos.CreateSetRequest.builder().title("Vocabulary").roadmapId("roadmap-1").build();
+    assertThatThrownBy(() -> service.createSetWithInitialCards(request, List.of(), "teacher-1"))
+        .isInstanceOf(com.techmap.learning.exception.AppException.class);
+    assertThatThrownBy(() -> service.createSetWithInitialCards(request,
+        List.of(FlashcardDtos.CardRequest.builder().frontContent("term").backContent(" ").build()), "teacher-1"))
+        .isInstanceOf(com.techmap.learning.exception.AppException.class);
+    verify(setRepository, never()).save(any(FlashcardSet.class));
+    org.mockito.Mockito.verifyNoInteractions(roadMapRepository);
+  }
+
+  @Test
   void duplicateSetCopiesCardsWithNewIdsAndDropsRoadmapSchedule() {
     FlashcardSet source = FlashcardSet.builder().teacherId("teacher-1").title("Source")
         .roadmapId("roadmap-1").nodeId("node-1").visible(true)

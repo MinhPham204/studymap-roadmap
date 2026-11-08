@@ -64,6 +64,7 @@ public enum ErrorCode {
     ATTEMPT_ALREADY_SUBMITTED(3526, "Attempt has already been submitted", HttpStatus.BAD_REQUEST),
     INVALID_SCHEDULE(3527, "Start date must be before end date", HttpStatus.BAD_REQUEST),
     ATTEMPT_EXPIRED(3528, "Quiz attempt has expired", HttpStatus.BAD_REQUEST),
+    VIDEO_GATE_NOT_MET(3529, "Required videos have not been watched enough", HttpStatus.CONFLICT),
 
     // Question related errors
     QUESTION_NOT_FOUND(3530, "Question not found", HttpStatus.NOT_FOUND),

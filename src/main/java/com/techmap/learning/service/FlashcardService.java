@@ -88,6 +88,29 @@ public class FlashcardService {
     return toSetResponse(setRepository.save(set), null);
   }
 
+  @Transactional(transactionManager = "mongoTransactionManager")
+  public FlashcardDtos.SetResponse createSetWithInitialCards(FlashcardDtos.CreateSetRequest request,
+      List<FlashcardDtos.CardRequest> initialCards, String teacherId) {
+    if (initialCards == null || initialCards.isEmpty()
+        || initialCards.stream().anyMatch(card -> card == null
+            || !StringUtils.hasText(card.getFrontContent()) || !StringUtils.hasText(card.getBackContent()))) {
+      throw new AppException(ErrorCode.METHOD_ARGUMENT_NOT_VALID);
+    }
+    validateSchedule(request.getStartDate(), request.getEndDate());
+    validateTeacherRoadmapAccess(request.getRoadmapId(), teacherId);
+    List<FlashcardSet.Card> cards = new ArrayList<>();
+    for (int index = 0; index < initialCards.size(); index++) {
+      FlashcardDtos.CardRequest card = initialCards.get(index);
+      cards.add(FlashcardSet.Card.builder().id(UUID.randomUUID().toString())
+          .frontContent(card.getFrontContent().trim()).backContent(card.getBackContent().trim())
+          .hint(trimToNull(card.getHint())).orderIndex(index).build());
+    }
+    FlashcardSet set = FlashcardSet.builder().title(request.getTitle().trim())
+        .description(trimToNull(request.getDescription())).teacherId(teacherId).libraryListed(false)
+        .roadmapId(trimToNull(request.getRoadmapId())).nodeId(null).visible(false).cards(cards).build();
+    return toSetResponse(setRepository.save(set), null);
+  }
+
   @Transactional
   public FlashcardDtos.SetResponse createLibrarySet(String title, String description, String teacherId) {
     if (!StringUtils.hasText(title) || title.trim().length() > 255

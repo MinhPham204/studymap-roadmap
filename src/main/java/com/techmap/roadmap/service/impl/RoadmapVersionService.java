@@ -98,6 +98,7 @@ public class RoadmapVersionService {
                 draft.setBasePublishEventId(lastCurrent.getPublishEventId());
             }
             applyAttachmentConflictResolutions(staged, lastCurrent, draft, resolutions);
+            inheritVideoGateConfigurations(staged, lastCurrent);
         }
         RoadmapPublishedCurrent previous = lastCurrent;
         String eventId = new ObjectId().toHexString();
@@ -466,6 +467,20 @@ public class RoadmapVersionService {
                         .scope(old.getScope()).nodeId(old.getNodeId()).assetType(old.getAssetType())
                         .assetId(latest.getAssetId()).position(old.getPosition()).build());
             }
+        }
+    }
+
+    private void inheritVideoGateConfigurations(com.techmap.roadmap.entity.RoadmapDraftCheckpoint staged,
+                                                RoadmapPublishedCurrent previous) {
+        if (staged.getAttachments() == null || previous.getAttachments() == null) return;
+        Map<String, RoadmapActivityAttachment> oldById = attachmentMap(previous.getAttachments());
+        for (RoadmapActivityAttachment attachment : staged.getAttachments()) {
+            if (attachment.getRequiredVideoResourceIds() != null) continue;
+            RoadmapActivityAttachment old = oldById.get(attachment.getLogicalActivityId());
+            if (old != null && java.util.Objects.equals(old.getAssetId(), attachment.getAssetId())
+                    && old.getScope() == attachment.getScope()
+                    && java.util.Objects.equals(old.getNodeId(), attachment.getNodeId()))
+                attachment.setRequiredVideoResourceIds(old.getRequiredVideoResourceIds());
         }
     }
 

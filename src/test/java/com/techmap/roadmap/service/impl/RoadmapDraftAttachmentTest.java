@@ -75,15 +75,39 @@ class RoadmapDraftAttachmentTest {
     }
 
     @Test
-    void rejectsNewRoadmapScopedAttachment() {
+    void attachesRoadmapScopedAssignmentWithoutNode() {
         RoadMap roadmap = RoadMap.builder().ownerId("teacher-1").name("Map").build();
         roadmap.setId("roadmap-1");
         RoadmapContext.setRoadmap(roadmap);
+        when(mongo.findById("roadmap-1", RoadmapDraft.class)).thenReturn(RoadmapDraft.builder()
+                .id("roadmap-1").roadmapId("roadmap-1").checkpointId("cp-1").nodes(List.of())
+                .attachments(List.of()).build());
+        when(mongo.findById("assignment-1", com.techmap.learning.entity.Assignment.class))
+                .thenReturn(com.techmap.learning.entity.Assignment.builder().teacherId("teacher-1").build());
+        UpdateResult updateResult = mock(UpdateResult.class);
+        when(updateResult.getModifiedCount()).thenReturn(1L);
+        when(mongo.updateFirst(any(Query.class), any(Update.class), eq(RoadmapDraft.class))).thenReturn(updateResult);
+        when(versions.getLatest("roadmap-1")).thenThrow(new AppException(ErrorCode.ROADMAP_VERSION_NOT_FOUND));
 
+        var response = service.attachActivity("roadmap-1", new AttachRoadmapActivityRequest(
+                RoadmapActivityAttachment.Scope.ROADMAP, null, RoadmapActivityAttachment.AssetType.ASSIGNMENT,
+                "assignment-1", 0), "teacher-1");
+
+        assertThat(response.getAttachments()).singleElement().satisfies(item -> {
+            assertThat(item.getScope()).isEqualTo(RoadmapActivityAttachment.Scope.ROADMAP);
+            assertThat(item.getNodeId()).isNull();
+        });
+        verify(mongo).updateFirst(any(Query.class), any(Update.class), eq(RoadmapDraft.class));
+    }
+
+    @Test
+    void rejectsAssignmentAttachedToNode() {
+        RoadMap roadmap = RoadMap.builder().ownerId("teacher-1").name("Map").build();
+        roadmap.setId("roadmap-1");
+        RoadmapContext.setRoadmap(roadmap);
         assertThatThrownBy(() -> service.attachActivity("roadmap-1", new AttachRoadmapActivityRequest(
-                RoadmapActivityAttachment.Scope.ROADMAP, null, RoadmapActivityAttachment.AssetType.QUIZ,
-                "quiz-1", 0), "teacher-1")).isInstanceOf(AppException.class);
-        verify(mongo, never()).save(any());
+                RoadmapActivityAttachment.Scope.NODE, "node-1", RoadmapActivityAttachment.AssetType.ASSIGNMENT,
+                "assignment-1", 0), "teacher-1")).isInstanceOf(AppException.class);
         verify(mongo, never()).updateFirst(any(Query.class), any(Update.class), eq(RoadmapDraft.class));
     }
 
