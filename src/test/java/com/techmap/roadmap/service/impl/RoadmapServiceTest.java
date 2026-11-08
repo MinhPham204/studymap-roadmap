@@ -1,6 +1,7 @@
 package com.techmap.roadmap.service.impl;
 
 import com.techmap.roadmap.dto.request.roadmap.CreateRoadMapRequest;
+import com.techmap.roadmap.dto.request.roadmap.RoadmapInfoRequest;
 import com.techmap.roadmap.dto.response.payment.PlanLimitsResponse;
 import com.techmap.roadmap.dto.response.roadmap.NodeResponse;
 import com.techmap.roadmap.dto.response.roadmap.RoadmapDetailResponse;
@@ -8,6 +9,7 @@ import com.techmap.roadmap.dto.response.roadmap.RoadmapPublishedResponse;
 import com.techmap.roadmap.entity.Node;
 import com.techmap.roadmap.entity.ResourceNode;
 import com.techmap.roadmap.entity.RoadMap;
+import com.techmap.roadmap.config.aop.context.RoadmapContext;
 import com.techmap.roadmap.entity.RoadmapCategory;
 import com.techmap.roadmap.entity.RoadmapDraft;
 import com.techmap.roadmap.entity.RoadmapPublishedCurrent;
@@ -98,6 +100,7 @@ class RoadmapServiceTest {
     void clearSecurityContext() {
         TransactionSynchronizationManager.clearSynchronization();
         SecurityContextHolder.clearContext();
+        RoadmapContext.clear();
     }
 
     private void setUpJwtAuthentication(String userId) {
@@ -176,6 +179,80 @@ class RoadmapServiceTest {
         roadmapService.create(request);
 
         verify(roadMapRepository).save(any());
+    }
+
+    @Test
+    void paidPeriodCountsOnlyRoadmapsCreatedInThatPeriodAndTagsNewRoadmap() {
+        String ownerId = "user-period";
+        setUpJwtAuthentication(ownerId);
+        RoadMap roadmap = new RoadMap();
+        RoadmapCategory category = mock(RoadmapCategory.class);
+        CreateRoadMapRequest request = minimalRequest("cat-1");
+        when(roadmapMapper.toRoadMap(request)).thenReturn(roadmap);
+        when(roadmapCategoryRepository.findByIdAndIsDeletedFalse("cat-1")).thenReturn(Optional.of(category));
+        when(paymentRestClient.getPlanLimits()).thenReturn(new PlanLimitsResponse(2, 5, "period-42"));
+        when(roadMapRepository.countByOwnerIdAndCreationPeriodId(ownerId, "period-42")).thenReturn(1L);
+        when(roadMapRepository.save(any())).thenReturn(roadmap);
+
+        roadmapService.create(request);
+
+        assertThat(roadmap.getCreationPeriodId()).isEqualTo("period-42");
+        verify(roadMapRepository).countByOwnerIdAndCreationPeriodId(ownerId, "period-42");
+        verify(roadMapRepository, never()).countByOwnerIdAndIsDeletedFalse(ownerId);
+        verify(paymentRestClient).reserveRoadmapCreation(eq(ownerId), eq("period-42"), anyString());
+        verify(paymentRestClient).commitRoadmapCreation(eq(ownerId), eq("period-42"), anyString());
+    }
+
+    @Test
+    void paidPeriodLimitRejectsNewRoadmapWithoutReservingOrSaving() {
+        String ownerId = "user-period-limit";
+        setUpJwtAuthentication(ownerId);
+        CreateRoadMapRequest request = minimalRequest("cat-1");
+        when(roadmapMapper.toRoadMap(request)).thenReturn(new RoadMap());
+        when(roadmapCategoryRepository.findByIdAndIsDeletedFalse("cat-1"))
+                .thenReturn(Optional.of(new RoadmapCategory()));
+        when(paymentRestClient.getPlanLimits()).thenReturn(new PlanLimitsResponse(2, 5, "period-42"));
+        when(roadMapRepository.countByOwnerIdAndCreationPeriodId(ownerId, "period-42")).thenReturn(2L);
+
+        assertThatThrownBy(() -> roadmapService.create(request))
+                .isInstanceOf(AppException.class)
+                .satisfies(ex -> assertThat(((AppException) ex).getErrorCode())
+                        .isEqualTo(ErrorCode.ROADMAP_LIMIT_EXCEEDED));
+
+        verify(roadMapRepository, never()).save(any());
+        verify(paymentRestClient, never()).reserveRoadmapCreation(anyString(), anyString(), anyString());
+    }
+
+    @Test
+    void editingAnExistingRoadmapDoesNotConsumeCreationQuota() {
+        RoadMap existing = new RoadMap();
+        existing.setId("old-roadmap");
+        existing.setName("Before");
+        RoadmapContext.setRoadmap(existing);
+        when(roadmapCategoryRepository.findByIdAndIsDeletedFalse("cat-1"))
+                .thenReturn(Optional.of(new RoadmapCategory()));
+        when(roadMapRepository.save(existing)).thenReturn(existing);
+
+        assertThat(roadmapService.updateInfomationOfRoadmap("old-roadmap",
+                RoadmapInfoRequest.builder().name("After").roadmapCategoryId("cat-1").build())).isTrue();
+
+        assertThat(existing.getName()).isEqualTo("After");
+        verifyNoInteractions(paymentRestClient);
+    }
+
+    @Test
+    void deletingAnExistingRoadmapDoesNotRefundItsCreationQuota() {
+        RoadMap existing = new RoadMap();
+        existing.setId("old-roadmap");
+        existing.setOwnerId("user-1");
+        existing.setCreationPeriodId("period-42");
+        existing.setResources(List.of());
+        RoadmapContext.setRoadmap(existing);
+
+        assertThat(roadmapService.deleteRoadMap("old-roadmap")).isTrue();
+
+        verify(roadMapRepository).softDelete(existing);
+        verifyNoInteractions(paymentRestClient);
     }
     @Test
     void createInitializesPublishedAndDraftWithMatchingBaseline() {

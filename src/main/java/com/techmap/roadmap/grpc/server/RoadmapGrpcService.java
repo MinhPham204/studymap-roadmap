@@ -256,11 +256,12 @@ public class RoadmapGrpcService extends RoadmapLookupServiceGrpc.RoadmapLookupSe
           || evidenceReader;
       responseObserver.onNext(CanAccessRoadmapFileResponse.newBuilder().setAllowed(allowed)
           .setScope(evidenceReader ? "EVIDENCE" : inDraft ? "DRAFT" : inPublished ? "PUBLISHED"
-              : legacyReference ? "LEGACY" : "NONE").build());
+              : legacyReference ? "LEGACY" : "NONE").setVerified(true).build());
       responseObserver.onCompleted();
     } catch (Exception exception) {
       log.error("Failed roadmap file permission lookup: {}", exception.getMessage(), exception);
-      responseObserver.onNext(CanAccessRoadmapFileResponse.newBuilder().setAllowed(false).setScope("NONE").build());
+      responseObserver.onNext(CanAccessRoadmapFileResponse.newBuilder().setAllowed(false)
+          .setScope("UNKNOWN").setVerified(false).build());
       responseObserver.onCompleted();
     }
   }

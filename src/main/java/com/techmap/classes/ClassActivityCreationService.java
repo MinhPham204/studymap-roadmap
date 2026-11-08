@@ -29,24 +29,29 @@ public class ClassActivityCreationService {
     @Transactional(transactionManager = "mongoTransactionManager")
     public ClassActivityPlacement createAndPlace(String classId, String allocationId,
             CreateClassActivityRequest request, String teacherId) {
-        if (request == null || request.assetType() == null || request.nodeId() == null || request.nodeId().isBlank()
+        if (request == null || request.assetType() == null
+                || (request.assetType() == RoadmapActivityAttachment.AssetType.QUIZ
+                    && (request.nodeId() == null || request.nodeId().isBlank()))
                 || request.title() == null || request.title().isBlank() || request.requestId() == null
                 || request.requestId().isBlank()) throw new AppException(ErrorCode.METHOD_ARGUMENT_NOT_VALID);
         ClassRoadmapAllocation allocation = allocations.requireTeacherAllocation(allocationId, teacherId);
         if (!classId.equals(allocation.getClassId())) throw new AppException(ErrorCode.CANNOT_ACCESS_RESOURCE);
         var published = versions.getCurrent(allocation.getRoadmapId());
-        if (published.nodes() == null || published.nodes().stream().noneMatch(node -> request.nodeId().equals(node.getNodeId())))
+        boolean nodeScoped = request.assetType() == RoadmapActivityAttachment.AssetType.QUIZ;
+        if (nodeScoped && (published.nodes() == null || published.nodes().stream()
+                .noneMatch(node -> request.nodeId().equals(node.getNodeId()))))
             throw new AppException(ErrorCode.METHOD_ARGUMENT_NOT_VALID);
+        String nodeId = nodeScoped ? request.nodeId() : null;
         String fingerprint = fingerprint(request);
         ClassActivityPlacement replay = placements.findCreateReplay(allocationId, request.requestId(),
-                request.assetType(), request.nodeId(), teacherId, fingerprint);
+                request.assetType(), nodeId, teacherId, fingerprint);
         if (replay != null) return replay;
 
         String assetId;
         switch (request.assetType()) {
             case QUIZ -> {
                 var created = quizzes.createQuiz(new CreateQuizRequest(request.title().trim(), request.description(),
-                        allocation.getRoadmapId(), request.nodeId(), false, null, null,
+                        allocation.getRoadmapId(), nodeId, false, null, null,
                         request.durationMinutes(), request.maxAttempts()), teacherId);
                 assetId = created.getId();
             }
@@ -60,13 +65,14 @@ public class ClassActivityCreationService {
             case FLASHCARD -> {
                 var input = FlashcardDtos.CreateSetRequest.builder().title(request.title().trim())
                         .description(request.description()).roadmapId(allocation.getRoadmapId())
-                        .nodeId(request.nodeId()).visible(false).build();
+                        .nodeId(null).visible(false).build();
                 assetId = flashcards.createSet(input, teacherId).getId();
             }
             default -> throw new AppException(ErrorCode.METHOD_ARGUMENT_NOT_VALID);
         }
         return placements.placeCreated(classId, allocationId, new ClassActivityPlacementRequest(request.requestId(),
-                RoadmapActivityAttachment.Scope.NODE, request.nodeId(), request.assetType(), assetId, 0), teacherId, fingerprint);
+                nodeScoped ? RoadmapActivityAttachment.Scope.NODE : RoadmapActivityAttachment.Scope.ROADMAP,
+                nodeId, request.assetType(), assetId, 0), teacherId, fingerprint);
     }
 
     private String fingerprint(CreateClassActivityRequest request) {

@@ -18,6 +18,8 @@ public interface RoadMapRepository extends BaseRepository<RoadMap, String>, Road
 
         long countByOwnerIdAndIsDeletedFalse(String ownerId);
 
+        long countByOwnerIdAndCreationPeriodId(String ownerId, String creationPeriodId);
+
         Page<RoadMap> findAllByOwnerIdAndIsDeletedFalse(String ownerId, Pageable pageable);
 
         @Query(value = "{ 'ownerId': ?0, 'is_deleted': false, 'name': { $regex: ?1, $options: 'i' } }")

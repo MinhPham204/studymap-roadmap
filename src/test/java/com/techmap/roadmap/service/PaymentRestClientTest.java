@@ -74,7 +74,7 @@ class PaymentRestClientTest {
                 "{\"code\":1000,\"result\":{}}",
                 "{\"code\":1000,\"result\":{\"maxRoadmaps\":-2,\"storageGb\":20}}",
                 "{\"code\":1000,\"result\":{\"maxRoadmaps\":-1.5,\"storageGb\":20}}",
-                "{\"code\":1000,\"result\":{\"maxRoadmaps\":5,\"storageGb\":0}}",
+                "{\"code\":1000,\"result\":{\"maxRoadmaps\":5,\"storageGb\":-1}}",
                 "{\"code\":1000,\"result\":{\"maxRoadmaps\":\"5\",\"storageGb\":20}}")) {
             server.reset();
             server.expect(requestTo("/api/v1/subscriptions/current/plan-limits"))

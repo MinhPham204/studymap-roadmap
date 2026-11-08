@@ -87,7 +87,7 @@ class ClassActivityCreationServiceTest {
         when(versions.getCurrent("roadmap-1")).thenReturn(RoadmapPublishedResponse.builder().nodes(List.of()).build());
 
         assertThatThrownBy(() -> service.createAndPlace("class-1", "allocation-1", new CreateClassActivityRequest(
-                "request-1", RoadmapActivityAttachment.AssetType.FLASHCARD, "removed-node", "Cards", null, null, null, null), "teacher-1"))
+                "request-1", RoadmapActivityAttachment.AssetType.QUIZ, "removed-node", "Quiz", null, null, null, null), "teacher-1"))
                 .isInstanceOf(AppException.class);
         verifyNoInteractions(quizzes, assignments, flashcards, placements);
     }

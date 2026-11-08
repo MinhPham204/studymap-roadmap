@@ -93,10 +93,13 @@ public class RoadmapDuplicationService {
         }
 
         var limits = paymentRestClient.getPlanLimits();
-        if (limits.maxRoadmaps() >= 0
-                && roadmaps.countByOwnerIdAndIsDeletedFalse(userId) >= limits.maxRoadmaps()) {
+        long currentPeriodCount = limits.periodId() == null || limits.periodId().isBlank()
+                ? roadmaps.countByOwnerIdAndIsDeletedFalse(userId)
+                : roadmaps.countByOwnerIdAndCreationPeriodId(userId, limits.periodId());
+        if (limits.maxRoadmaps() >= 0 && currentPeriodCount >= limits.maxRoadmaps()) {
             throw new AppException(ErrorCode.ROADMAP_LIMIT_EXCEEDED);
         }
+        String quotaOperationId = UUID.randomUUID().toString();
 
         Map<String, String> nodeIds = new HashMap<>();
         for (Node node : safe(sourceNodes)) {
@@ -136,7 +139,7 @@ public class RoadmapDuplicationService {
                     .position(attachment.getPosition()).build();
         }).toList();
 
-        RoadMap duplicate = RoadMap.builder().ownerId(userId).name(request.name().trim())
+        RoadMap duplicate = RoadMap.builder().ownerId(userId).creationPeriodId(limits.periodId()).name(request.name().trim())
                 .description(description == null ? "" : description)
                 .scope(EAccessStatusRoadmap.GROUP).creationSource(ECreationSource.MANUAL)
                 .imageUrl(source.getImageUrl()).category(source.getCategory())
@@ -162,6 +165,16 @@ public class RoadmapDuplicationService {
         List<String> fileIds = copiedNodes.stream().filter(node -> node.getResources() != null)
                 .flatMap(node -> node.getResources().stream()).map(com.techmap.roadmap.entity.ResourceNode::getFileId)
                 .filter(fileId -> fileId != null && !fileId.isBlank()).distinct().toList();
+        if (limits.periodId() != null && !limits.periodId().isBlank()) {
+            try {
+                paymentRestClient.reserveRoadmapCreation(userId, limits.periodId(), quotaOperationId);
+            } catch (RuntimeException failure) {
+                mongo.remove(org.springframework.data.mongodb.core.query.Query.query(
+                        org.springframework.data.mongodb.core.query.Criteria.where("_id").is(requestKey)),
+                        RoadmapDuplicateRequest.class);
+                throw failure;
+            }
+        }
         try {
             saved = roadmaps.save(duplicate);
             fileReferences.grant(sourceRoadmapId, saved.getId(), userId, fileIds);
@@ -177,8 +190,15 @@ public class RoadmapDuplicationService {
             receipt.setStatus("COMPLETED");
             receipt.setCompletedAt(Instant.now());
             mongo.save(receipt);
+            if (limits.periodId() != null && !limits.periodId().isBlank()) {
+                paymentRestClient.commitRoadmapCreation(userId, limits.periodId(), quotaOperationId);
+            }
             return response;
         } catch (RuntimeException failure) {
+            if (limits.periodId() != null && !limits.periodId().isBlank()) {
+                try { paymentRestClient.releaseRoadmapCreation(userId, limits.periodId(), quotaOperationId); }
+                catch (RuntimeException releaseFailure) { failure.addSuppressed(releaseFailure); }
+            }
             // Revoke even when grant reported an error: the storage service may have
             // persisted some/all references before the response was lost.
             if (saved != null && saved.getId() != null) {

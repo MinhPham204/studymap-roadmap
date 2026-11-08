@@ -32,7 +32,8 @@ class PublishedAiLearningTest {
     final RoadMapRepository roadmaps = mock(RoadMapRepository.class);
     final QuizAttemptServiceImpl service = new QuizAttemptServiceImpl(quizzes, attempts, new QuizAttemptMapper(),
             new AiPublicationAccess(roadmaps), mock(MongoTemplate.class), mock(ClassRoadmapAllocationService.class),
-            mock(LearningRedoRequirementService.class));
+            mock(LearningRedoRequirementService.class), mock(com.techmap.roadmap.service.impl.VideoQuizGateService.class),
+            mock(com.techmap.roadmap.service.impl.ResourceStudyService.class));
     final Quiz quiz;
     PublishedAiLearningTest() {
         var question = Question.builder().questionType(QuestionType.SHORT_ANSWER).questionText("Name the language")

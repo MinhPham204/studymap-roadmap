@@ -60,19 +60,28 @@ public class RoadmapDraftService {
             com.techmap.roadmap.dto.request.roadmap.AttachRoadmapActivityRequest request, String actorId) {
         RoadMap roadmap = RoadmapContext.getRoadmap();
         if (roadmap == null || !roadmapId.equals(roadmap.getId())) throw new AppException(com.techmap.shared.exception.ErrorCode.ROADMAP_NOT_EXISTED);
-        if (request.scope() != RoadmapActivityAttachment.Scope.NODE || request.nodeId() == null) {
+        if (request == null || request.scope() == null || request.assetType() == null
+                || request.assetId() == null || request.assetId().isBlank()) {
+            throw new AppException(com.techmap.shared.exception.ErrorCode.METHOD_ARGUMENT_NOT_VALID);
+        }
+        boolean roadmapScope = request.scope() == RoadmapActivityAttachment.Scope.ROADMAP
+                && request.nodeId() == null;
+        boolean nodeScope = request.scope() == RoadmapActivityAttachment.Scope.NODE
+                && request.assetType() == RoadmapActivityAttachment.AssetType.QUIZ
+                && request.nodeId() != null;
+        if (!roadmapScope && !nodeScope) {
             throw new AppException(com.techmap.shared.exception.ErrorCode.METHOD_ARGUMENT_NOT_VALID);
         }
         RoadmapDraft draft = requireDraft(roadmapId);
-        if (draft.getNodes() == null || draft.getNodes().stream()
-                .noneMatch(node -> Objects.equals(node.getNodeId(), request.nodeId()))) {
+        if (nodeScope && (draft.getNodes() == null || draft.getNodes().stream()
+                .noneMatch(node -> Objects.equals(node.getNodeId(), request.nodeId())))) {
             throw new AppException(com.techmap.shared.exception.ErrorCode.METHOD_ARGUMENT_NOT_VALID);
         }
         assertOwnedAsset(request.assetType(), request.assetId(), actorId);
         List<RoadmapActivityAttachment> attachments = draft.getAttachments() == null
                 ? new ArrayList<>() : new ArrayList<>(draft.getAttachments());
         attachments.add(RoadmapActivityAttachment.builder().logicalActivityId(UUID.randomUUID().toString())
-                .scope(RoadmapActivityAttachment.Scope.NODE).nodeId(request.nodeId())
+                .scope(request.scope()).nodeId(request.nodeId())
                 .assetType(request.assetType()).assetId(request.assetId())
                 .position(request.position() == null ? attachments.size() : request.position()).build());
         var result = mongoTemplate.updateFirst(org.springframework.data.mongodb.core.query.Query.query(
