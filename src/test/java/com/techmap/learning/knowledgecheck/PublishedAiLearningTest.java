@@ -76,9 +76,7 @@ class PublishedAiLearningTest {
                 .cards(List.of(FlashcardSet.Card.builder().id("published-card").frontContent("JVM").backContent("Virtual machine").orderIndex(0).build())).build(); cards.setId("cards");
         when(sets.findByIdAndDeletedFalse("cards")).thenReturn(Optional.of(cards));
         when(sessions.save(any(FlashcardStudySession.class))).thenAnswer(i -> { FlashcardStudySession session=i.getArgument(0);session.setId("session");return session; });
-        var flashcards = new FlashcardService(sets, sessions, roadmaps, mock(RoadmapAssetMutationGuard.class),
-                mock(AssetDuplicateRequestService.class), mock(MongoTemplate.class), mock(RoadmapVersionService.class),
-                mock(ClassRoadmapAllocationService.class), mock(ClassActivityPlacementService.class));
+        var flashcards = new FlashcardService(sets, sessions, roadmaps, mock(com.techmap.learning.service.RoadmapAssetMutationGuard.class));
         var result = flashcards.startSession("cards", "student");
         assertThat(result).isNotNull(); verify(sessions).save(any(FlashcardStudySession.class));
         cards.setVisible(false);
