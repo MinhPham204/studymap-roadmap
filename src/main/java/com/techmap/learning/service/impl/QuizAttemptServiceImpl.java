@@ -136,7 +136,8 @@ public class QuizAttemptServiceImpl implements QuizAttemptService {
 
     // 4. Get quiz questions for evaluation
     Quiz quiz = attempt.getQuiz();
-    if (quiz.getKnowledgeCheckPublicationId() != null && request.getAnswers().stream()
+    // One answer per question for every quiz: a repeated correct answer must not be counted more than once.
+    if (request.getAnswers().stream()
             .map(AnswerSubmission::getQuestionId).distinct().count() != request.getAnswers().size()) {
       throw new AppException(ErrorCode.INVALID_REQUEST);
     }
@@ -219,7 +220,9 @@ public class QuizAttemptServiceImpl implements QuizAttemptService {
     // Validate access: own attempt takes priority over teacher role
     // (dual-role users who took the quiz as a student must still see their result)
     boolean isOwnAttempt = attempt.getStudentId().equals(userId);
-    boolean isQuizOwner = isTeacher && attempt.getQuiz().getTeacherId().equals(userId);
+    // The quiz owner reads self-study attempts and attempts of classes they manage, never another teacher's class.
+    boolean isQuizOwner = isTeacher && attempt.getQuiz().getTeacherId().equals(userId)
+        && teacherMayReadScope(attempt.getAllocationId(), userId, new java.util.HashMap<>());
     if (!isOwnAttempt && !isQuizOwner) {
       throw new AppException(ErrorCode.ACCESS_DENIED);
     }
@@ -256,8 +259,38 @@ public class QuizAttemptServiceImpl implements QuizAttemptService {
     Quiz quiz = findQuizById(quizId);
     validateQuizOwnership(quiz, teacherId);
 
-    Page<QuizAttempt> attempts = quizAttemptRepository.findByQuizId(quizId, pageable);
-    return attempts.map(quizAttemptMapper::toSummaryResponse);
+    List<QuizAttempt> visible = attemptsVisibleToTeacher(quizId, teacherId);
+    if (pageable == null || pageable.isUnpaged()) {
+      return new org.springframework.data.domain.PageImpl<>(
+          visible.stream().map(quizAttemptMapper::toSummaryResponse).toList());
+    }
+    int from = (int) Math.min(pageable.getOffset(), visible.size());
+    int to = Math.min(from + pageable.getPageSize(), visible.size());
+    return new org.springframework.data.domain.PageImpl<>(
+        visible.subList(from, to).stream().map(quizAttemptMapper::toSummaryResponse).toList(), pageable, visible.size());
+  }
+
+  /**
+   * Attempts of this quiz the teacher may see: self-study attempts (no allocation) and attempts of class allocations
+   * the teacher manages. Attempts of another teacher's class are never returned, even to the quiz owner.
+   */
+  private List<QuizAttempt> attemptsVisibleToTeacher(String quizId, String teacherId) {
+    java.util.Map<String, Boolean> managed = new java.util.HashMap<>();
+    return quizAttemptRepository.findByQuizId(quizId, Pageable.unpaged()).getContent().stream()
+        .filter(attempt -> teacherMayReadScope(attempt.getAllocationId(), teacherId, managed))
+        .toList();
+  }
+
+  private boolean teacherMayReadScope(String allocationId, String teacherId, java.util.Map<String, Boolean> managed) {
+    if (allocationId == null || allocationId.isBlank()) return true;
+    return managed.computeIfAbsent(allocationId, id -> {
+      try {
+        allocations.requireTeacherAllocation(id, teacherId);
+        return true;
+      } catch (com.techmap.shared.exception.AppException denied) {
+        return false;
+      }
+    });
   }
 
   @Override
@@ -265,7 +298,7 @@ public class QuizAttemptServiceImpl implements QuizAttemptService {
   public List<QuizAttemptResponse> getQuizResults(String quizId, String teacherId) {
     Quiz quiz = findQuizById(quizId);
     validateQuizOwnership(quiz, teacherId);
-    return quizAttemptRepository.findByQuizId(quizId, Pageable.unpaged()).getContent().stream()
+    return attemptsVisibleToTeacher(quizId, teacherId).stream()
         .filter(attempt -> attempt.getSubmittedAt() != null)
         .map(attempt -> quizAttemptMapper.toResponse(attempt, true))
         .toList();
@@ -281,8 +314,7 @@ public class QuizAttemptServiceImpl implements QuizAttemptService {
     validateQuizOwnership(quiz, teacherId);
 
     // Get all attempts for the quiz
-    Page<QuizAttempt> attemptPage = quizAttemptRepository.findByQuizId(quizId, Pageable.unpaged());
-    List<QuizAttempt> attempts = attemptPage.getContent();
+    List<QuizAttempt> attempts = attemptsVisibleToTeacher(quizId, teacherId);
 
     // Filter to only submitted attempts for statistics
     List<QuizAttempt> submittedAttempts = attempts.stream()

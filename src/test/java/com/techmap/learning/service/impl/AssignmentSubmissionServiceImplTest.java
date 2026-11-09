@@ -48,6 +48,7 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -82,6 +83,11 @@ class AssignmentSubmissionServiceImplTest {
 
     @Mock
     private LearningRedoRequirementService redoRequirements;
+
+    /** Real sanitizer and policy: the behaviour under test is the actual cleaning, not a stub. */
+    @org.mockito.Spy
+    private com.techmap.learning.service.SubmissionTextPolicy textPolicy =
+            new com.techmap.learning.service.SubmissionTextPolicy(new com.techmap.learning.service.SubmissionHtmlSanitizer(), 1_000);
 
     @InjectMocks
     private AssignmentSubmissionServiceImpl assignmentSubmissionService;
@@ -229,7 +235,8 @@ class AssignmentSubmissionServiceImplTest {
                 .logicalActivityId("activity-1").allocationId("allocation-1").assetId("assignment-1")
                 .assetType(RoadmapActivityAttachment.AssetType.ASSIGNMENT).active(true).build();
         AssignmentSubmission old = AssignmentSubmission.builder().assignmentId("assignment-1").studentId("student-1")
-                .submissionRound(1).textContent("Original answer").submittedAt(new java.util.Date()).build();
+                .submissionRound(1).textContent("Original answer").submittedAt(new java.util.Date())
+                .status(ESubmissionStatus.GRADED).grade(85).feedback("Well done").fileIds(new java.util.ArrayList<>(List.of("file-old"))).build();
         old.setId("submission-old");
         LearningRedoRequirement requirement = LearningRedoRequirement.builder().id("redo-1").build();
         when(assignmentRepository.findByIdAndIsDeletedFalse("assignment-1")).thenReturn(Optional.of(assignment));
@@ -256,6 +263,16 @@ class AssignmentSubmissionServiceImplTest {
         assertThat(captor.getValue().getTextContent()).isEqualTo("Revised answer");
         assertThat(old.getSubmissionRound()).isEqualTo(1);
         assertThat(old.getTextContent()).isEqualTo("Original answer");
+        // the earlier round keeps its grade, feedback, status and file references
+        assertThat(old.getGrade()).isEqualTo(85);
+        assertThat(old.getFeedback()).isEqualTo("Well done");
+        assertThat(old.getStatus()).isEqualTo(ESubmissionStatus.GRADED);
+        assertThat(old.getFileIds()).containsExactly("file-old");
+        // the new round starts pending: no grade, no feedback, and does not inherit the old file
+        assertThat(captor.getValue().getStatus()).isEqualTo(ESubmissionStatus.PENDING);
+        assertThat(captor.getValue().getGrade()).isNull();
+        assertThat(captor.getValue().getFeedback()).isNull();
+        assertThat(captor.getValue().getFileIds()).doesNotContain("file-old");
         verify(redoRequirements).complete("redo-1", "submission-redo");
     }
 
@@ -598,6 +615,212 @@ class AssignmentSubmissionServiceImplTest {
                                 .permission(ERoadMapPermission.VIEW)
                                 .build()))
                 .build();
+    }
+
+    // ---- Text submission safety: sanitizing on write and on read, size limit, empty-after-clean, error priority ----
+
+    private Assignment textAssignment() {
+        Assignment assignment = Assignment.builder().roadmapId("roadmap-1").type(EAssignmentType.TEXT_SUBMISSION).visible(true).build();
+        assignment.setId("assignment-1");
+        return assignment;
+    }
+
+    /** Stubs a first-time, allowed submission by student-1; lenient because some tests stop before using every stub. */
+    private void stubFreshSubmitFlow(Assignment assignment) {
+        RoadMap roadmap = accessibleRoadmap("teacher-1", "student-1");
+        roadmap.setId("roadmap-1");
+        lenient().when(assignmentRepository.findByIdAndIsDeletedFalse("assignment-1")).thenReturn(Optional.of(assignment));
+        lenient().when(roadMapRepository.findByIdAndIsDeletedFalse("roadmap-1")).thenReturn(Optional.of(roadmap));
+        lenient().when(assignmentSubmissionRepository.findByAssignmentIdAndStudentIdOrderBySubmissionRoundDescSubmittedAtDesc("assignment-1", "student-1"))
+                .thenReturn(List.of());
+        lenient().when(mongoTemplate.findById("roadmap-1", RoadmapPublishedCurrent.class)).thenReturn(null);
+        lenient().when(assignmentSubmissionRepository.save(any(AssignmentSubmission.class))).thenAnswer(invocation -> {
+            AssignmentSubmission saved = invocation.getArgument(0); saved.setId("submission-1"); return saved;
+        });
+        // Mimic MapStruct: the response carries the entity's stored text.
+        lenient().when(assignmentSubmissionMapper.toAssignmentSubmissionResponse(any(AssignmentSubmission.class))).thenAnswer(invocation -> {
+            AssignmentSubmission entity = invocation.getArgument(0);
+            return AssignmentSubmissionResponse.builder().studentId(entity.getStudentId()).textContent(entity.getTextContent()).build();
+        });
+        lenient().when(profileGrpcClient.getUserProfiles(any())).thenReturn(java.util.Map.of());
+    }
+
+    private AssignmentSubmission savedSubmission() {
+        ArgumentCaptor<AssignmentSubmission> captor = ArgumentCaptor.forClass(AssignmentSubmission.class);
+        verify(assignmentSubmissionRepository).save(captor.capture());
+        return captor.getValue();
+    }
+
+    private void assertValidationRejected(Runnable call) {
+        assertThatThrownBy(call::run).isInstanceOfSatisfying(AppException.class,
+                e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.METHOD_ARGUMENT_NOT_VALID));
+        verify(assignmentSubmissionRepository, never()).save(any(AssignmentSubmission.class));
+    }
+
+    @Test
+    void submit_storesSanitizedTextAndKeepsEditorFormatting() {
+        authenticate("student-1", "Student One", "ROLE_STUDENT");
+        stubFreshSubmitFlow(textAssignment());
+        String raw = "<p style=\"text-align:center\">Bài làm</p><script>steal()</script><img src=x onerror=steal()><a href=\"javascript:alert(1)\">x</a>";
+
+        AssignmentSubmissionResponse result = assignmentSubmissionService.submit("assignment-1",
+                SubmitAssignmentRequest.builder().textContent(raw).build());
+
+        assertThat(savedSubmission().getTextContent()).isEqualTo("<p style=\"text-align:center\">Bài làm</p>x");
+        assertThat(result.getTextContent()).isEqualTo("<p style=\"text-align:center\">Bài làm</p>x");
+    }
+
+    @Test
+    void submit_acceptsTextExactlyAtTheLimit() {
+        authenticate("student-1", "Student One", "ROLE_STUDENT");
+        stubFreshSubmitFlow(textAssignment());
+
+        assignmentSubmissionService.submit("assignment-1", SubmitAssignmentRequest.builder().textContent("a".repeat(1_000)).build());
+
+        assertThat(savedSubmission().getTextContent()).hasSize(1_000);
+    }
+
+    @Test
+    void submit_rejectsTextOverTheLimitBeforeAnyLookupOrWrite() {
+        authenticate("student-1", "Student One", "ROLE_STUDENT");
+
+        assertValidationRejected(() -> assignmentSubmissionService.submit("assignment-1",
+                SubmitAssignmentRequest.builder().textContent("a".repeat(1_001)).build()));
+
+        verifyNoInteractions(assignmentRepository, roadMapRepository, allocations, redoRequirements, mongoTemplate);
+        verifyNoInteractions(assignmentSubmissionRepository);
+    }
+
+    @Test
+    void submit_rejectsTextThatIsOnlyActiveContentWithoutFiles() {
+        authenticate("student-1", "Student One", "ROLE_STUDENT");
+        stubFreshSubmitFlow(textAssignment());
+        String onlyActive = "<script>steal()</script><img src=x onerror=steal()>";
+
+        assertValidationRejected(() -> assignmentSubmissionService.submit("assignment-1",
+                SubmitAssignmentRequest.builder().textContent(onlyActive).build()));
+        assertValidationRejected(() -> assignmentSubmissionService.submit("assignment-1",
+                SubmitAssignmentRequest.builder().textContent(onlyActive).fileIds(List.of(" ", "")).build())); // blank ids are not files
+    }
+
+    @Test
+    void submit_keepsFilesAndDropsTextThatIsOnlyActiveContentForFileUploadAssignment() {
+        authenticate("student-1", "Student One", "ROLE_STUDENT");
+        Assignment assignment = Assignment.builder().roadmapId("roadmap-1").type(EAssignmentType.FILE_UPLOAD).visible(true).build();
+        assignment.setId("assignment-1");
+        stubFreshSubmitFlow(assignment);
+        AssignmentSubmissionFileResponse file = AssignmentSubmissionFileResponse.builder().fileId("file-1")
+                .originalName("project.xlsx").contentType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+                .size(1024L).ownerId("student-1").build();
+        when(storageGrpcClient.getFilesByIds(List.of("file-1"))).thenReturn(List.of(file), List.of(file));
+        String onlyActive = "<script>steal()</script><img src=x onerror=steal()>";
+
+        assignmentSubmissionService.submit("assignment-1",
+                SubmitAssignmentRequest.builder().textContent(onlyActive).fileIds(List.of("file-1")).build());
+        AssignmentSubmission saved = savedSubmission();
+        assertThat(saved.getTextContent()).isNull();
+        assertThat(saved.getFileIds()).containsExactly("file-1");
+    }
+
+    @Test
+    void submit_keepsExistingErrorsAheadOfContentErrors() {
+        authenticate("student-1", "Student One", "ROLE_STUDENT");
+        String onlyActive = "<script>steal()</script>";
+        SubmitAssignmentRequest request = SubmitAssignmentRequest.builder().textContent(onlyActive).build();
+
+        // Duplicate submission
+        Assignment assignment = textAssignment();
+        stubFreshSubmitFlow(assignment);
+        when(assignmentSubmissionRepository.findByAssignmentIdAndStudentIdOrderBySubmissionRoundDescSubmittedAtDesc("assignment-1", "student-1"))
+                .thenReturn(List.of(new AssignmentSubmission()));
+        assertThatThrownBy(() -> assignmentSubmissionService.submit("assignment-1", request)).isInstanceOfSatisfying(AppException.class,
+                e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.ASSIGNMENT_SUBMISSION_DUPLICATE));
+
+        // Submission window closed
+        when(assignmentSubmissionRepository.findByAssignmentIdAndStudentIdOrderBySubmissionRoundDescSubmittedAtDesc("assignment-1", "student-1"))
+                .thenReturn(List.of());
+        assignment.setEndDate(new java.util.Date(System.currentTimeMillis() - 60_000));
+        assertThatThrownBy(() -> assignmentSubmissionService.submit("assignment-1", request)).isInstanceOfSatisfying(AppException.class,
+                e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.ASSIGNMENT_SUBMISSION_CLOSED));
+
+        // Not allowed to access the roadmap at all
+        assignment.setEndDate(null);
+        RoadMap foreign = accessibleRoadmap("teacher-1", "someone-else");
+        foreign.setId("roadmap-1");
+        when(roadMapRepository.findByIdAndIsDeletedFalse("roadmap-1")).thenReturn(Optional.of(foreign));
+        assertThatThrownBy(() -> assignmentSubmissionService.submit("assignment-1", request)).isInstanceOfSatisfying(AppException.class,
+                e -> assertThat(e.getErrorCode()).isNotEqualTo(ErrorCode.METHOD_ARGUMENT_NOT_VALID));
+
+        verify(assignmentSubmissionRepository, never()).save(any(AssignmentSubmission.class));
+    }
+
+    @Test
+    void submitWithRedoRequirementSanitizesTheNewRoundOnly() {
+        authenticate("student-1", "Student One", "ROLE_STUDENT");
+        Assignment assignment = textAssignment();
+        assignment.setAllocationId("allocation-1");
+        ClassRoadmapAllocation allocation = new ClassRoadmapAllocation();
+        allocation.setId("allocation-1"); allocation.setRoadmapId("roadmap-1"); allocation.setRoadmapVersionId("current-v2");
+        ClassActivityPlacement placement = ClassActivityPlacement.builder().id("placement-1").logicalActivityId("activity-1")
+                .allocationId("allocation-1").assetId("assignment-1").assetType(RoadmapActivityAttachment.AssetType.ASSIGNMENT).active(true).build();
+        AssignmentSubmission old = AssignmentSubmission.builder().assignmentId("assignment-1").studentId("student-1")
+                .submissionRound(1).textContent("<p onclick=\"x()\">Original answer</p>").submittedAt(new java.util.Date()).build();
+        old.setId("submission-old");
+        stubFreshSubmitFlow(assignment);
+        when(allocations.requireLearnerAllocationForRoadmap("allocation-1", "roadmap-1", "student-1")).thenReturn(allocation);
+        when(mongoTemplate.findOne(any(org.springframework.data.mongodb.core.query.Query.class), org.mockito.ArgumentMatchers.eq(ClassActivityPlacement.class)))
+                .thenReturn(placement);
+        when(redoRequirements.pending("allocation-1", "activity-1", "assignment-1", "student-1"))
+                .thenReturn(LearningRedoRequirement.builder().id("redo-1").build());
+        when(assignmentSubmissionRepository.findByAssignmentIdAndStudentIdOrderBySubmissionRoundDescSubmittedAtDesc("assignment-1", "student-1"))
+                .thenReturn(List.of(old));
+
+        assignmentSubmissionService.submit("assignment-1",
+                SubmitAssignmentRequest.builder().textContent("<p>Revised</p><script>x()</script>").build());
+
+        AssignmentSubmission saved = savedSubmission();
+        assertThat(saved.getSubmissionRound()).isEqualTo(2);
+        assertThat(saved.getTextContent()).isEqualTo("<p>Revised</p>");
+        assertThat(old.getTextContent()).isEqualTo("<p onclick=\"x()\">Original answer</p>"); // earlier round is not rewritten
+    }
+
+    @Test
+    void getMySubmission_returnsSanitizedTextForARowStoredBeforeSanitizingWithoutChangingIt() {
+        authenticate("student-1", "Student One", "ROLE_STUDENT");
+        stubFreshSubmitFlow(textAssignment());
+        String stored = "<p>Bài cũ</p><img src=x onerror=alert(1)><script>steal()</script>";
+        AssignmentSubmission legacy = AssignmentSubmission.builder().assignmentId("assignment-1").roadmapId("roadmap-1")
+                .studentId("student-1").studentName("Student One").textContent(stored).status(ESubmissionStatus.PENDING).build();
+        when(assignmentSubmissionRepository.findByAssignmentIdAndStudentIdOrderBySubmissionRoundDescSubmittedAtDesc("assignment-1", "student-1"))
+                .thenReturn(List.of(legacy));
+
+        AssignmentSubmissionResponse result = assignmentSubmissionService.getMySubmission("assignment-1");
+
+        assertThat(result.getTextContent()).isEqualTo("<p>Bài cũ</p>");
+        assertThat(legacy.getTextContent()).isEqualTo(stored);
+        verify(assignmentSubmissionRepository, never()).save(any(AssignmentSubmission.class));
+        verify(mongoTemplate, never()).save(any());
+    }
+
+    @Test
+    void getSubmissions_returnsSanitizedTextForTeachersAndKeepsMissingTextNull() {
+        authenticate("teacher-1", "Teacher One", "ROLE_TEACHER");
+        Assignment assignment = textAssignment();
+        assignment.setTeacherId("teacher-1");
+        stubFreshSubmitFlow(assignment);
+        AssignmentSubmission hostile = AssignmentSubmission.builder().assignmentId("assignment-1").studentId("student-1")
+                .textContent("<img src=x onerror=alert(1)><p onclick=\"x()\">Chào</p>").status(ESubmissionStatus.PENDING).build();
+        AssignmentSubmission fileOnly = AssignmentSubmission.builder().assignmentId("assignment-1").studentId("student-2")
+                .status(ESubmissionStatus.PENDING).build();
+        when(assignmentSubmissionRepository.findByAssignmentIdAndIsDeletedFalse(org.mockito.ArgumentMatchers.eq("assignment-1"), any()))
+                .thenReturn(new PageImpl<>(List.of(hostile, fileOnly)));
+
+        var result = assignmentSubmissionService.getSubmissions("assignment-1", 1, 10);
+
+        assertThat(result.getData().get(0).getTextContent()).isEqualTo("<p>Chào</p>");
+        assertThat(result.getData().get(1).getTextContent()).isNull();
+        assertThat(hostile.getTextContent()).contains("onerror"); // reads never rewrite storage
+        verify(assignmentSubmissionRepository, never()).save(any(AssignmentSubmission.class));
     }
 
     private void authenticate(String userId, String name, String role) {

@@ -116,9 +116,22 @@ public class KnowledgeCheckPublicationService {
         });
     }
     public List<Publication> list(Actor actor, String roadmapId, String nodeId) {
-        sources.current(actor, roadmapId, nodeId); // validates current roadmap ownership without trusting browser owner
-        return mongo.find(Query.query(Criteria.where("ownerId").is(actor.userId())
-                .and("source.roadmapId").is(roadmapId).and("source.nodeId").is(nodeId))
+        return list(actor, roadmapId, nodeId, null);
+    }
+    /**
+     * Read-only list of this owner's publications for a node, newest first. A blank {@code versionId} keeps the
+     * original behaviour; otherwise only publications generated from exactly that Published version are returned.
+     * Draft-sourced publications carry no version id, so they never match a version filter. An unknown version, or a
+     * node that is not in that version, fails like {@code /source} does (not found).
+     */
+    public List<Publication> list(Actor actor, String roadmapId, String nodeId, String versionId) {
+        boolean byVersion = versionId != null && !versionId.isBlank();
+        // validates roadmap ownership (and, for a version filter, that the version holds the node) without trusting browser owner
+        if (byVersion) sources.current(actor, roadmapId, nodeId, versionId); else sources.current(actor, roadmapId, nodeId);
+        var criteria = Criteria.where("ownerId").is(actor.userId())
+                .and("source.roadmapId").is(roadmapId).and("source.nodeId").is(nodeId);
+        if (byVersion) criteria = criteria.and("source.versionId").is(versionId);
+        return mongo.find(Query.query(criteria)
                 .with(org.springframework.data.domain.Sort.by(org.springframework.data.domain.Sort.Direction.DESC, "publishedAt")), Publication.class);
     }
     private static void validateSettings(KnowledgeCheckDraft draft, Settings s) {

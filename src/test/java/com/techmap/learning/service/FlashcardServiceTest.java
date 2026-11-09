@@ -58,6 +58,57 @@ class FlashcardServiceTest {
         mongo, roadmapVersions, allocations, placements);
   }
 
+  private FlashcardSet ownedFreeSet() {
+    FlashcardSet set = FlashcardSet.builder()
+        .teacherId("teacher-1")
+        .visible(false)
+        .cards(new ArrayList<>(List.of(card("c1", "HTTP", "Protocol", 0))))
+        .build();
+    set.setId("set-1");
+    set.setDeleted(false);
+    when(setRepository.findByIdAndDeletedFalse("set-1")).thenReturn(Optional.of(set));
+    return set;
+  }
+
+  /** Every write path of a set that is attached to Published or a class placement must be refused. */
+  @Test
+  void immutableSetRejectsEveryWritePathAndWritesNothing() {
+    ownedFreeSet();
+    when(assetMutationGuard.isMutable(com.techmap.roadmap.entity.RoadmapActivityAttachment.AssetType.FLASHCARD, "set-1"))
+        .thenReturn(false);
+    var card = FlashcardDtos.CardRequest.builder().frontContent("A").backContent("B").build();
+    var file = new MockMultipartFile("file", "cards.csv", "text/csv", "Front,Back\nDNS,Domain Name System\n".getBytes());
+    java.util.Map<String, org.junit.jupiter.api.function.Executable> writes = new java.util.LinkedHashMap<>();
+    writes.put("updateSet", () -> service.updateSet("set-1", FlashcardDtos.UpdateSetRequest.builder().build(), "teacher-1"));
+    writes.put("toggleVisibility", () -> service.toggleVisibility("set-1", true, "teacher-1"));
+    writes.put("deleteSet", () -> service.deleteSet("set-1", "teacher-1"));
+    writes.put("addCard", () -> service.addCard("set-1", card, "teacher-1"));
+    writes.put("updateCard", () -> service.updateCard("set-1", "c1", card, "teacher-1"));
+    writes.put("deleteCard", () -> service.deleteCard("set-1", "c1", "teacher-1"));
+    writes.put("reorderCards", () -> service.reorderCards("set-1",
+        FlashcardDtos.ReorderRequest.builder().cardIds(List.of("c1")).build(), "teacher-1"));
+    writes.put("importCards", () -> service.importCards("set-1", file, false, "teacher-1"));
+    writes.put("importCards(replace)", () -> service.importCards("set-1", file, true, "teacher-1"));
+
+    writes.forEach((name, write) -> assertThatThrownBy(write::execute)
+        .as(name)
+        .isInstanceOfSatisfying(com.techmap.learning.exception.AppException.class,
+            e -> assertThat(e.getErrorCode()).isEqualTo(com.techmap.learning.exception.ErrorCode.LEARNING_ASSET_IMMUTABLE)));
+
+    verify(setRepository, never()).save(any(FlashcardSet.class));
+  }
+
+  @Test
+  void freeSetStillAcceptsCardEdits() {
+    FlashcardSet set = ownedFreeSet();
+    when(setRepository.save(any(FlashcardSet.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+    service.addCard("set-1", FlashcardDtos.CardRequest.builder().frontContent("DNS").backContent("Names").build(), "teacher-1");
+
+    assertThat(set.getCards()).hasSize(2);
+    verify(setRepository).save(any(FlashcardSet.class));
+  }
+
   @Test
   void importCards_skipsInvalidAndDuplicateRows() {
     FlashcardSet set = FlashcardSet.builder()

@@ -19,6 +19,7 @@ import com.techmap.learning.entity.Option;
 import com.techmap.learning.exception.AppException;
 import com.techmap.learning.exception.ErrorCode;
 import com.techmap.learning.mapper.QuizMapper;
+import com.techmap.learning.repository.QuestionRepository;
 import com.techmap.learning.repository.QuizAttemptRepository;
 import com.techmap.learning.repository.QuizRepository;
 import com.techmap.learning.service.QuizService;
@@ -47,6 +48,7 @@ import java.util.Set;
 import java.util.stream.Collectors;
 import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
+import org.bson.types.ObjectId;
 import lombok.experimental.FieldDefaults;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
@@ -72,6 +74,7 @@ public class QuizServiceImpl implements QuizService {
   ClassActivityPlacementService classActivityPlacementService;
   RoadmapVersionService roadmapVersionService;
   RoadmapAssetMutationGuard assetMutationGuard;
+  QuestionRepository questionRepository;
   AssetDuplicateRequestService duplicateRequests;
 
   @Override
@@ -135,30 +138,55 @@ public class QuizServiceImpl implements QuizService {
         .teacherId(teacherId).roadmapId(null).nodeId(null).visible(false).libraryListed(false)
         .durationMinutes(source.getDurationMinutes()).maxAttempts(source.getMaxAttempts())
         .questions(new ArrayList<>()).build();
-    if (source.getQuestions() != null) {
-      source.getQuestions().stream().filter(question -> !Boolean.TRUE.equals(question.getDeleted())).forEach(question -> {
-        Question questionCopy = Question.builder().questionText(question.getQuestionText())
-            .questionType(question.getQuestionType()).points(question.getPoints()).orderIndex(question.getOrderIndex())
-            .codeSnippet(question.getCodeSnippet()).imageUrl(question.getImageUrl())
-            .explanation(question.getExplanation()).correctAnswer(question.getCorrectAnswer())
-            .options(new ArrayList<>()).build();
-        if (question.getOptions() != null) question.getOptions().stream()
-            .filter(option -> !Boolean.TRUE.equals(option.getDeleted()))
-            .forEach(option -> questionCopy.addOption(Option.builder().optionText(option.getOptionText())
-                .imageUrl(option.getImageUrl()).isCorrect(option.getIsCorrect()).orderIndex(option.getOrderIndex()).build()));
-        copy.addQuestion(questionCopy);
-      });
+    // The question endpoints read the Question collection, so the copy needs real Question records (not only the
+    // embedded list). Save the empty copy first to get its id, then create the questions the same way createQuestion
+    // stores them and finally sync the embedded list. The source is only read.
+    Quiz savedCopy = quizRepository.save(copy);
+    List<Question> copies = new ArrayList<>();
+    for (Question question : questionsToCopy(source)) {
+      Map<String, String> newOptionIds = new HashMap<>();
+      Question questionCopy = Question.builder().questionText(question.getQuestionText())
+          .questionType(question.getQuestionType()).points(question.getPoints()).orderIndex(question.getOrderIndex())
+          .codeSnippet(question.getCodeSnippet()).imageUrl(question.getImageUrl())
+          .explanation(question.getExplanation()).options(new ArrayList<>()).build();
+      if (question.getOptions() != null) {
+        for (Option option : question.getOptions()) {
+          if (Boolean.TRUE.equals(option.getDeleted())) continue;
+          Option optionCopy = Option.builder().optionText(option.getOptionText()).imageUrl(option.getImageUrl())
+              .isCorrect(option.getIsCorrect()).orderIndex(option.getOrderIndex()).build();
+          optionCopy.setId(new ObjectId().toHexString());
+          if (option.getId() != null) newOptionIds.put(option.getId(), optionCopy.getId());
+          questionCopy.addOption(optionCopy);
+        }
+      }
+      // Published AI quizzes store the correct answer as an option id; point it at the copy's option.
+      String correctAnswer = question.getCorrectAnswer();
+      questionCopy.setCorrectAnswer(correctAnswer != null ? newOptionIds.getOrDefault(correctAnswer, correctAnswer) : null);
+      questionCopy.setQuiz(savedCopy);
+      copies.add(questionRepository.save(questionCopy));
     }
     Quiz saved = null;
     try {
-      saved = quizRepository.save(copy);
+      copies.forEach(question -> question.setQuiz(savedCopy));
+      savedCopy.setQuestions(new ArrayList<>(copies));
+      saved = quizRepository.save(savedCopy);
       duplicateRequests.complete(reservation, saved.getId());
       return quizMapper.toDetailResponse(saved);
     } catch (RuntimeException failure) {
-      if (saved != null && saved.getId() != null) quizRepository.deleteById(saved.getId());
+      // Remove the partially created copy and release the reservation so the same requestId can be retried.
+      copies.forEach(question -> { if (question.getId() != null) questionRepository.deleteById(question.getId()); });
+      if (savedCopy.getId() != null) quizRepository.deleteById(savedCopy.getId());
       duplicateRequests.abandon(reservation);
       throw failure;
     }
+  }
+
+  /** Not-deleted questions of the source: the Question collection is authoritative, the embedded list is the fallback for older quizzes. */
+  private List<Question> questionsToCopy(Quiz source) {
+    List<Question> stored = questionRepository.findByQuizIdAndDeletedFalse(source.getId());
+    if (stored != null && !stored.isEmpty()) return stored;
+    if (source.getQuestions() == null) return List.of();
+    return source.getQuestions().stream().filter(question -> !Boolean.TRUE.equals(question.getDeleted())).toList();
   }
 
   @Override

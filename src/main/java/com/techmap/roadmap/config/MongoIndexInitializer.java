@@ -46,6 +46,22 @@ public class MongoIndexInitializer implements ApplicationRunner {
         ensure(NodeProgressTracking.class, "idx_node_progress_user_roadmap",
                 new Document("userId", 1).append("roadmapId", 1));
 
+        ensure(com.techmap.learning.community.CommunityPost.class, "idx_community_post_topic",
+                new Document("topic_id", 1).append("deleted", 1).append("created_at", -1));
+        ensure(com.techmap.learning.community.CommunityReply.class, "idx_community_reply_post",
+                new Document("post_id", 1).append("deleted", 1).append("created_at", 1));
+        ensure(com.techmap.learning.community.CommunityPost.class, "idx_community_feed_recent",
+                new Document("deleted", 1).append("created_at", -1).append("_id", -1));
+        ensure(com.techmap.learning.community.CommunityPost.class, "idx_community_feed_replies",
+                new Document("deleted", 1).append("reply_count", -1).append("created_at", -1).append("_id", -1));
+        ensure(com.techmap.learning.community.CommunityPost.class, "idx_community_topic_recent",
+                new Document("topic_id", 1).append("deleted", 1).append("created_at", -1).append("_id", -1));
+        ensure(com.techmap.learning.community.CommunityPost.class, "idx_community_topic_replies",
+                new Document("topic_id", 1).append("deleted", 1).append("reply_count", -1).append("created_at", -1).append("_id", -1));
+
+        ensure(com.techmap.learning.mylearning.MyLearningItem.class, "idx_my_learning_user_updated",
+                new Document("user_id", 1).append("updated_at", -1));
+
         // QuizAttempt — enrich path filters the flat `quiz_id`, base delete flag is `deleted` (BaseModel)
         ensure(QuizAttempt.class, "idx_attempt_quizid_student",
                 new Document("quiz_id", 1).append("student_id", 1).append("deleted", 1));

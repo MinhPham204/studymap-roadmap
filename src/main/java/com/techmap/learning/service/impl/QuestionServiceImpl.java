@@ -432,7 +432,8 @@ public class QuestionServiceImpl implements QuestionService {
   }
 
   /**
-   * Find quiz by ID, validate ownership and DRAFT status.
+   * Find quiz by ID for a write, validating ownership and DRAFT status. Every question write path calls this first
+   * and then {@link #requireMutable(String)}, so a non-owner never learns whether a quiz is immutable.
    */
   private Quiz findQuizAndValidate(String quizId, String teacherId) {
     Quiz quiz = quizRepository.findByIdAndNotDeleted(quizId)

@@ -10,6 +10,7 @@ import java.util.Optional;
 
 @Repository
 public interface RoadmapNoteRepository extends BaseRepository<RoadmapNote, String> {
+  Page<RoadmapNote> findAllByUserIdAndIsDeletedFalse(String userId, Pageable pageable);
 
   /**
    * Find a user's note on a specific roadmap (regardless of deletion status)

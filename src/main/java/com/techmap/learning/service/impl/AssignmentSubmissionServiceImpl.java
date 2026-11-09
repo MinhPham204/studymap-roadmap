@@ -14,6 +14,7 @@ import com.techmap.learning.repository.impl.AssignmentSubmissionRepository;
 import com.memap.grpc.profile.UserProfileData;
 import com.techmap.learning.service.IAssignmentSubmissionService;
 import com.techmap.learning.service.LearningRedoRequirementService;
+import com.techmap.learning.service.SubmissionTextPolicy;
 import com.techmap.classes.ClassRoadmapAllocationService;
 import com.techmap.classes.ClassActivityPlacement;
 import com.techmap.roadmap.entity.RoadmapActivityAttachment;
@@ -83,9 +84,12 @@ public class AssignmentSubmissionServiceImpl implements IAssignmentSubmissionSer
         ClassRoadmapAllocationService allocations;
         MongoTemplate mongoTemplate;
         LearningRedoRequirementService redoRequirements;
+        SubmissionTextPolicy textPolicy;
 
         @Override
         public AssignmentSubmissionResponse submit(String assignmentId, SubmitAssignmentRequest request) {
+                // Client-controlled size is rejected before any lookup or write.
+                textPolicy.requireWithinLimit(request.getTextContent());
                 Assignment assignment = assignmentRepository.findByIdAndIsDeletedFalse(assignmentId)
                                 .orElseThrow(() -> new AppException(ErrorCode.ASSIGNMENT_NOT_FOUND));
 
@@ -167,7 +171,8 @@ public class AssignmentSubmissionServiceImpl implements IAssignmentSubmissionSer
                 submission.setRoadmapVersionId(assignment.getRoadmapVersionId() != null ? assignment.getRoadmapVersionId()
                         : allocation == null ? null : allocation.getRoadmapVersionId());
                 submission.setStudentName(AuthenticationUtil.getUserNameFromToken());
-                submission.setTextContent(request.getTextContent());
+                // After the access, version, duplicate and window checks above, so their errors keep priority over content errors.
+                submission.setTextContent(textPolicy.sanitizeForStorage(request.getTextContent(), !submittedFileIds.isEmpty()));
                 submission.setFileIds(submittedFileIds);
                 submission.setStatus(ESubmissionStatus.PENDING);
                 submission.setGrade(null);
@@ -342,6 +347,9 @@ public class AssignmentSubmissionServiceImpl implements IAssignmentSubmissionSer
                         boolean showGrade) {
                 AssignmentSubmissionResponse response = assignmentSubmissionMapper
                                 .toAssignmentSubmissionResponse(submission);
+                // Single read path for every submission response; also cleans rows stored before sanitizing existed.
+                // The stored entity is never modified by a read.
+                response.setTextContent(textPolicy.sanitizeForResponse(submission.getTextContent()));
 
                 List<String> normalizedFileIds = normalizeFileIds(submission.getFileIds());
                 response.setFiles(normalizedFileIds.stream()
