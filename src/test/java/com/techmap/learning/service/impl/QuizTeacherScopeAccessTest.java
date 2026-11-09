@@ -43,7 +43,7 @@ class QuizTeacherScopeAccessTest {
   private final ClassRoadmapAllocationService allocations = mock(ClassRoadmapAllocationService.class);
   private final QuizAttemptServiceImpl service = new QuizAttemptServiceImpl(quizzes, attempts, new QuizAttemptMapper(),
       new AiPublicationAccess(mock(RoadMapRepository.class)), mock(MongoTemplate.class), allocations,
-      mock(LearningRedoRequirementService.class));
+      mock(LearningRedoRequirementService.class), mock(com.techmap.roadmap.service.impl.VideoQuizGateService.class), mock(com.techmap.roadmap.service.impl.ResourceStudyService.class));
   private final List<QuizAttempt> stored = new ArrayList<>();
 
   private QuizAttempt attempt(String id, String student, String allocationId) {

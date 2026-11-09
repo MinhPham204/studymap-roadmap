@@ -47,6 +47,9 @@ public class Assignment extends BaseDocument {
   @Builder.Default
   boolean visible = false;
 
+  @Field("library_listed")
+  Boolean libraryListed;
+
   @Field("start_date")
   Date startDate;
 

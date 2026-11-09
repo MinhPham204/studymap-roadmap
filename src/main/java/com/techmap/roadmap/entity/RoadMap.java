@@ -32,6 +32,8 @@ public class RoadMap extends BaseDocument {
     Long realtimeSequence;
     Long knowledgeCheckFence;
     String ownerId; // token
+    /** Entitlement period that paid for creating this roadmap; legacy roadmaps stay outside later quotas. */
+    String creationPeriodId;
     String name;
     String description;
     @Builder.Default

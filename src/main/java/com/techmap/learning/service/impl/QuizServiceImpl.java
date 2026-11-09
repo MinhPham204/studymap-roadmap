@@ -24,6 +24,7 @@ import com.techmap.learning.repository.QuizAttemptRepository;
 import com.techmap.learning.repository.QuizRepository;
 import com.techmap.learning.service.QuizService;
 import com.techmap.learning.service.RoadmapAssetMutationGuard;
+import com.techmap.learning.service.AssetDuplicateRequestService;
 import com.techmap.roadmap.entity.RoadmapActivityAttachment;
 import com.techmap.roadmap.entity.Node;
 import com.techmap.roadmap.entity.RoadMap;
@@ -74,6 +75,7 @@ public class QuizServiceImpl implements QuizService {
   RoadmapVersionService roadmapVersionService;
   RoadmapAssetMutationGuard assetMutationGuard;
   QuestionRepository questionRepository;
+  AssetDuplicateRequestService duplicateRequests;
 
   @Override
   @Transactional
@@ -85,6 +87,7 @@ public class QuizServiceImpl implements QuizService {
 
     Quiz quiz = quizMapper.toEntity(request);
     quiz.setTeacherId(teacherId);
+    quiz.setLibraryListed(false);
 
     Quiz savedQuiz = quizRepository.save(quiz);
     log.info("Quiz created with ID: {}", savedQuiz.getId());
@@ -96,12 +99,43 @@ public class QuizServiceImpl implements QuizService {
 
   @Override
   @Transactional
+  public QuizDetailResponse createLibraryQuiz(String title, String description, Integer durationMinutes, Integer maxAttempts, String teacherId) {
+    if (!StringUtils.hasText(title) || title.trim().length() > 255
+        || (description != null && description.length() > 2000)) {
+      throw new AppException(ErrorCode.METHOD_ARGUMENT_NOT_VALID);
+    }
+    Quiz quiz = Quiz.builder().title(title.trim()).description(StringUtils.hasText(description) ? description.trim() : null)
+        .teacherId(teacherId).roadmapId(null).nodeId(null).visible(false).libraryListed(true)
+        .durationMinutes(durationMinutes == null ? 20 : durationMinutes).maxAttempts(maxAttempts == null ? 1 : maxAttempts).questions(new ArrayList<>()).build();
+    return quizMapper.toDetailResponse(quizRepository.save(quiz));
+  }
+
+  @Override
+  @Transactional
+  public QuizDetailResponse createDraftQuiz(CreateQuizRequest request, String teacherId) {
+    if (request == null || !StringUtils.hasText(request.getTitle()) || request.getTitle().trim().length() > 255
+        || (request.getDescription() != null && request.getDescription().length() > 2000)) {
+      throw new AppException(ErrorCode.METHOD_ARGUMENT_NOT_VALID);
+    }
+    Quiz quiz = Quiz.builder().title(request.getTitle().trim())
+        .description(StringUtils.hasText(request.getDescription()) ? request.getDescription().trim() : null)
+        .teacherId(teacherId).roadmapId(null).nodeId(null).visible(false).libraryListed(false)
+        .durationMinutes(request.getDurationMinutes() == null ? 20 : request.getDurationMinutes())
+        .maxAttempts(request.getMaxAttempts() == null ? 1 : request.getMaxAttempts())
+        .startDate(request.getStartDate()).endDate(request.getEndDate()).questions(new ArrayList<>()).build();
+    return quizMapper.toDetailResponse(quizRepository.save(quiz));
+  }
+
+  @Override
+  @Transactional
   public QuizDetailResponse duplicateQuiz(String quizId, DuplicateContentRequest request, String teacherId) {
     Quiz source = findQuizByIdAndNotDeleted(quizId);
     validateOwnership(source, teacherId);
-    if (request == null || !StringUtils.hasText(request.title())) throw new AppException(ErrorCode.METHOD_ARGUMENT_NOT_VALID);
+    if (request == null || !StringUtils.hasText(request.title()) || !StringUtils.hasText(request.requestId())) throw new AppException(ErrorCode.METHOD_ARGUMENT_NOT_VALID);
+    var reservation = duplicateRequests.reserve("QUIZ", quizId, teacherId, request.title().trim(), request.requestId());
+    if (reservation.isReplay()) return quizMapper.toDetailResponse(findQuizByIdAndNotDeleted(reservation.existingAssetId()));
     Quiz copy = Quiz.builder().title(request.title().trim()).description(source.getDescription())
-        .teacherId(teacherId).roadmapId(null).nodeId(null).visible(false)
+        .teacherId(teacherId).roadmapId(null).nodeId(null).visible(false).libraryListed(false)
         .durationMinutes(source.getDurationMinutes()).maxAttempts(source.getMaxAttempts())
         .questions(new ArrayList<>()).build();
     // The question endpoints read the Question collection, so the copy needs real Question records (not only the
@@ -118,7 +152,7 @@ public class QuizServiceImpl implements QuizService {
       if (question.getOptions() != null) {
         for (Option option : question.getOptions()) {
           if (Boolean.TRUE.equals(option.getDeleted())) continue;
-          Option optionCopy = Option.builder().optionText(option.getOptionText())
+          Option optionCopy = Option.builder().optionText(option.getOptionText()).imageUrl(option.getImageUrl())
               .isCorrect(option.getIsCorrect()).orderIndex(option.getOrderIndex()).build();
           optionCopy.setId(new ObjectId().toHexString());
           if (option.getId() != null) newOptionIds.put(option.getId(), optionCopy.getId());
@@ -131,11 +165,20 @@ public class QuizServiceImpl implements QuizService {
       questionCopy.setQuiz(savedCopy);
       copies.add(questionRepository.save(questionCopy));
     }
-    copies.forEach(question -> question.setQuiz(savedCopy));
-    savedCopy.setQuestions(new ArrayList<>(copies));
-    Quiz saved = quizRepository.save(savedCopy);
-    QuizDetailResponse response = quizMapper.toDetailResponse(saved);
-    return response;
+    Quiz saved = null;
+    try {
+      copies.forEach(question -> question.setQuiz(savedCopy));
+      savedCopy.setQuestions(new ArrayList<>(copies));
+      saved = quizRepository.save(savedCopy);
+      duplicateRequests.complete(reservation, saved.getId());
+      return quizMapper.toDetailResponse(saved);
+    } catch (RuntimeException failure) {
+      // Remove the partially created copy and release the reservation so the same requestId can be retried.
+      copies.forEach(question -> { if (question.getId() != null) questionRepository.deleteById(question.getId()); });
+      if (savedCopy.getId() != null) quizRepository.deleteById(savedCopy.getId());
+      duplicateRequests.abandon(reservation);
+      throw failure;
+    }
   }
 
   /** Not-deleted questions of the source: the Question collection is authoritative, the embedded list is the fallback for older quizzes. */
@@ -627,6 +670,21 @@ public class QuizServiceImpl implements QuizService {
   public List<QuizDetailResponse> getVisibleQuizzesByNode(
       String nodeId, String studentId, String roadmapId, String allocationId, String roadmapVersionId) {
     if (!StringUtils.hasText(allocationId)) {
+      if (StringUtils.hasText(roadmapId)) {
+        List<RoadMap> scopedRoadmaps = resolveStudentScopedRoadmaps(
+            getAccessibleStudentRoadmaps(studentId), roadmapId, null);
+        if (scopedRoadmaps.isEmpty()) return List.of();
+        var published = roadmapVersionService.getCurrent(roadmapId);
+        boolean nodeExists = published.nodes() != null && published.nodes().stream()
+            .filter(Objects::nonNull).map(Node::getNodeId).anyMatch(nodeId::equals);
+        if (!nodeExists) throw new AppException(ErrorCode.QUIZ_NODE_NOT_FOUND);
+        List<Quiz> publishedQuizzes = getPublishedQuizAssets(roadmapId, null, studentId, nodeId);
+        List<QuizDetailResponse> responses = publishedQuizzes.stream()
+            .map(quizMapper::toDetailResponse).toList();
+        responses.forEach(response -> response.setRoadmapName(published.name()));
+        enrichWithStatusTakeQuiz(responses, studentId);
+        return responses;
+      }
       return getVisibleQuizzesByNode(nodeId, studentId);
     }
     if (!StringUtils.hasText(roadmapId)) {
@@ -669,9 +727,12 @@ public class QuizServiceImpl implements QuizService {
   private List<Quiz> getPublishedQuizAssets(String roadmapId, String allocationId, String studentId, String nodeId) {
     var current = roadmapVersionService.getCurrent(roadmapId);
     Map<String, Quiz> assetsById = new LinkedHashMap<>();
-    List<ClassActivityPlacement> placements = classActivityPlacementService.listForLearner(
-        classRoadmapAllocationService.requireLearnerAllocationForRoadmap(allocationId, roadmapId, studentId).getClassId(),
-        allocationId, studentId);
+    List<ClassActivityPlacement> placements = List.of();
+    if (StringUtils.hasText(allocationId)) {
+      placements = classActivityPlacementService.listForLearner(
+          classRoadmapAllocationService.requireLearnerAllocationForRoadmap(allocationId, roadmapId, studentId).getClassId(),
+          allocationId, studentId);
+    }
     java.util.Set<String> overridden = placements.stream().filter(ClassActivityPlacement::isOverridesSharedActivity)
         .map(ClassActivityPlacement::getLogicalActivityId).collect(java.util.stream.Collectors.toSet());
     if (current.attachments() != null) {

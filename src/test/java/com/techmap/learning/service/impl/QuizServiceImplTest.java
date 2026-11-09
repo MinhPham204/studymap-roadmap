@@ -14,6 +14,7 @@ import com.techmap.classes.ClassActivityPlacementService;
 import com.techmap.learning.exception.AppException;
 import com.techmap.learning.exception.ErrorCode;
 import com.techmap.learning.service.RoadmapAssetMutationGuard;
+import com.techmap.learning.service.AssetDuplicateRequestService;
 import com.techmap.learning.mapper.QuizMapper;
 import com.techmap.learning.repository.QuizAttemptRepository;
 import com.techmap.learning.repository.QuizRepository;
@@ -45,6 +46,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -54,6 +56,8 @@ class QuizServiceImplTest {
   void allowMutableAssetsByDefault() {
     org.mockito.Mockito.lenient().when(assetMutationGuard.isMutable(any(), org.mockito.ArgumentMatchers.anyString()))
         .thenReturn(true);
+    org.mockito.Mockito.lenient().when(duplicateRequests.reserve(any(), any(), any(), any(), any()))
+        .thenReturn(new AssetDuplicateRequestService.Reservation("reservation", null));
   }
 
   @Mock
@@ -82,6 +86,8 @@ class QuizServiceImplTest {
 
   @Mock
   private com.techmap.learning.repository.QuestionRepository questionRepository;
+  @Mock
+  private AssetDuplicateRequestService duplicateRequests;
 
   @InjectMocks
   private QuizServiceImpl quizService;
@@ -154,6 +160,26 @@ class QuizServiceImplTest {
     assertThat(captor.getValue().getTeacherId()).isEqualTo(teacherId);
     assertThat(result.getRoadmapName()).isEqualTo("Java Roadmap");
     verify(roadMapRepository, times(2)).findByIdAndIsDeletedFalse(roadmapId);
+  }
+
+  @Test
+  void createLibraryQuizListsAnUnattachedAssetWithoutLearnerVisibility() {
+    when(quizRepository.save(any(Quiz.class))).thenAnswer(invocation -> {
+      Quiz saved = invocation.getArgument(0); saved.setId("library-quiz"); return saved;
+    });
+    when(quizMapper.toDetailResponse(any(Quiz.class))).thenReturn(QuizDetailResponse.builder().id("library-quiz").build());
+
+    quizService.createLibraryQuiz("Library quiz", "Description", null, null, "teacher-1");
+
+    ArgumentCaptor<Quiz> captor = ArgumentCaptor.forClass(Quiz.class);
+    verify(quizRepository).save(captor.capture());
+    assertThat(captor.getValue().getLibraryListed()).isTrue();
+    assertThat(captor.getValue().getRoadmapId()).isNull();
+    assertThat(captor.getValue().getNodeId()).isNull();
+    assertThat(captor.getValue().getVisible()).isFalse();
+    assertThat(captor.getValue().getDurationMinutes()).isEqualTo(20);
+    assertThat(captor.getValue().getMaxAttempts()).isEqualTo(1);
+    verifyNoInteractions(roadMapRepository);
   }
 
   @Test
@@ -281,7 +307,7 @@ class QuizServiceImplTest {
     when(quizMapper.toDetailResponse(any(Quiz.class))).thenReturn(QuizDetailResponse.builder().title("Copied").build());
 
     QuizDetailResponse result = quizService.duplicateQuiz("quiz-source",
-        new com.techmap.learning.dto.request.DuplicateContentRequest("Copied"), "teacher-1");
+        new com.techmap.learning.dto.request.DuplicateContentRequest("Copied", "duplicate-request"), "teacher-1");
 
     ArgumentCaptor<Quiz> captor = ArgumentCaptor.forClass(Quiz.class);
     verify(quizRepository, times(2)).save(captor.capture()); // empty copy first (to get an id), then with its questions
@@ -332,7 +358,7 @@ class QuizServiceImplTest {
     });
     when(quizMapper.toDetailResponse(any(Quiz.class))).thenReturn(QuizDetailResponse.builder().build());
 
-    quizService.duplicateQuiz("quiz-source", new com.techmap.learning.dto.request.DuplicateContentRequest("Copy"), "teacher-1");
+    quizService.duplicateQuiz("quiz-source", new com.techmap.learning.dto.request.DuplicateContentRequest("Copy", "request-1"), "teacher-1");
 
     ArgumentCaptor<Question> records = ArgumentCaptor.forClass(Question.class);
     verify(questionRepository).save(records.capture());
@@ -367,7 +393,7 @@ class QuizServiceImplTest {
     when(questionRepository.save(any(Question.class))).thenAnswer(invocation -> invocation.getArgument(0));
     when(quizMapper.toDetailResponse(any(Quiz.class))).thenReturn(QuizDetailResponse.builder().build());
 
-    quizService.duplicateQuiz("quiz-source", new com.techmap.learning.dto.request.DuplicateContentRequest("Copy"), "teacher-1");
+    quizService.duplicateQuiz("quiz-source", new com.techmap.learning.dto.request.DuplicateContentRequest("Copy", "request-1"), "teacher-1");
 
     ArgumentCaptor<Question> records = ArgumentCaptor.forClass(Question.class);
     verify(questionRepository).save(records.capture());

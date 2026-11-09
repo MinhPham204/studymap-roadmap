@@ -116,7 +116,7 @@ class AssignmentSubmissionServiceImplTest {
 
         SubmitAssignmentRequest request = SubmitAssignmentRequest.builder()
                 .textContent("My reflection")
-                .fileIds(List.of("file-1", "file-2"))
+                .fileIds(List.of())
                 .build();
 
         AssignmentSubmissionResponse response = AssignmentSubmissionResponse.builder()
@@ -168,12 +168,58 @@ class AssignmentSubmissionServiceImplTest {
         assertThat(saved.getStudentId()).isEqualTo("student-1");
         assertThat(saved.getStudentName()).isEqualTo("Student One");
         assertThat(saved.getTextContent()).isEqualTo("My reflection");
-        assertThat(saved.getFileIds()).containsExactly("file-1", "file-2");
+        assertThat(saved.getFileIds()).isEmpty();
         assertThat(saved.getStatus()).isEqualTo(ESubmissionStatus.PENDING);
         assertThat(saved.getSubmittedAt()).isNotNull();
         assertThat(result.getStudentProfile()).isNotNull();
         assertThat(result.getStudentProfile().getAvatarUrl()).isEqualTo("https://cdn.example/avatar-student-1.png");
         assertThat(result.getStatus()).isEqualTo(ESubmissionStatus.PENDING);
+    }
+
+    @Test
+    void submit_acceptsOwnedXlsxFileForFileUploadAssignment() {
+        authenticate("student-1", "Student One", "ROLE_STUDENT");
+        Assignment assignment = Assignment.builder().roadmapId("roadmap-1").type(EAssignmentType.FILE_UPLOAD).visible(true).build();
+        assignment.setId("assignment-1");
+        RoadMap roadmap = accessibleRoadmap("teacher-1", "student-1"); roadmap.setId("roadmap-1");
+        AssignmentSubmissionFileResponse file = AssignmentSubmissionFileResponse.builder().fileId("file-1")
+                .originalName("project.xlsx").contentType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+                .size(1024L).ownerId("student-1").build();
+        when(assignmentRepository.findByIdAndIsDeletedFalse("assignment-1")).thenReturn(Optional.of(assignment));
+        when(roadMapRepository.findByIdAndIsDeletedFalse("roadmap-1")).thenReturn(Optional.of(roadmap));
+        when(assignmentSubmissionRepository.findByAssignmentIdAndStudentIdOrderBySubmissionRoundDescSubmittedAtDesc("assignment-1", "student-1"))
+                .thenReturn(List.of());
+        when(storageGrpcClient.getFilesByIds(List.of("file-1"))).thenReturn(List.of(file), List.of(file));
+        when(assignmentSubmissionRepository.save(any(AssignmentSubmission.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        when(assignmentSubmissionMapper.toAssignmentSubmissionResponse(any())).thenReturn(AssignmentSubmissionResponse.builder().build());
+        when(profileGrpcClient.getUserProfiles(List.of("student-1"))).thenReturn(java.util.Map.of());
+
+        assignmentSubmissionService.submit("assignment-1", SubmitAssignmentRequest.builder().fileIds(List.of("file-1")).build());
+
+        verify(assignmentSubmissionRepository).save(org.mockito.ArgumentMatchers.argThat(saved -> saved.getFileIds().equals(List.of("file-1"))));
+    }
+
+    @Test
+    void submit_rejectsSpoofedMimeAndOversizedOrForeignFiles() {
+        authenticate("student-1", "Student One", "ROLE_STUDENT");
+        Assignment assignment = Assignment.builder().roadmapId("roadmap-1").type(EAssignmentType.FILE_UPLOAD).visible(true).build();
+        assignment.setId("assignment-1");
+        RoadMap roadmap = accessibleRoadmap("teacher-1", "student-1"); roadmap.setId("roadmap-1");
+        when(assignmentRepository.findByIdAndIsDeletedFalse("assignment-1")).thenReturn(Optional.of(assignment));
+        when(roadMapRepository.findByIdAndIsDeletedFalse("roadmap-1")).thenReturn(Optional.of(roadmap));
+        when(assignmentSubmissionRepository.findByAssignmentIdAndStudentIdOrderBySubmissionRoundDescSubmittedAtDesc("assignment-1", "student-1"))
+                .thenReturn(List.of());
+
+        for (AssignmentSubmissionFileResponse file : List.of(
+                AssignmentSubmissionFileResponse.builder().fileId("file-1").originalName("report.pdf").contentType("image/png").size(100L).ownerId("student-1").build(),
+                AssignmentSubmissionFileResponse.builder().fileId("file-1").originalName("work.py").contentType("text/plain").size(10L * 1024 * 1024 + 1).ownerId("student-1").build(),
+                AssignmentSubmissionFileResponse.builder().fileId("file-1").originalName("work.py").contentType("text/plain").size(100L).ownerId("another-student").build())) {
+            when(storageGrpcClient.getFilesByIds(List.of("file-1"))).thenReturn(List.of(file));
+            assertThatThrownBy(() -> assignmentSubmissionService.submit("assignment-1",
+                    SubmitAssignmentRequest.builder().fileIds(List.of("file-1")).build()))
+                    .isInstanceOf(AppException.class);
+        }
+        verify(assignmentSubmissionRepository, never()).save(any(AssignmentSubmission.class));
     }
 
     @Test
@@ -552,6 +598,7 @@ class AssignmentSubmissionServiceImplTest {
 
         ArgumentCaptor<AssignmentSubmission> captor = ArgumentCaptor.forClass(AssignmentSubmission.class);
         verify(assignmentSubmissionRepository).save(captor.capture());
+        verifyNoInteractions(mongoTemplate);
 
         assertThat(captor.getValue().getGrade()).isEqualTo(95);
         assertThat(captor.getValue().getFeedback()).isEqualTo("Great job");
@@ -645,7 +692,7 @@ class AssignmentSubmissionServiceImplTest {
     }
 
     @Test
-    void submit_rejectsTextThatIsOnlyActiveContentWithoutFilesButKeepsFilesWhenPresent() {
+    void submit_rejectsTextThatIsOnlyActiveContentWithoutFiles() {
         authenticate("student-1", "Student One", "ROLE_STUDENT");
         stubFreshSubmitFlow(textAssignment());
         String onlyActive = "<script>steal()</script><img src=x onerror=steal()>";
@@ -654,6 +701,19 @@ class AssignmentSubmissionServiceImplTest {
                 SubmitAssignmentRequest.builder().textContent(onlyActive).build()));
         assertValidationRejected(() -> assignmentSubmissionService.submit("assignment-1",
                 SubmitAssignmentRequest.builder().textContent(onlyActive).fileIds(List.of(" ", "")).build())); // blank ids are not files
+    }
+
+    @Test
+    void submit_keepsFilesAndDropsTextThatIsOnlyActiveContentForFileUploadAssignment() {
+        authenticate("student-1", "Student One", "ROLE_STUDENT");
+        Assignment assignment = Assignment.builder().roadmapId("roadmap-1").type(EAssignmentType.FILE_UPLOAD).visible(true).build();
+        assignment.setId("assignment-1");
+        stubFreshSubmitFlow(assignment);
+        AssignmentSubmissionFileResponse file = AssignmentSubmissionFileResponse.builder().fileId("file-1")
+                .originalName("project.xlsx").contentType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+                .size(1024L).ownerId("student-1").build();
+        when(storageGrpcClient.getFilesByIds(List.of("file-1"))).thenReturn(List.of(file), List.of(file));
+        String onlyActive = "<script>steal()</script><img src=x onerror=steal()>";
 
         assignmentSubmissionService.submit("assignment-1",
                 SubmitAssignmentRequest.builder().textContent(onlyActive).fileIds(List.of("file-1")).build());

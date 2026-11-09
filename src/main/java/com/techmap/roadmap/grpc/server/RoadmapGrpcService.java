@@ -2,12 +2,29 @@ package com.techmap.roadmap.grpc.server;
 
 import com.memap.grpc.roadmap.*;
 import com.techmap.roadmap.entity.RoadMap;
+import com.techmap.roadmap.entity.RoadmapDraft;
+import com.techmap.roadmap.entity.RoadmapPublishedCurrent;
+import com.techmap.roadmap.entity.Node;
+import com.techmap.roadmap.entity.ResourceNode;
+import com.techmap.roadmap.enums.EAccessStatusRoadmap;
+import com.techmap.classes.ClassRoadmapAllocation;
+import com.techmap.classes.Classroom;
+import com.techmap.learning.entity.AssignmentSubmission;
+import com.techmap.learning.entity.Quiz;
+import com.techmap.learning.entity.QuizAttempt;
+import com.techmap.learning.entity.Question;
+import com.techmap.learning.entity.Option;
+import com.techmap.classes.ClassRoadmapAllocationService;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.techmap.roadmap.enums.ERoadMapPermission;
 import com.techmap.roadmap.repository.impl.RoadMapRepository;
 import io.grpc.stub.StreamObserver;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import net.devh.boot.grpc.server.service.GrpcService;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Criteria;
+import org.springframework.data.mongodb.core.query.Query;
 
 import java.util.List;
 import java.util.Map;
@@ -24,6 +41,9 @@ import java.util.stream.Collectors;
 public class RoadmapGrpcService extends RoadmapLookupServiceGrpc.RoadmapLookupServiceImplBase {
 
   private final RoadMapRepository roadMapRepository;
+  private final MongoTemplate mongo;
+  private final ClassRoadmapAllocationService allocations;
+  private final ObjectMapper objectMapper;
 
   /**
    * Get roadmap name by ID (single lookup).
@@ -199,5 +219,163 @@ public class RoadmapGrpcService extends RoadmapLookupServiceGrpc.RoadmapLookupSe
           .build());
       responseObserver.onCompleted();
     }
+  }
+
+  @Override
+  public void canAccessRoadmapFile(CanAccessRoadmapFileRequest request,
+      StreamObserver<CanAccessRoadmapFileResponse> responseObserver) {
+    try {
+      String roadmapId = request.getRoadmapId();
+      String fileId = request.getFileId();
+      String userId = request.getUserId();
+      RoadMap roadmap = roadmapId == null || roadmapId.isBlank() ? null
+          : roadMapRepository.findByIdAndIsDeletedFalse(roadmapId).orElse(null);
+      boolean inDraft = containsFile(mongo.findById(roadmapId, RoadmapDraft.class), fileId);
+      boolean inPublished = containsFile(mongo.findById(roadmapId, RoadmapPublishedCurrent.class), fileId);
+      boolean editor = roadmap != null && userId != null && !userId.isBlank()
+          && (userId.equals(roadmap.getOwnerId()) || roadmap.getPermissions() != null
+              && roadmap.getPermissions().stream().anyMatch(permission -> userId.equals(permission.getUserId())
+                  && (ERoadMapPermission.EDIT.equals(permission.getPermission())
+                      || ERoadMapPermission.OWNER.equals(permission.getPermission()))));
+      boolean viewer = roadmap != null && userId != null && !userId.isBlank()
+          && roadmap.getPermissions() != null && roadmap.getPermissions().stream()
+              .anyMatch(permission -> userId.equals(permission.getUserId()));
+      boolean publicPublished = inPublished && roadmap != null
+          && EAccessStatusRoadmap.PUBLIC.equals(roadmap.getScope());
+      boolean legacyReference = roadmap != null && roadmap.getResources() != null
+          && roadmap.getResources().stream().anyMatch(resource -> fileId.equals(resource.getFileId()));
+      boolean allocatedLearner = inPublished && userId != null && !userId.isBlank()
+          && mongo.find(Query.query(Criteria.where("roadmapId").is(roadmapId)), ClassRoadmapAllocation.class)
+              .stream().anyMatch(allocation -> {
+                Classroom classroom = mongo.findById(allocation.getClassId(), Classroom.class);
+                return classroom != null && classroom.getStudents() != null
+                    && classroom.getStudents().stream().anyMatch(student -> userId.equals(student.userId()));
+              });
+      boolean evidenceReader = userId != null && !userId.isBlank()
+          && mongo.find(Query.query(Criteria.where("roadmapId").is(roadmapId).and("fileIds").is(fileId)),
+              AssignmentSubmission.class).stream().anyMatch(submission -> {
+                if (userId.equals(submission.getStudentId())) return true;
+                ClassRoadmapAllocation allocation = submission.getAllocationId() == null ? null
+                    : mongo.findById(submission.getAllocationId(), ClassRoadmapAllocation.class);
+                Classroom classroom = allocation == null ? null : mongo.findById(allocation.getClassId(), Classroom.class);
+                return classroom != null && userId.equals(classroom.getOwnerId());
+              });
+      boolean allowed = (inDraft && editor) || (inPublished && (editor || viewer || publicPublished || allocatedLearner))
+          || evidenceReader;
+      responseObserver.onNext(CanAccessRoadmapFileResponse.newBuilder().setAllowed(allowed)
+          .setScope(evidenceReader ? "EVIDENCE" : inDraft ? "DRAFT" : inPublished ? "PUBLISHED"
+              : legacyReference ? "LEGACY" : "NONE").setVerified(true).build());
+      responseObserver.onCompleted();
+    } catch (Exception exception) {
+      log.error("Failed roadmap file permission lookup: {}", exception.getMessage(), exception);
+      responseObserver.onNext(CanAccessRoadmapFileResponse.newBuilder().setAllowed(false)
+          .setScope("UNKNOWN").setVerified(false).build());
+      responseObserver.onCompleted();
+    }
+  }
+
+  @Override
+  public void canAccessQuizAttemptFile(CanAccessQuizAttemptFileRequest request,
+      StreamObserver<CanAccessRoadmapFileResponse> responseObserver) {
+    boolean allowed = false;
+    String attemptId = request.getAttemptId();
+    String fileId = request.getFileId();
+    String userId = request.getUserId();
+    try {
+      QuizAttempt attempt = mongo.findById(attemptId, QuizAttempt.class);
+      if (attempt != null && !Boolean.TRUE.equals(attempt.getDeleted()) && userId != null && !userId.isBlank()
+          && referencesQuizAttemptFile(attempt, fileId)) {
+        Quiz quiz = attempt.getQuiz() != null ? attempt.getQuiz() : mongo.findById(attempt.getQuizId(), Quiz.class);
+        boolean student = userId.equals(attempt.getStudentId());
+        if (student && attempt.getAllocationId() != null && !attempt.getAllocationId().isBlank()) {
+          try {
+            if (quiz == null || quiz.getRoadmapId() == null || attempt.getRoadmapVersionId() == null) student = false;
+            else allocations.requireHistoricalLearnerVersion(attempt.getAllocationId(), quiz.getRoadmapId(),
+                attempt.getRoadmapVersionId(), userId);
+          } catch (RuntimeException denied) { student = false; }
+        }
+        boolean teacher = quiz != null && userId.equals(quiz.getTeacherId());
+        if (!teacher && quiz != null && quiz.getRoadmapId() != null) {
+          RoadMap roadmap = roadMapRepository.findByIdAndIsDeletedFalse(quiz.getRoadmapId()).orElse(null);
+          teacher = roadmap != null && (userId.equals(roadmap.getOwnerId()) || roadmap.getPermissions() != null
+              && roadmap.getPermissions().stream().anyMatch(permission -> userId.equals(permission.getUserId())
+                  && (ERoadMapPermission.EDIT.equals(permission.getPermission())
+                      || ERoadMapPermission.OWNER.equals(permission.getPermission()))));
+        }
+        if (!teacher && attempt.getAllocationId() != null && !attempt.getAllocationId().isBlank()) {
+          ClassRoadmapAllocation allocation = mongo.findById(attempt.getAllocationId(), ClassRoadmapAllocation.class);
+          Classroom classroom = allocation == null ? null : mongo.findById(allocation.getClassId(), Classroom.class);
+          teacher = classroom != null && userId.equals(classroom.getOwnerId());
+        }
+        allowed = student || teacher;
+      }
+      responseObserver.onNext(CanAccessRoadmapFileResponse.newBuilder().setAllowed(allowed)
+          .setScope(allowed ? "QUIZ_ATTEMPT" : "NONE").setVerified(true).build());
+      responseObserver.onCompleted();
+    } catch (Exception failure) {
+      log.warn("Quiz attempt file access check failed closed for attemptId={}: {}", attemptId, failure.getMessage());
+      responseObserver.onNext(CanAccessRoadmapFileResponse.newBuilder().setAllowed(false)
+          .setScope("UNKNOWN").setVerified(false).build());
+      responseObserver.onCompleted();
+    }
+  }
+
+  @Override
+  public void isLearningFileReferenced(FileReferenceRequest request, StreamObserver<FileReferenceResponse> responseObserver) {
+    try {
+      String fileId = request.getFileId();
+      String escaped = java.util.regex.Pattern.quote("/file/" + fileId);
+      String expression = ".*" + escaped + "(?:/|\\?|$).*";
+      var pattern = java.util.regex.Pattern.compile(expression);
+      boolean referenced = mongo.exists(Query.query(Criteria.where("image_url").regex(pattern)), Question.class)
+          || mongo.exists(Query.query(Criteria.where("options.image_url").regex(pattern)), Question.class)
+          || mongo.exists(Query.query(Criteria.where("questions.image_url").regex(pattern)), Quiz.class)
+          || mongo.exists(Query.query(Criteria.where("questions.options.image_url").regex(pattern)), Quiz.class)
+          || mongo.exists(Query.query(Criteria.where("quiz.questions.image_url").regex(pattern)), QuizAttempt.class)
+          || mongo.exists(Query.query(Criteria.where("quiz.questions.options.image_url").regex(pattern)), QuizAttempt.class)
+          || mongo.exists(Query.query(Criteria.where("content_snapshot_json").regex(pattern)), QuizAttempt.class);
+      responseObserver.onNext(FileReferenceResponse.newBuilder().setReferenced(referenced).setVerified(true).build());
+      responseObserver.onCompleted();
+    } catch (Exception failure) {
+      log.warn("Quiz illustration reference check failed closed: {}", failure.getMessage());
+      responseObserver.onNext(FileReferenceResponse.newBuilder().setReferenced(true).setVerified(false).build());
+      responseObserver.onCompleted();
+    }
+  }
+
+  private boolean referencesQuizAttemptFile(QuizAttempt attempt, String fileId) {
+    if (fileId == null || fileId.isBlank()) return false;
+    Quiz snapshot = attempt.getQuiz();
+    if (snapshot == null && attempt.getContentSnapshotJson() != null) {
+      try { snapshot = objectMapper.readValue(attempt.getContentSnapshotJson(), Quiz.class); }
+      catch (Exception ignored) { return false; }
+    }
+    if (snapshot == null || snapshot.getQuestions() == null) return false;
+    return snapshot.getQuestions().stream().anyMatch(question -> referencesQuestionFile(question, fileId));
+  }
+
+  private boolean referencesQuestionFile(Question question, String fileId) {
+    if (question == null) return false;
+    if (containsFileId(question.getImageUrl(), fileId)) return true;
+    return question.getOptions() != null && question.getOptions().stream()
+        .filter(option -> !Boolean.TRUE.equals(option.getDeleted()))
+        .map(Option::getImageUrl).anyMatch(url -> containsFileId(url, fileId));
+  }
+
+  private boolean containsFileId(String url, String fileId) {
+    return url != null && url.matches(".*\\Q/file/" + fileId + "\\E(?:/|\\?|$).*");
+  }
+
+  private boolean containsFile(RoadmapDraft draft, String fileId) {
+    return draft != null && containsFile(draft.getNodes(), fileId);
+  }
+
+  private boolean containsFile(RoadmapPublishedCurrent published, String fileId) {
+    return published != null && containsFile(published.getNodes(), fileId);
+  }
+
+  private boolean containsFile(List<Node> nodes, String fileId) {
+    return fileId != null && nodes != null && nodes.stream().filter(node -> node.getResources() != null)
+        .flatMap(node -> node.getResources().stream()).map(ResourceNode::getFileId).anyMatch(fileId::equals);
   }
 }

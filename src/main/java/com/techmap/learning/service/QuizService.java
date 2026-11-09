@@ -24,6 +24,11 @@ public interface QuizService {
    */
   QuizDetailResponse createQuiz(CreateQuizRequest request, String teacherId);
 
+  QuizDetailResponse createLibraryQuiz(String title, String description, Integer durationMinutes, Integer maxAttempts, String teacherId);
+
+  /** Creates an unscoped, unlisted draft Quiz for atomic Draft attachment creation. */
+  QuizDetailResponse createDraftQuiz(CreateQuizRequest request, String teacherId);
+
   QuizDetailResponse duplicateQuiz(String quizId, DuplicateContentRequest request, String teacherId);
 
   /**

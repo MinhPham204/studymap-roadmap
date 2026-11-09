@@ -16,6 +16,8 @@ import java.util.List;
 @CompoundIndex(name = "idx_allocation_activity_placement", def = "{'allocationId':1,'active':1,'position':1}")
 public class ClassActivityPlacement {
     @Id String id;
+    String creationRequestId;
+    String creationRequestFingerprint;
     String logicalActivityId;
     /** True when this allocation replaces the shared Published asset at the same logical activity. */
     boolean overridesSharedActivity;
@@ -26,6 +28,7 @@ public class ClassActivityPlacement {
     RoadmapActivityAttachment.AssetType assetType;
     String assetId;
     int position;
+    List<String> requiredVideoResourceIds;
     String createdBy;
     Instant createdAt;
     Instant updatedAt;

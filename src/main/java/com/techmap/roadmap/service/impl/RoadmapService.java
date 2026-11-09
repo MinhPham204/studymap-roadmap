@@ -5,8 +5,6 @@ import com.techmap.roadmap.config.aop.annotation.CheckRoadmapOwner;
 import com.techmap.roadmap.config.aop.annotation.RequireEditAccess;
 import com.techmap.roadmap.config.aop.context.RoadmapContext;
 import com.techmap.roadmap.dto.request.roadmap.*;
-import com.techmap.roadmap.dto.request.roadmapresource.AddRoadmapResourceRequest;
-import com.techmap.roadmap.dto.request.roadmapresource.RoadmapResourceResponse;
 import com.techmap.roadmap.dto.request.socket.DeleteEdgeSocketRequest;
 import com.techmap.roadmap.dto.response.PageResponse;
 import com.techmap.roadmap.dto.response.roadmap.CreateRoadMapResponse;
@@ -24,7 +22,6 @@ import com.techmap.roadmap.enums.EReactionContent;
 import com.techmap.shared.exception.AppException;
 import com.techmap.shared.exception.ErrorCode;
 import com.techmap.roadmap.mapper.RoadmapMapper;
-import com.techmap.roadmap.mapper.RoadmapResourceMapper;
 import com.techmap.roadmap.repository.impl.ReactionRepository;
 import com.techmap.roadmap.repository.impl.RoadMapRepository;
 import com.techmap.roadmap.repository.impl.RoadmapCategoryRepository;
@@ -43,8 +40,16 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Criteria;
+import org.springframework.data.mongodb.core.query.Query;
+import org.bson.types.ObjectId;
+import java.time.Instant;
+import com.techmap.roadmap.dto.response.roadmapcategory.RoadmapCategoryResponse;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.util.StringUtils;
 import org.springframework.cache.annotation.CacheEvict;
 
@@ -64,12 +69,13 @@ public class RoadmapService implements IRoadMapService {
         RoadMapRepository roadMapRepository;
         RoadmapCategoryRepository roadmapCategoryRepository;
         RoadmapMapper roadmapMapper;
-        RoadmapResourceMapper roadmapResourceMapper;
+        RoadmapVersionService roadmapVersionService;
         RoadmapUserNodeStatusRepository nodeStatusRepo;
         ReactionRepository reactionRepository;
         NotificationStreamPublisher notificationStreamPublisher;
         StorageRestClient storageRestClient;
         PaymentRestClient paymentRestClient;
+        MongoTemplate mongoTemplate;
 
         public CreateRoadMapResponse create(CreateRoadMapRequest roadmapRequest) {
                 RoadMap roadMap = roadmapMapper.toRoadMap(roadmapRequest);
@@ -80,17 +86,49 @@ public class RoadmapService implements IRoadMapService {
                 roadMap.setCategory(roadmapCategory);
                 // Set owner id
                 String ownerId = AuthenticationUtil.getUserIdFromToken();
-                enforceRoadmapLimit(ownerId);
+                PlanLimitsResponse limits = enforceRoadmapLimit(ownerId);
                 roadMap.setOwnerId(ownerId);
+                roadMap.setCreationPeriodId(limits.periodId());
                 // Set member permissions
                 roadMap.setPermissions(buildMemberPermissions(roadmapRequest, ownerId));
                 // Set tracking for current user
+                String quotaOperationId = java.util.UUID.randomUUID().toString();
+                if (limits.periodId() != null && !limits.periodId().isBlank()) {
+                        paymentRestClient.reserveRoadmapCreation(ownerId, limits.periodId(), quotaOperationId);
+                }
+                try {
                 RoadMap savedRoadMap = roadMapRepository.save(roadMap);
 
-                // Publish ROADMAP_SHARED for each invited member
+                String initialPublishEventId = new ObjectId().toHexString();
+                Instant createdAt = Instant.now();
+                RoadmapCategoryResponse category = RoadmapCategoryResponse.builder()
+                                .id(roadmapCategory.getId()).name(roadmapCategory.getName())
+                                .description(roadmapCategory.getDescription()).build();
+                mongoTemplate.insert(RoadmapPublishedCurrent.builder()
+                                .roadmapId(savedRoadMap.getId()).publishEventId(initialPublishEventId)
+                                .name(savedRoadMap.getName()).description(savedRoadMap.getDescription())
+                                .category(category).nodes(List.of()).edges(List.of()).attachments(List.of())
+                                .publishedBy(ownerId).publishedAt(createdAt).checkpointSequence(0)
+                                .outboxEntries(List.of(RoadmapPublishedCurrent.OutboxEntry.builder()
+                                                .eventType("INITIAL_BASELINE")
+                                                .publishedEventId(initialPublishEventId)
+                                                .deliveryStatus("SENT").changes(List.of()).build()))
+                                .build());
+                mongoTemplate.insert(RoadmapDraft.builder()
+                                .id(savedRoadMap.getId()).roadmapId(savedRoadMap.getId())
+                                .name(savedRoadMap.getName()).description(savedRoadMap.getDescription())
+                                .category(category).nodes(new ArrayList<>()).edges(new ArrayList<>())
+                                .basePublishEventId(initialPublishEventId).checkpointSequence(0)
+                                .updatedAt(createdAt).build());
+                if (limits.periodId() != null && !limits.periodId().isBlank()) {
+                        paymentRestClient.commitRoadmapCreation(ownerId, limits.periodId(), quotaOperationId);
+                }
+
+                // Build notifications while the request's authentication is available.
                 String senderName = AuthenticationUtil.getUserNameFromToken();
+                List<NotificationEventMessage> shareNotifications = new ArrayList<>();
                 for (RoadMapAccessPermission perm : savedRoadMap.getPermissions()) {
-                        notificationStreamPublisher.publish(
+                        shareNotifications.add(
                                         NotificationEventMessage.builder()
                                                         .templateKey("ROADMAP_SHARED")
                                                         .originService("roadmap-service")
@@ -103,11 +141,30 @@ public class RoadmapService implements IRoadMapService {
                                                                         "role", perm.getRole().name()))
                                                         .build());
                 }
+                TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                        @Override
+                        public void afterCommit() {
+                                for (NotificationEventMessage message : shareNotifications) {
+                                        try {
+                                                notificationStreamPublisher.publish(message);
+                                        } catch (Exception ex) {
+                                                log.error("Failed to send roadmap sharing notification after create commit", ex);
+                                        }
+                                }
+                        }
+                });
 
                 return CreateRoadMapResponse.builder().id(savedRoadMap.getId()).name(savedRoadMap.getName())
                                 .description(savedRoadMap.getDescription())
                                 .creationSource(savedRoadMap.getCreationSource())
                                 .build();
+                } catch (RuntimeException failure) {
+                        if (limits.periodId() != null && !limits.periodId().isBlank()) {
+                                try { paymentRestClient.releaseRoadmapCreation(ownerId, limits.periodId(), quotaOperationId); }
+                                catch (RuntimeException releaseFailure) { failure.addSuppressed(releaseFailure); }
+                        }
+                        throw failure;
+                }
         }
 
         @Override
@@ -125,7 +182,7 @@ public class RoadmapService implements IRoadMapService {
                 }
 
                 String ownerId = AuthenticationUtil.getUserIdFromToken();
-                enforceRoadmapLimit(ownerId);
+                PlanLimitsResponse limits = enforceRoadmapLimit(ownerId);
                 List<Node> nodes = roadmapRequest.getNodes().stream().map(this::toNode).toList();
                 List<Edge> edges = roadmapRequest.getEdges().stream().map(this::toEdge).toList();
 
@@ -134,14 +191,31 @@ public class RoadmapService implements IRoadMapService {
                                 .description(roadmapRequest.getDescription())
                                 .category(roadmapCategory)
                                 .ownerId(ownerId)
+                                .creationPeriodId(limits.periodId())
                                 .creationSource(ECreationSource.AI_GENERATED)
                                 .permissions(buildMemberPermissions(roadmapRequest, ownerId))
                                 .nodes(new ArrayList<>(nodes))
                                 .edges(new ArrayList<>(edges))
                                 .build();
 
-                RoadMap savedRoadMap = roadMapRepository.save(roadMap);
-                seedNodeTrackingForOwner(savedRoadMap.getId(), ownerId, roadmapRequest.getNodes());
+                String quotaOperationId = java.util.UUID.randomUUID().toString();
+                if (limits.periodId() != null && !limits.periodId().isBlank()) {
+                        paymentRestClient.reserveRoadmapCreation(ownerId, limits.periodId(), quotaOperationId);
+                }
+                RoadMap savedRoadMap;
+                try {
+                        savedRoadMap = roadMapRepository.save(roadMap);
+                        seedNodeTrackingForOwner(savedRoadMap.getId(), ownerId, roadmapRequest.getNodes());
+                        if (limits.periodId() != null && !limits.periodId().isBlank()) {
+                                paymentRestClient.commitRoadmapCreation(ownerId, limits.periodId(), quotaOperationId);
+                        }
+                } catch (RuntimeException failure) {
+                        if (limits.periodId() != null && !limits.periodId().isBlank()) {
+                                try { paymentRestClient.releaseRoadmapCreation(ownerId, limits.periodId(), quotaOperationId); }
+                                catch (RuntimeException releaseFailure) { failure.addSuppressed(releaseFailure); }
+                        }
+                        throw failure;
+                }
 
                 return CreateRoadMapResponse.builder()
                                 .id(savedRoadMap.getId())
@@ -528,6 +602,13 @@ public class RoadmapService implements IRoadMapService {
                                 getTotalStarsByRoadmapIds(List.of(roadMap)));
                 roadmapResponse.setStarred(false);
 
+                var published = roadmapVersionService.getCurrent(id);
+                roadmapResponse.setName(published.name());
+                roadmapResponse.setDescription(published.description());
+                roadmapResponse.setNodes(roadmapMapper.toNodeResponseList(published.nodes()));
+                roadmapResponse.setEdges(published.edges());
+                roadmapResponse.setCategory(published.category());
+
                 if (roadmapResponse.getNodes() != null) {
                         roadmapResponse.getNodes().forEach(node -> {
                                 if (node.getTrackingStatus() == null) {
@@ -549,16 +630,37 @@ public class RoadmapService implements IRoadMapService {
         private List<RoadmapResponse> toRoadmapResponses(List<RoadMap> roadMaps, boolean includeNodes,
                         boolean includeEdges) {
                 Map<String, Integer> totalStarsByRoadmapId = getTotalStarsByRoadmapIds(roadMaps);
+                List<String> roadmapIds = roadMaps.stream()
+                                .map(RoadMap::getId)
+                                .filter(StringUtils::hasText)
+                                .toList();
+                Set<String> publishedRoadmapIds = roadmapIds.isEmpty() ? Set.of()
+                                : mongoTemplate.find(Query.query(Criteria.where("roadmapId").in(roadmapIds)),
+                                                RoadmapPublishedCurrent.class)
+                                                .stream()
+                                                .filter(this::hasExplicitPublish)
+                                                .map(RoadmapPublishedCurrent::getRoadmapId)
+                                                .collect(Collectors.toSet());
                 return roadMaps.stream()
                                 .map(roadMap -> toRoadmapResponse(roadMap, includeNodes, includeEdges,
-                                                totalStarsByRoadmapId))
+                                                totalStarsByRoadmapId, publishedRoadmapIds.contains(roadMap.getId())))
                                 .toList();
         }
 
+        private boolean hasExplicitPublish(RoadmapPublishedCurrent published) {
+                return published != null && published.getOutboxEntries() != null && published.getOutboxEntries().stream()
+                                .anyMatch(entry -> StringUtils.hasText(entry.getPublishRequestId()));
+        }
+
+        private boolean hasExplicitPublish(String roadmapId) {
+                return hasExplicitPublish(mongoTemplate.findById(roadmapId, RoadmapPublishedCurrent.class));
+        }
+
         private RoadmapResponse toRoadmapResponse(RoadMap roadMap, boolean includeNodes, boolean includeEdges,
-                        Map<String, Integer> totalStarsByRoadmapId) {
+                        Map<String, Integer> totalStarsByRoadmapId, boolean hasPublished) {
                 RoadmapResponse response = roadmapMapper.toRoadmapResponse(roadMap);
                 response.setTotalStar(totalStarsByRoadmapId.getOrDefault(roadMap.getId(), 0));
+                response.setHasPublished(hasPublished);
                 if (!includeNodes) {
                         response.setNodes(null);
                 }
@@ -586,15 +688,18 @@ public class RoadmapService implements IRoadMapService {
                                                 count -> Math.toIntExact(count.getTotalStar())));
         }
 
-        private void enforceRoadmapLimit(String ownerId) {
+        private PlanLimitsResponse enforceRoadmapLimit(String ownerId) {
                 PlanLimitsResponse limits = paymentRestClient.getPlanLimits();
                 if (limits.maxRoadmaps() == -1) {
-                        return;
+                        return limits;
                 }
-                long count = roadMapRepository.countByOwnerIdAndIsDeletedFalse(ownerId);
+                long count = limits.periodId() == null || limits.periodId().isBlank()
+                        ? roadMapRepository.countByOwnerIdAndIsDeletedFalse(ownerId)
+                        : roadMapRepository.countByOwnerIdAndCreationPeriodId(ownerId, limits.periodId());
                 if (count >= limits.maxRoadmaps()) {
                         throw new AppException(ErrorCode.ROADMAP_LIMIT_EXCEEDED);
                 }
+                return limits;
         }
 
         private String buildNameRegex(String keyword) {
@@ -751,7 +856,8 @@ public class RoadmapService implements IRoadMapService {
                 roadMap.setScope(scope == EAccessStatusRoadmap.PUBLIC ? EAccessStatusRoadmap.PUBLIC
                                 : EAccessStatusRoadmap.GROUP);
                 roadMapRepository.save(roadMap);
-                return toRoadmapResponse(roadMap, false, false, getTotalStarsByRoadmapIds(List.of(roadMap)));
+                return toRoadmapResponse(roadMap, false, false, getTotalStarsByRoadmapIds(List.of(roadMap)),
+                                hasExplicitPublish(roadMap.getId()));
         }
 
         @Override
@@ -759,66 +865,6 @@ public class RoadmapService implements IRoadMapService {
         public List<RoadMapAccessPermission> getAllPermissionOfRoadmap(String roadmapId) {
                 RoadMap roadMap = RoadmapContext.getRoadmap();
                 return roadMap.getPermissions();
-        }
-
-        @Override
-        @RequireEditAccess(roadmapIdParam = "roadmapId")
-        @CacheEvict(value = "roadmaps", key = "#roadmapId")
-        public RoadmapResourceResponse addResource(String roadmapId, AddRoadmapResourceRequest request) {
-                RoadMap roadMap = RoadmapContext.getRoadmap();
-                String userId = AuthenticationUtil.getUserIdFromToken();
-
-                RoadmapResource resource = RoadmapResource.builder()
-                                .id(UUID.randomUUID().toString())
-                                .fileId(request.fileId())
-                                .url(request.url())
-                                .title(request.title())
-                                .type(request.type())
-                                .addedAt(new Date())
-                                .addedBy(userId)
-                                .build();
-
-                if (roadMap.getResources() == null) {
-                        roadMap.setResources(new ArrayList<>());
-                }
-                roadMap.getResources().add(resource);
-                roadMapRepository.save(roadMap);
-
-                return roadmapResourceMapper.toResponse(resource);
-        }
-
-        @Override
-        @RequireEditAccess(roadmapIdParam = "roadmapId")
-        @CacheEvict(value = "roadmaps", key = "#roadmapId")
-        public void removeResource(String roadmapId, String resourceId) {
-                RoadMap roadMap = RoadmapContext.getRoadmap();
-                List<RoadmapResource> resources = roadMap.getResources();
-                if (resources == null) {
-                        throw new AppException(ErrorCode.RESOURCE_NOT_FOUND);
-                }
-
-                RoadmapResource target = resources.stream()
-                                .filter(r -> Objects.equals(r.getId(), resourceId))
-                                .findFirst()
-                                .orElseThrow(() -> new AppException(ErrorCode.RESOURCE_NOT_FOUND));
-
-                if (target.getFileId() != null) {
-                        storageRestClient.deleteFile(target.getFileId());
-                }
-
-                resources.remove(target);
-                roadMapRepository.save(roadMap);
-        }
-
-        @Override
-        @CheckRoadmapAccess(roadmapIdParam = "roadmapId")
-        public List<RoadmapResourceResponse> getResources(String roadmapId) {
-                RoadMap roadMap = RoadmapContext.getRoadmap();
-                List<RoadmapResource> resources = roadMap.getResources();
-                if (resources == null) {
-                        return List.of();
-                }
-                return roadmapResourceMapper.toResponseList(resources);
         }
 
         @Override

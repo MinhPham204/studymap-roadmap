@@ -41,7 +41,8 @@ class QuestionServiceImplTest {
   private final QuizRepository quizzes = mock(QuizRepository.class);
   private final QuestionRepository questions = mock(QuestionRepository.class);
   private final RoadmapAssetMutationGuard guard = mock(RoadmapAssetMutationGuard.class);
-  private final QuestionServiceImpl service = new QuestionServiceImpl(quizzes, questions, guard);
+  private final QuestionServiceImpl service = new QuestionServiceImpl(quizzes, questions, guard,
+      org.mockito.Mockito.mock(com.techmap.learning.mapper.QuizMapper.class));
   private Quiz quiz;
 
   /** One write operation under test, named for readable parameterised output. */

@@ -78,12 +78,15 @@ class QuizDuplicateRoundTripTest {
       List<String> wanted = i.getArgument(0);
       return questionStore.values().stream().filter(q -> wanted.contains(q.getId()) && !Boolean.TRUE.equals(q.getDeleted())).toList();
     });
+    com.techmap.learning.service.AssetDuplicateRequestService duplicateRequests = mock(com.techmap.learning.service.AssetDuplicateRequestService.class);
+    when(duplicateRequests.reserve(any(), any(), any(), any(), any()))
+        .thenReturn(new com.techmap.learning.service.AssetDuplicateRequestService.Reservation("reservation", null));
     QuizMapper mapper = mock(QuizMapper.class);
     when(mapper.toDetailResponse(any(Quiz.class))).thenAnswer(i -> QuizDetailResponse.builder().id(((Quiz) i.getArgument(0)).getId()).build());
     quizService = new QuizServiceImpl(quizRepository, mock(QuizAttemptRepository.class), mapper, mock(RoadMapRepository.class),
         mock(IProfileGrpcClient.class), mock(ClassRoadmapAllocationService.class), mock(ClassActivityPlacementService.class),
-        mock(RoadmapVersionService.class), guard, questionRepository);
-    questionService = new QuestionServiceImpl(quizRepository, questionRepository, guard);
+        mock(RoadmapVersionService.class), guard, questionRepository, duplicateRequests);
+    questionService = new QuestionServiceImpl(quizRepository, questionRepository, guard, mapper);
   }
 
   private Question store(Question question) {
@@ -119,7 +122,7 @@ class QuizDuplicateRoundTripTest {
     Quiz source = sourceQuizWithTwoQuestionsCreatedLikeTheEditorDoes();
     assertThat(texts(source.getId())).containsExactly("Pick one", "Name the language");
 
-    String copyId = quizService.duplicateQuiz(source.getId(), new DuplicateContentRequest("Copy"), TEACHER).getId();
+    String copyId = quizService.duplicateQuiz(source.getId(), new DuplicateContentRequest("Copy", "request-1"), TEACHER).getId();
 
     // the question endpoints see the copied questions (this is what returned an empty list and 404 before the fix)
     assertThat(texts(copyId)).containsExactly("Pick one", "Name the language");
@@ -159,7 +162,7 @@ class QuizDuplicateRoundTripTest {
         CreateQuestionRequest.builder().questionText("Nope").questionType(QuestionType.SHORT_ANSWER).correctAnswer("x").build(), TEACHER)))
         .isInstanceOf(com.techmap.learning.exception.AppException.class);
 
-    String copyId = quizService.duplicateQuiz(source.getId(), new DuplicateContentRequest("Copy"), TEACHER).getId();
+    String copyId = quizService.duplicateQuiz(source.getId(), new DuplicateContentRequest("Copy", "request-1"), TEACHER).getId();
     questionService.createQuestion(copyId, CreateQuestionRequest.builder().questionText("Fine on the copy")
         .questionType(QuestionType.SHORT_ANSWER).correctAnswer("x").build(), TEACHER);
 

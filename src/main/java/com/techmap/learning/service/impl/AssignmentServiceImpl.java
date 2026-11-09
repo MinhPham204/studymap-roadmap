@@ -11,6 +11,7 @@ import com.techmap.learning.mapper.AssignmentMapper;
 import com.techmap.learning.repository.impl.AssignmentRepository;
 import com.techmap.learning.service.IAssignmentService;
 import com.techmap.learning.service.RoadmapAssetMutationGuard;
+import com.techmap.learning.service.AssetDuplicateRequestService;
 import com.techmap.roadmap.entity.RoadmapActivityAttachment;
 import com.techmap.classes.ClassRoadmapAllocation;
 import com.techmap.classes.ClassRoadmapAllocationService;
@@ -61,17 +62,35 @@ public class AssignmentServiceImpl implements IAssignmentService {
   ClassActivityPlacementService classActivityPlacementService;
   RoadmapVersionService roadmapVersionService;
   RoadmapAssetMutationGuard assetMutationGuard;
+  AssetDuplicateRequestService duplicateRequests;
 
   @Override
   public AssignmentResponse duplicateAssignment(String id, DuplicateContentRequest request) {
     Assignment source = getOwnedAssignment(id);
-    if (request == null || !org.springframework.util.StringUtils.hasText(request.title())) {
+    String teacherId = AuthenticationUtil.getUserIdFromToken();
+    if (request == null || !org.springframework.util.StringUtils.hasText(request.title())
+        || !org.springframework.util.StringUtils.hasText(request.requestId())) {
       throw new AppException(ErrorCode.METHOD_ARGUMENT_NOT_VALID);
     }
+    var reservation = duplicateRequests.reserve("ASSIGNMENT", id, teacherId, request.title().trim(), request.requestId());
+    if (reservation.isReplay()) {
+      Assignment existing = assignmentRepository.findById(reservation.existingAssetId())
+          .orElseThrow(() -> new AppException(ErrorCode.METHOD_ARGUMENT_NOT_VALID));
+      return assignmentMapper.toAssignmentResponse(existing);
+    }
     Assignment copy = Assignment.builder().title(request.title().trim()).description(source.getDescription())
-        .type(source.getType()).teacherId(AuthenticationUtil.getUserIdFromToken())
+        .type(source.getType()).teacherId(teacherId).libraryListed(false)
         .fileUrl(source.getFileUrl()).visible(false).build();
-    return assignmentMapper.toAssignmentResponse(assignmentRepository.save(copy));
+    Assignment saved = null;
+    try {
+      saved = assignmentRepository.save(copy);
+      duplicateRequests.complete(reservation, saved.getId());
+      return assignmentMapper.toAssignmentResponse(saved);
+    } catch (RuntimeException failure) {
+      if (saved != null && saved.getId() != null) assignmentRepository.deleteById(saved.getId());
+      duplicateRequests.abandon(reservation);
+      throw failure;
+    }
   }
 
   @Override
@@ -81,8 +100,10 @@ public class AssignmentServiceImpl implements IAssignmentService {
     String teacherId = AuthenticationUtil.getUserIdFromToken();
 
     Assignment assignment = assignmentMapper.toAssignment(request);
+    if (request.fileUrl() != null && !request.fileUrl().isBlank()) assignment.setFileUrl(request.fileUrl().trim());
     assignment.setRoadmapId(roadmap.getId());
     assignment.setTeacherId(teacherId);
+    assignment.setLibraryListed(false);
     if (request.allocationId() != null && !request.allocationId().isBlank()) {
       ClassRoadmapAllocation allocation = allocations.requireTeacherAllocation(request.allocationId(), teacherId);
       if (!Objects.equals(allocation.getRoadmapId(), roadmap.getId())) throw new AppException(ErrorCode.CANNOT_ACCESS_RESOURCE);
@@ -92,6 +113,19 @@ public class AssignmentServiceImpl implements IAssignmentService {
 
     Assignment saved = assignmentRepository.save(assignment);
     return assignmentMapper.toAssignmentResponse(saved);
+  }
+
+  @Override
+  public AssignmentResponse createLibraryAssignment(CreateAssignmentRequest request) {
+    String teacherId = AuthenticationUtil.getUserIdFromToken();
+    Assignment assignment = assignmentMapper.toAssignment(request);
+    assignment.setRoadmapId(null);
+    assignment.setAllocationId(null);
+    assignment.setRoadmapVersionId(null);
+    assignment.setTeacherId(teacherId);
+    assignment.setLibraryListed(true);
+    assignment.setVisible(false);
+    return assignmentMapper.toAssignmentResponse(assignmentRepository.save(assignment));
   }
 
   @Override
@@ -285,8 +319,34 @@ public class AssignmentServiceImpl implements IAssignmentService {
         (existing, replacement) -> existing,
         LinkedHashMap::new));
 
-    List<Assignment> assignments = assignmentRepository
-        .findByRoadmapIdInAndVisibleTrueAndIsDeletedFalse(roadmapIds, Sort.by(Sort.Direction.ASC, "endDate"));
+    Map<String, String> publishedAssignmentRoadmaps = new LinkedHashMap<>();
+    for (RoadMap roadmap : accessibleRoadmaps) {
+      try {
+        var published = roadmapVersionService.getCurrent(roadmap.getId());
+        if (published.attachments() == null) continue;
+        published.attachments().stream()
+            .filter(item -> item.getAssetType() == RoadmapActivityAttachment.AssetType.ASSIGNMENT)
+            .map(RoadmapActivityAttachment::getAssetId)
+            .filter(Objects::nonNull)
+            .forEach(assetId -> publishedAssignmentRoadmaps.putIfAbsent(assetId, roadmap.getId()));
+      } catch (AppException unpublishedRoadmap) {
+        // Accessible roadmaps may not have a Published snapshot yet.
+      }
+    }
+
+    Map<String, Assignment> assignmentsById = assignmentRepository
+        .findByRoadmapIdInAndVisibleTrueAndIsDeletedFalse(roadmapIds, Sort.by(Sort.Direction.ASC, "endDate"))
+        .stream().collect(Collectors.toMap(Assignment::getId, Function.identity(), (existing, replacement) -> existing,
+            LinkedHashMap::new));
+    publishedAssignmentRoadmaps.forEach((assetId, attachedRoadmapId) ->
+        assignmentRepository.findByIdAndIsDeletedFalse(assetId).ifPresent(assignment -> {
+          if (!Objects.equals(assignment.getRoadmapId(), attachedRoadmapId)) assignment.setRoadmapId(attachedRoadmapId);
+          assignmentsById.putIfAbsent(assetId, assignment);
+        }));
+    List<Assignment> assignments = assignmentsById.values().stream()
+        .sorted(java.util.Comparator.comparing(Assignment::getEndDate,
+            java.util.Comparator.nullsLast(java.util.Comparator.naturalOrder())))
+        .toList();
 
     List<String> assignmentIds = assignments.stream().map(Assignment::getId).toList();
     Map<String, com.techmap.learning.entity.AssignmentSubmission> submissionsByAssignmentId = assignmentIds.isEmpty()

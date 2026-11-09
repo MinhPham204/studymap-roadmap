@@ -14,5 +14,5 @@ public record PublishRoadmapRequest(
     }
     public enum ConflictResolution { KEEP_PUBLISHED, USE_DRAFT }
     public record PlacementResolution(@NotBlank String allocationId, @NotNull PlacementAction action, String targetNodeId) { }
-    public enum PlacementAction { MOVE_TO_NODE, MOVE_TO_ROADMAP, HIDE }
+    public enum PlacementAction { MOVE_TO_NODE, HIDE }
 }

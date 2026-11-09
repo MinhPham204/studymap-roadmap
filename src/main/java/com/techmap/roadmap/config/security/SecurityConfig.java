@@ -67,6 +67,10 @@ public class SecurityConfig {
                 .cors(cors -> cors.configurationSource(corsConfigurationSource()))
                 .authorizeHttpRequests(request -> request
                         .requestMatchers(PUBLIC_ENDPOINTS).permitAll()
+                        // Public Published reads still pass through CheckRoadmapAccess,
+                        // which rejects anonymous access to non-public roadmaps.
+                        .requestMatchers(org.springframework.http.HttpMethod.GET,
+                                "/api/roadmap/*/published").permitAll()
                         // Community is readable by guests; only GET is allowed, writes still need a token.
                         .requestMatchers(HttpMethod.GET, "/learning/api/v1/community/**", "/api/v1/community/**").permitAll()
                         .anyRequest().authenticated());

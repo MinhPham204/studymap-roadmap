@@ -91,10 +91,7 @@ app:
     internal-api-key: ${PROFILE_INTERNAL_API_KEY:changeme-local-dev-only}
   payment-service:
     base-url: ${PAYMENT_REST_URL:http://payment-service:8087/payment}
-  roadmap-limits:
-    free: ${ROADMAP_LIMIT_FREE:5}
-    pro: ${ROADMAP_LIMIT_PRO:50}
-    enterprise: ${ROADMAP_LIMIT_ENTERPRISE:-1}
+    internal-api-key: ${INTERNAL_API_KEY:}
   redis:
     stream:
       key: ${REDIS_STREAM_KEY:roadmap-document-updates}

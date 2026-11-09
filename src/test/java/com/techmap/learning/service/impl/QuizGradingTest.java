@@ -37,7 +37,8 @@ class QuizGradingTest {
   private final QuizAttemptRepository attempts = mock(QuizAttemptRepository.class);
   private final QuizAttemptServiceImpl service = new QuizAttemptServiceImpl(quizzes, attempts, new QuizAttemptMapper(),
       new AiPublicationAccess(mock(RoadMapRepository.class)), mock(MongoTemplate.class),
-      mock(ClassRoadmapAllocationService.class), mock(LearningRedoRequirementService.class));
+      mock(ClassRoadmapAllocationService.class), mock(LearningRedoRequirementService.class),
+      mock(com.techmap.roadmap.service.impl.VideoQuizGateService.class), mock(com.techmap.roadmap.service.impl.ResourceStudyService.class));
   private QuizAttempt attempt;
 
   private static Question question(String id, QuestionType type, String correctAnswer, Option... options) {

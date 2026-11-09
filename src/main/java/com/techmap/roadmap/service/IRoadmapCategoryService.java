@@ -8,11 +8,11 @@ import java.util.List;
 public interface IRoadmapCategoryService {
     List<RoadmapCategoryResponse> getAllRoadmapCategory(String categoryName);
 
-    Boolean createRoadmapCategory(CreateRoadmapCategoryRequest request);
+    Boolean createRoadmapCategory(CreateRoadmapCategoryRequest request, String actor);
 
-    RoadmapCategoryResponse updateRoadmapCategory(String roadmapCategoryId, CreateRoadmapCategoryRequest request);
+    RoadmapCategoryResponse updateRoadmapCategory(String roadmapCategoryId, CreateRoadmapCategoryRequest request, String actor);
 
-    Boolean deleteRoadmapCategory(String roadmapCategoryId);
+    Boolean deleteRoadmapCategory(String roadmapCategoryId, String actor);
 
     RoadmapCategoryResponse findRoadmapCategoryById(String roadmapCategoryId);
 }

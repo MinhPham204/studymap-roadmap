@@ -12,4 +12,6 @@ public class RoadmapCategoryResponse {
     String id;
     String name;
     String description;
+    String groupId;
+    String groupName;
 }

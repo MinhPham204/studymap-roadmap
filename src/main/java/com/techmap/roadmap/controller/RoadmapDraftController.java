@@ -66,4 +66,19 @@ public class RoadmapDraftController {
         return ApiResponse.<RoadmapDraftResponse>builder().result(draftService.replaceActivity(roadmapId,
                 logicalActivityId, request, com.techmap.roadmap.utils.AuthenticationUtil.getUserIdFromToken())).build();
     }
+
+    @PostMapping("/attachments/{logicalActivityId}/quiz-copy")
+    @ResponseStatus(HttpStatus.CREATED)
+    @PreAuthorize("hasRole('TEACHER')")
+    @RequireEditAccess(roadmapIdParam = "roadmapId")
+    public ApiResponse<com.techmap.roadmap.dto.response.roadmap.CreatedRoadmapActivityResponse> createAndReplaceDraftQuiz(
+            @PathVariable String roadmapId,
+            @PathVariable String logicalActivityId,
+            @Valid @RequestBody com.techmap.roadmap.dto.request.roadmap.CreateAndReplaceDraftQuizRequest request) {
+        return ApiResponse.<com.techmap.roadmap.dto.response.roadmap.CreatedRoadmapActivityResponse>builder()
+                .result(activityCreationService.createAndReplaceDraftQuiz(roadmapId, logicalActivityId, request,
+                        com.techmap.roadmap.utils.AuthenticationUtil.getUserIdFromToken()))
+                .message("Quiz copied and replaced in Draft")
+                .build();
+    }
 }

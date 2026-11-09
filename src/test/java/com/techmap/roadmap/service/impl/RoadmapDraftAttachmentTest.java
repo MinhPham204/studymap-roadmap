@@ -53,6 +53,8 @@ class RoadmapDraftAttachmentTest {
 
         assertThat(response.getAttachments()).hasSize(1);
         assertThat(response.getAttachments().get(0).getLogicalActivityId()).isNotBlank();
+        assertThat(response.getAttachments().get(0).getAssetId()).isEqualTo("quiz-1");
+        assertThat(response.getAttachments().get(0).getLogicalActivityId()).isNotEqualTo("legacy-logical-id");
         assertThat(response.getAttachments().get(0).getNodeId()).isEqualTo("node-1");
         verify(mongo).updateFirst(any(Query.class), any(Update.class), eq(RoadmapDraft.class));
     }
@@ -73,6 +75,43 @@ class RoadmapDraftAttachmentTest {
     }
 
     @Test
+    void attachesRoadmapScopedAssignmentWithoutNode() {
+        RoadMap roadmap = RoadMap.builder().ownerId("teacher-1").name("Map").build();
+        roadmap.setId("roadmap-1");
+        RoadmapContext.setRoadmap(roadmap);
+        when(mongo.findById("roadmap-1", RoadmapDraft.class)).thenReturn(RoadmapDraft.builder()
+                .id("roadmap-1").roadmapId("roadmap-1").checkpointId("cp-1").nodes(List.of())
+                .attachments(List.of()).build());
+        when(mongo.findById("assignment-1", com.techmap.learning.entity.Assignment.class))
+                .thenReturn(com.techmap.learning.entity.Assignment.builder().teacherId("teacher-1").build());
+        UpdateResult updateResult = mock(UpdateResult.class);
+        when(updateResult.getModifiedCount()).thenReturn(1L);
+        when(mongo.updateFirst(any(Query.class), any(Update.class), eq(RoadmapDraft.class))).thenReturn(updateResult);
+        when(versions.getLatest("roadmap-1")).thenThrow(new AppException(ErrorCode.ROADMAP_VERSION_NOT_FOUND));
+
+        var response = service.attachActivity("roadmap-1", new AttachRoadmapActivityRequest(
+                RoadmapActivityAttachment.Scope.ROADMAP, null, RoadmapActivityAttachment.AssetType.ASSIGNMENT,
+                "assignment-1", 0), "teacher-1");
+
+        assertThat(response.getAttachments()).singleElement().satisfies(item -> {
+            assertThat(item.getScope()).isEqualTo(RoadmapActivityAttachment.Scope.ROADMAP);
+            assertThat(item.getNodeId()).isNull();
+        });
+        verify(mongo).updateFirst(any(Query.class), any(Update.class), eq(RoadmapDraft.class));
+    }
+
+    @Test
+    void rejectsAssignmentAttachedToNode() {
+        RoadMap roadmap = RoadMap.builder().ownerId("teacher-1").name("Map").build();
+        roadmap.setId("roadmap-1");
+        RoadmapContext.setRoadmap(roadmap);
+        assertThatThrownBy(() -> service.attachActivity("roadmap-1", new AttachRoadmapActivityRequest(
+                RoadmapActivityAttachment.Scope.NODE, "node-1", RoadmapActivityAttachment.AssetType.ASSIGNMENT,
+                "assignment-1", 0), "teacher-1")).isInstanceOf(AppException.class);
+        verify(mongo, never()).updateFirst(any(Query.class), any(Update.class), eq(RoadmapDraft.class));
+    }
+
+    @Test
     void replacesDraftAssetUsingExpectedStateAndKeepsLogicalActivityIdentity() {
         RoadMap roadmap = RoadMap.builder().ownerId("teacher-1").name("Map").build();
         roadmap.setId("roadmap-1");
@@ -89,7 +128,7 @@ class RoadmapDraftAttachmentTest {
         when(mongo.updateFirst(any(Query.class), any(Update.class), eq(RoadmapDraft.class))).thenReturn(updateResult);
 
         var response = service.replaceActivity("roadmap-1", "logical-1", new com.techmap.roadmap.dto.request.roadmap.ReplaceDraftActivityRequest(
-                "quiz-old", RoadmapActivityAttachment.AssetType.QUIZ, "quiz-new"), "teacher-1");
+                "quiz-old", RoadmapActivityAttachment.AssetType.QUIZ, "quiz-new", "cp-1", 0), "teacher-1");
 
         assertThat(response.getAttachments()).singleElement().satisfies(item -> {
             assertThat(item.getLogicalActivityId()).isEqualTo("logical-1");
@@ -111,7 +150,7 @@ class RoadmapDraftAttachmentTest {
                 .id("roadmap-1").roadmapId("roadmap-1").checkpointId("cp-1").attachments(List.of(current)).build());
         assertThatThrownBy(() -> service.replaceActivity("roadmap-1", "logical-1",
                 new com.techmap.roadmap.dto.request.roadmap.ReplaceDraftActivityRequest("quiz-old",
-                        RoadmapActivityAttachment.AssetType.QUIZ, "quiz-new"), "teacher-1"))
+                        RoadmapActivityAttachment.AssetType.QUIZ, "quiz-new", "cp-1", 0), "teacher-1"))
                 .isInstanceOf(AppException.class);
         verify(mongo, never()).updateFirst(any(Query.class), any(Update.class), eq(RoadmapDraft.class));
     }

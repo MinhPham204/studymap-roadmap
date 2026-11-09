@@ -21,6 +21,7 @@ public class OptionResponse {
 
   String id;
   String optionText;
+  String imageUrl;
   Boolean isCorrect;
   Integer orderIndex;
 }

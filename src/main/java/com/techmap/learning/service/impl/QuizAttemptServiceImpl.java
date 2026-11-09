@@ -26,6 +26,9 @@ import com.techmap.classes.ClassRoadmapAllocationService;
 import com.techmap.classes.ClassActivityPlacement;
 import com.techmap.roadmap.entity.RoadmapActivityAttachment;
 import com.techmap.roadmap.entity.RoadmapPublishedCurrent;
+import com.techmap.roadmap.service.impl.ResourceStudyService;
+import com.techmap.roadmap.service.impl.VideoQuizGateService;
+import com.techmap.learning.exception.VideoGateException;
 import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
 import lombok.experimental.FieldDefaults;
@@ -69,6 +72,8 @@ public class QuizAttemptServiceImpl implements QuizAttemptService {
   MongoTemplate mongoTemplate;
   ClassRoadmapAllocationService allocations;
   LearningRedoRequirementService redoRequirements;
+  VideoQuizGateService videoGate;
+  ResourceStudyService resourceStudy;
 
   @Override
   @Transactional
@@ -82,6 +87,7 @@ public class QuizAttemptServiceImpl implements QuizAttemptService {
 
     // 2. Check availability window
     validateQuizDateRange(quiz);
+    checkVideoGate(quiz, null, studentId);
 
     // 3. Check max attempts not exceeded
     validateMaxAttempts(quiz, studentId);
@@ -490,6 +496,7 @@ public class QuizAttemptServiceImpl implements QuizAttemptService {
 
     // 2. Check availability window
     validateQuizDateRange(quiz);
+    checkVideoGate(quiz, allocationId, studentId);
 
     // 3. If an in-progress attempt exists and is still valid, return it (continue)
     Optional<QuizAttempt> existingAttempt = allocation == null
@@ -564,6 +571,34 @@ public class QuizAttemptServiceImpl implements QuizAttemptService {
             && quiz.getId().equals(attachment.getAssetId()))
         .findFirst().map(attachment -> new ActivityIdentity(attachment.getLogicalActivityId(), null))
         .orElseGet(() -> new ActivityIdentity(null, null));
+  }
+
+  private void checkVideoGate(Quiz quiz, String allocationId, String studentId) {
+    if (quiz.getRoadmapId() == null) return;
+    List<VideoQuizGateService.RequiredVideo> required;
+    try {
+      required = videoGate.requirements(quiz.getRoadmapId(), quiz.getId(), allocationId);
+    } catch (VideoQuizGateService.UnusableConfiguredVideo unavailable) {
+      throw new VideoGateException(List.of(new VideoGateException.MissingVideo(
+              unavailable.getResourceId(), "Video chưa khả dụng", 0, 0)));
+    } catch (com.techmap.shared.exception.AppException invalidConfiguration) {
+      throw new VideoGateException(List.of());
+    }
+    if (required.isEmpty()) return;
+    var missing = new java.util.ArrayList<VideoGateException.MissingVideo>();
+    for (var video : required) {
+      ResourceStudyService.Evidence evidence;
+      try {
+        evidence = resourceStudy.get(quiz.getRoadmapId(), video.nodeId(), video.resourceId(), allocationId, studentId);
+      } catch (com.techmap.shared.exception.AppException invalidScope) {
+        throw new VideoGateException(List.of(new VideoGateException.MissingVideo(
+                video.resourceId(), video.title(), 0, video.durationMillis())));
+      }
+      if (!ResourceStudyService.meetsVideoThreshold(evidence.coveredMillis(), video.durationMillis()))
+        missing.add(new VideoGateException.MissingVideo(video.resourceId(), video.title(),
+                evidence.coveredMillis(), video.durationMillis()));
+    }
+    if (!missing.isEmpty()) throw new VideoGateException(missing);
   }
 
   private record ActivityIdentity(String logicalActivityId, String placementId) { }

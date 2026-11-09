@@ -12,6 +12,8 @@ public interface IAssignmentService {
 
     AssignmentResponse createAssignment(String roadmapId, CreateAssignmentRequest request);
 
+    AssignmentResponse createLibraryAssignment(CreateAssignmentRequest request);
+
     AssignmentResponse updateAssignment(String id, UpdateAssignmentRequest request);
 
     AssignmentResponse updateFileUrl(String id, UpdateAssignmentFileUrlRequest request);

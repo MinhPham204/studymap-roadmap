@@ -2,6 +2,7 @@ package com.techmap.learning.service.impl;
 
 import com.techmap.learning.dto.response.QuizAttemptStatusResponse;
 import com.techmap.learning.dto.response.GetQuizAttemptActiveResponse;
+import com.techmap.learning.dto.request.SubmitQuizRequest;
 import com.techmap.learning.entity.Quiz;
 import com.techmap.learning.entity.QuizAttempt;
 import com.techmap.learning.entity.LearningRedoRequirement;
@@ -14,6 +15,9 @@ import com.techmap.classes.ClassRoadmapAllocationService;
 import com.techmap.classes.ClassActivityPlacement;
 import com.techmap.roadmap.entity.RoadmapActivityAttachment;
 import com.techmap.roadmap.entity.RoadmapPublishedCurrent;
+import com.techmap.roadmap.service.impl.VideoQuizGateService;
+import com.techmap.roadmap.service.impl.ResourceStudyService;
+import com.techmap.learning.exception.VideoGateException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
@@ -31,12 +35,162 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.argThat;
 
 @ExtendWith(MockitoExtension.class)
 class QuizAttemptServiceImplTest {
+
+  @Test
+  void videoGateRejectsBelowTwoThirdsBeforeAnyAttemptIsSaved() {
+    Quiz quiz = Quiz.builder().roadmapId("roadmap").visible(true).title("Quiz").questions(List.of()).build();
+    quiz.setId("quiz-gated");
+    when(quizRepository.findByIdAndNotDeleted("quiz-gated")).thenReturn(Optional.of(quiz));
+    when(videoGate.requirements("roadmap", "quiz-gated", null)).thenReturn(List.of(
+        new VideoQuizGateService.RequiredVideo("node", "video", "Lesson", 9000)));
+    ResourceStudyService.Evidence evidence = new ResourceStudyService.Evidence("revision", null, null, null,
+        null, null, 0, null, false, null, 5999, 9000, true, 0);
+    when(resourceStudy.get("roadmap", "node", "video", null, "student")).thenReturn(evidence);
+
+    assertThatThrownBy(() -> quizAttemptService.startAttemptWithQuestions("quiz-gated", "student", "Student"))
+        .isInstanceOf(VideoGateException.class)
+        .satisfies(error -> assertThat(((VideoGateException) error).getMissingVideos())
+            .extracting(VideoGateException.MissingVideo::resourceId).containsExactly("video"));
+    verify(quizAttemptRepository, never()).save(any());
+  }
+
+  @Test
+  void legacyStartApiCannotBypassVideoGate() {
+    Quiz quiz = Quiz.builder().roadmapId("roadmap").visible(true).title("Quiz").questions(List.of()).build();
+    quiz.setId("quiz-gated");
+    when(quizRepository.findByIdAndNotDeleted("quiz-gated")).thenReturn(Optional.of(quiz));
+    when(videoGate.requirements("roadmap", "quiz-gated", null)).thenReturn(List.of(
+        new VideoQuizGateService.RequiredVideo("node", "video", "Lesson", 9000)));
+    when(resourceStudy.get("roadmap", "node", "video", null, "student")).thenReturn(
+        new ResourceStudyService.Evidence("revision", null, null, null, null, null, 0,
+            null, false, null, 5999, 9000, true, 0));
+
+    assertThatThrownBy(() -> quizAttemptService.startAttempt("quiz-gated", "student", "Student"))
+        .isInstanceOf(VideoGateException.class);
+    verify(quizAttemptRepository, never()).save(any());
+  }
+
+  @Test
+  void everyExplicitRequiredVideoMustMeetItsOwnThreshold() {
+    Quiz quiz = Quiz.builder().roadmapId("roadmap").visible(true).title("Quiz").questions(List.of()).build();
+    quiz.setId("quiz-gated");
+    when(quizRepository.findByIdAndNotDeleted("quiz-gated")).thenReturn(Optional.of(quiz));
+    when(videoGate.requirements("roadmap", "quiz-gated", null)).thenReturn(List.of(
+        new VideoQuizGateService.RequiredVideo("node", "video-one", "One", 9000),
+        new VideoQuizGateService.RequiredVideo("node", "video-two", "Two", 9000)));
+    when(resourceStudy.get("roadmap", "node", "video-one", null, "student")).thenReturn(
+        new ResourceStudyService.Evidence("revision", null, null, null, null, null, 0,
+            null, false, null, 9000, 9000, true, 0));
+    when(resourceStudy.get("roadmap", "node", "video-two", null, "student")).thenReturn(
+        new ResourceStudyService.Evidence("revision", null, null, null, null, null, 0,
+            null, false, null, 5999, 9000, true, 0));
+
+    assertThatThrownBy(() -> quizAttemptService.startAttemptWithQuestions("quiz-gated", "student", "Student"))
+        .isInstanceOfSatisfying(VideoGateException.class, error -> assertThat(error.getMissingVideos())
+            .extracting(VideoGateException.MissingVideo::resourceId).containsExactly("video-two"));
+    verify(quizAttemptRepository, never()).save(any());
+  }
+
+  @Test
+  void allocationStartChecksEvidenceInThatAllocationScope() {
+    Quiz quiz = Quiz.builder().roadmapId("roadmap").visible(true).title("Quiz").questions(List.of()).build();
+    quiz.setId("quiz-gated");
+    when(quizRepository.findByIdAndNotDeleted("quiz-gated")).thenReturn(Optional.of(quiz));
+    when(allocations.requireLearnerAllocationForRoadmap("allocation", "roadmap", "student"))
+        .thenReturn(ClassRoadmapAllocation.builder().id("allocation").classId("class")
+            .roadmapId("roadmap").build());
+    when(videoGate.requirements("roadmap", "quiz-gated", "allocation")).thenReturn(List.of(
+        new VideoQuizGateService.RequiredVideo("node", "video", "Lesson", 9000)));
+    when(resourceStudy.get("roadmap", "node", "video", "allocation", "student")).thenReturn(
+        new ResourceStudyService.Evidence("revision", null, null, null, null, null, 0,
+            null, false, null, 5999, 9000, true, 0));
+
+    assertThatThrownBy(() -> quizAttemptService.startAttemptWithQuestions(
+        "quiz-gated", "student", "Student", "allocation"))
+        .isInstanceOf(VideoGateException.class);
+    verify(resourceStudy).get("roadmap", "node", "video", "allocation", "student");
+    verify(quizAttemptRepository, never()).save(any());
+  }
+
+  @Test
+  void revokedAllocationCannotUseVideoEvidenceOrCreateAnAttempt() {
+    Quiz quiz = Quiz.builder().roadmapId("roadmap").visible(true).title("Quiz").questions(List.of()).build();
+    quiz.setId("quiz-gated");
+    when(quizRepository.findByIdAndNotDeleted("quiz-gated")).thenReturn(Optional.of(quiz));
+    when(allocations.requireLearnerAllocationForRoadmap("allocation", "roadmap", "student"))
+        .thenThrow(new com.techmap.shared.exception.AppException(
+            com.techmap.shared.exception.ErrorCode.CANNOT_ACCESS_RESOURCE));
+
+    assertThatThrownBy(() -> quizAttemptService.startAttemptWithQuestions(
+        "quiz-gated", "student", "Student", "allocation"))
+        .isInstanceOf(com.techmap.shared.exception.AppException.class);
+    verify(videoGate, never()).requirements(any(), any(), any());
+    verify(resourceStudy, never()).get(any(), any(), any(), any(), any());
+    verify(quizAttemptRepository, never()).save(any());
+  }
+
+  @Test
+  void quizScoringDoesNotWriteResourceStudyTimeOrCompletion() {
+    Quiz quiz = Quiz.builder().roadmapId("roadmap").visible(true).title("Quiz").questions(List.of()).build();
+    QuizAttempt attempt = QuizAttempt.builder().quiz(quiz).studentId("student")
+        .startedAt(LocalDateTime.now().minusMinutes(1)).build();
+    when(quizAttemptRepository.findByIdAndNotDeleted("attempt")).thenReturn(Optional.of(attempt));
+    when(quizAttemptRepository.save(any(QuizAttempt.class))).thenReturn(attempt);
+    when(quizAttemptMapper.toResponse(attempt, true)).thenReturn(
+        com.techmap.learning.dto.response.QuizAttemptResponse.builder().build());
+
+    quizAttemptService.submitAttempt("attempt", SubmitQuizRequest.builder().answers(List.of()).build(), "student");
+
+    verify(quizAttemptRepository).save(attempt);
+    verifyNoInteractions(resourceStudy);
+  }
+
+  @Test
+  void quizWithoutConfiguredVideoGateStillStartsNormally() {
+    Quiz quiz = Quiz.builder().roadmapId("roadmap").visible(true).title("Quiz").questions(List.of()).build();
+    quiz.setId("quiz-no-gate");
+    when(quizRepository.findByIdAndNotDeleted("quiz-no-gate")).thenReturn(Optional.of(quiz));
+    when(videoGate.requirements("roadmap", "quiz-no-gate", null)).thenReturn(List.of());
+    when(quizAttemptRepository.findInProgressAttempt("quiz-no-gate", "student")).thenReturn(Optional.empty());
+    when(quizAttemptRepository.countByQuizIdAndStudentId("quiz-no-gate", "student")).thenReturn(0);
+    when(quizAttemptMapper.toJson(quiz)).thenReturn("{}");
+    when(quizAttemptRepository.save(any(QuizAttempt.class))).thenAnswer(invocation -> invocation.getArgument(0));
+    when(quizAttemptMapper.toAttemptStatusResponse(any(QuizAttempt.class)))
+        .thenReturn(QuizAttemptStatusResponse.builder().attemptId("attempt-no-gate").build());
+
+    var result = quizAttemptService.startAttemptWithQuestions("quiz-no-gate", "student", "Student");
+
+    assertThat(result.getAttemptId()).isEqualTo("attempt-no-gate");
+    verify(quizAttemptRepository).save(any(QuizAttempt.class));
+    verifyNoInteractions(resourceStudy);
+  }
+
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.ValueSource(longs = {6000, 6001})
+  void videoGateAllowsExactThresholdAndAbove(long covered) {
+    Quiz quiz = Quiz.builder().roadmapId("roadmap").visible(true).title("Quiz").questions(List.of()).build();
+    quiz.setId("quiz-gated");
+    when(quizRepository.findByIdAndNotDeleted("quiz-gated")).thenReturn(Optional.of(quiz));
+    when(videoGate.requirements("roadmap", "quiz-gated", null)).thenReturn(List.of(
+        new VideoQuizGateService.RequiredVideo("node", "video", "Lesson", 9000)));
+    when(resourceStudy.get("roadmap", "node", "video", null, "student")).thenReturn(
+        new ResourceStudyService.Evidence("revision", null, null, null, null, null, 0,
+            null, false, null, covered, 9000, true, 0));
+    when(quizAttemptRepository.save(any(QuizAttempt.class))).thenAnswer(invocation -> invocation.getArgument(0));
+    when(quizAttemptMapper.toAttemptStatusResponse(any(QuizAttempt.class)))
+        .thenReturn(QuizAttemptStatusResponse.builder().attemptId("new").build());
+
+    var result = quizAttemptService.startAttemptWithQuestions("quiz-gated", "student", "Student");
+    assertThat(result.getAttemptId()).isEqualTo("new");
+    verify(quizAttemptRepository).save(any(QuizAttempt.class));
+  }
 
   @Mock
   private QuizRepository quizRepository;
@@ -55,6 +209,9 @@ class QuizAttemptServiceImplTest {
 
   @Mock
   private LearningRedoRequirementService redoRequirements;
+
+  @Mock private VideoQuizGateService videoGate;
+  @Mock private ResourceStudyService resourceStudy;
 
   @InjectMocks
   private QuizAttemptServiceImpl quizAttemptService;

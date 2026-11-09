@@ -8,11 +8,14 @@ These routes expose the single current Published snapshot and the independent ed
 | --- | --- | --- |
 | `GET` | `/api/roadmap/{roadmapId}/published` | Read the current learner-facing Published snapshot, including roadmap activity attachments. |
 | `GET` | `/api/roadmap/{roadmapId}/draft` | Read the teacher's independent Draft checkpoint. |
-| `POST` | `/api/roadmap/{roadmapId}/draft/attachments` | Attach an existing teacher-owned Quiz, Assignment, or Flashcard asset to the Draft at ROADMAP or NODE scope. NODE scope requires a node in the current Draft graph. |
+| `POST` | `/api/roadmap/{roadmapId}/draft/attachments` | Attach an existing teacher-owned Quiz, Assignment, or Flashcard asset to a node in the Draft. New attachments require `scope=NODE` and a current Draft `nodeId`; legacy ROADMAP attachments remain readable but cannot be created through this route. |
 | `POST` | `/api/roadmap/{roadmapId}/publish` | Publish the durable Draft checkpoint; writes a current Published snapshot and compact change/outbox event. |
 | `PATCH` | `/api/roadmap/{roadmapId}/published/attachments/{logicalActivityId}` | Replace exactly one shared Published asset using expected Published event and old asset identity; Draft and other attachments are not written. |
 | `POST` | `/api/roadmap/{roadmapId}/duplicate` | Create a separate roadmap from the current Published snapshot or saved Draft. |
-| `POST` | `/api/classes/{classId}/allocations/{allocationId}/activities` | Add an allocation-private Quiz or Assignment placement at ROADMAP or NODE scope; NODE must exist in current Published. |
+| `POST` | `/api/classes/{classId}/allocations/{allocationId}/activities` | Add an allocation-private Quiz, Assignment, or Flashcard placement at a node in current Published; new placements require `scope=NODE` and a current Published `nodeId`. |
+| `POST` | `/api/v1/content-library/assets` | Create a standalone Quiz, Assignment, or Flashcard asset already listed in the teacher's library; it is not attached until the teacher chooses a Draft or class node. |
+| `GET` | `/api/v1/content-library/assets?type=QUIZ&query=...&page=0&size=50` | Search and page through owner-only listed assets; legacy records missing `library_listed` remain listed. Responses contain summaries, not questions or answers. |
+| `PUT` | `/api/v1/content-library/assets/{type}/{assetId}/listed` | Change only the owner's library catalog state; existing attachments, placements and evidence are unchanged. |
 | `GET` | `/api/classes/{classId}/allocations/{allocationId}/activities/teacher` | List private placements for the class owner. |
 | `GET` | `/api/classes/{classId}/allocations/{allocationId}/activities/student` | List placements only for a learner who is a member of that allocation's class. |
 

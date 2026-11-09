@@ -26,7 +26,9 @@ class RoadmapServiceApplicationTests {
 
     @DynamicPropertySource
     static void isolateExternalResources(DynamicPropertyRegistry registry) {
-        registry.add("spring.data.mongodb.uri", () -> "mongodb://localhost:27017/" + TEST_DATABASE);
+        String mongoHost = System.getenv().getOrDefault("ROADMAP_CONTEXT_TEST_MONGO_HOST", "localhost:27017");
+        registry.add("spring.data.mongodb.uri", () -> "mongodb://" + mongoHost + "/" + TEST_DATABASE
+                + "?directConnection=true");
         registry.add("app.redis.stream.key", () -> TEST_STREAM);
         registry.add("app.redis.stream.consumer-group", () -> "roadmap-test-group-" + TEST_SUFFIX);
         registry.add("app.redis.stream.consumer-name", () -> "roadmap-test-consumer-" + TEST_SUFFIX);
