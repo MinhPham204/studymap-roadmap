@@ -93,10 +93,12 @@ public class RoadMapController {
                         @RequestParam(value = "search", required = false) String search,
                         @RequestParam(value = "creationSource", required = false) ECreationSource creationSource,
                         @RequestParam(value = "node", required = false, defaultValue = "true") boolean node,
-                        @RequestParam(value = "edge", required = false, defaultValue = "true") boolean edge) {
+                        @RequestParam(value = "edge", required = false, defaultValue = "true") boolean edge,
+                        @RequestParam(value = "categoryId", required = false) String categoryId,
+                        @RequestParam(value = "sort", required = false) String sort) {
                 return ApiResponse.<PageResponse<RoadmapResponse>>builder()
                                 .result(roadmapService.getMyRoadMap(page, size, search, creationSource, node,
-                                                edge))
+                                                edge, categoryId, sort))
                                 .build();
         }
 
@@ -109,9 +111,11 @@ public class RoadMapController {
         public ApiResponse<PageResponse<RoadmapResponse>> getAccessibleRoadmaps(
                         @RequestParam(value = "page", required = false, defaultValue = "1") int page,
                         @RequestParam(value = "size", required = false, defaultValue = "10") int size,
-                        @RequestParam(value = "search", required = false) String search) {
+                        @RequestParam(value = "search", required = false) String search,
+                        @RequestParam(value = "categoryId", required = false) String categoryId,
+                        @RequestParam(value = "sort", required = false) String sort) {
                 return ApiResponse.<PageResponse<RoadmapResponse>>builder()
-                                .result(roadmapService.getAccessibleRoadmaps(page, size, search))
+                                .result(roadmapService.getAccessibleRoadmaps(page, size, search, categoryId, sort))
                                 .build();
         }
 
@@ -120,9 +124,11 @@ public class RoadMapController {
         public ApiResponse<PageResponse<RoadmapResponse>> getPublicRoadmaps(
                         @RequestParam(value = "page", required = false, defaultValue = "1") int page,
                         @RequestParam(value = "size", required = false, defaultValue = "10") int size,
-                        @RequestParam(value = "search", required = false) String search) {
+                        @RequestParam(value = "search", required = false) String search,
+                        @RequestParam(value = "categoryId", required = false) String categoryId,
+                        @RequestParam(value = "sort", required = false) String sort) {
                 return ApiResponse.<PageResponse<RoadmapResponse>>builder()
-                                .result(roadmapService.getPublicRoadmaps(page, size, search))
+                                .result(roadmapService.getPublicRoadmaps(page, size, search, categoryId, sort))
                                 .build();
         }
 

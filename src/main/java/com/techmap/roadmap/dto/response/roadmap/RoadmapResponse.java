@@ -10,6 +10,7 @@ import com.techmap.roadmap.enums.ERoadMapPermission;
 import lombok.*;
 import lombok.experimental.FieldDefaults;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 
@@ -32,4 +33,8 @@ public class RoadmapResponse {
     ERoadMapPermission permission;
     int totalStar;
     boolean hasPublished;
+    /** Optional list fields; null when the viewer has no source for them. */
+    RoadmapPreviewResponse preview;
+    RoadmapProgressResponse progress;
+    Instant updatedAt;
 }

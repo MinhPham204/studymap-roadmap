@@ -32,7 +32,7 @@ class CommunityLegacyMongoIT {
             var stored=posts.findByIdAndDeletedFalse(postId.toHexString()).orElseThrow();
             assertNull(stored.getBodyFormat());assertEquals(2L,stored.getReplyCount());assertEquals(body,stored.getBody());
             var service=new CommunityService(factory.getRepository(CommunityTopicRepository.class),posts,
-                    factory.getRepository(CommunityReplyRepository.class),mock(RoadMapRepository.class),template);
+                    factory.getRepository(CommunityReplyRepository.class),mock(RoadMapRepository.class),template,factory.getRepository(CommunityReactionRepository.class));
             var view=service.readPost(postId.toHexString());
             assertEquals(CommunityBodyFormat.PLAIN,view.bodyFormat());assertEquals(body,view.body());assertEquals(prefix,view.topicName());
             assertFalse(template.getCollection("CommunityPost").find(new Document("_id",postId)).first().containsKey("body_format"));

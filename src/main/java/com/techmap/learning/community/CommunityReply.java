@@ -1,6 +1,7 @@
 package com.techmap.learning.community;
 
 import com.techmap.learning.entity.BaseModel;
+import java.time.LocalDateTime;
 import lombok.Getter;
 import lombok.Setter;
 import org.springframework.data.mongodb.core.mapping.Document;
@@ -18,4 +19,20 @@ public class CommunityReply extends BaseModel {
     private String authorName;
     @Field("body")
     private String body;
+    @Field("body_format")
+    private CommunityBodyFormat bodyFormat;
+    @Field("like_count")
+    private long likeCount;
+    @Field("quoted_reply_id")
+    private String quotedReplyId;
+    @Field("author_role")
+    private CommunityAuthorRole authorRole;
+    @Field("hidden")
+    private Boolean hidden;
+    @Field("hidden_at")
+    private LocalDateTime hiddenAt;
+    @Field("hidden_by")
+    private String hiddenBy;
+
+    public boolean hiddenByModerator() { return Boolean.TRUE.equals(hidden); }
 }

@@ -62,7 +62,10 @@ public enum ErrorCode {
     RESOURCE_STUDY_SESSION_INVALID(1050, "Study session is missing, expired or does not match this resource.", HttpStatus.CONFLICT),
     RESOURCE_READER_END_REQUIRED(1051, "Reach the end in the reader before confirming completion.", HttpStatus.CONFLICT),
     RESOURCE_STUDY_REVISION_CHANGED(1052, "Published resource changed. Reopen the current content.", HttpStatus.CONFLICT),
-    RESOURCE_STUDY_KIND_INVALID(1053, "This resource does not support the requested study action.", HttpStatus.BAD_REQUEST);
+    RESOURCE_STUDY_KIND_INVALID(1053, "This resource does not support the requested study action.", HttpStatus.BAD_REQUEST),
+    COMMUNITY_REPORT_DUPLICATE(1054, "You already reported this content", HttpStatus.CONFLICT),
+    TOO_MANY_REQUESTS(1055, "Too many requests. Please try again later.", HttpStatus.TOO_MANY_REQUESTS),
+    COMMUNITY_SUBMISSION_STALE(1056, "The author changed this submission. Reload and review it again.", HttpStatus.CONFLICT);
 
     ErrorCode(int code, String message, HttpStatusCode statusCode) {
         this.code = code;

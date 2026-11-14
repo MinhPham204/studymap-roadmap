@@ -59,6 +59,26 @@ public class MongoIndexInitializer implements ApplicationRunner {
         ensure(com.techmap.learning.community.CommunityPost.class, "idx_community_topic_replies",
                 new Document("topic_id", 1).append("deleted", 1).append("reply_count", -1).append("created_at", -1).append("_id", -1));
 
+        // Community interactions and moderation
+        ensure(com.techmap.learning.community.CommunityReply.class, "idx_community_reply_liked",
+                new Document("post_id", 1).append("deleted", 1).append("like_count", -1).append("created_at", 1));
+        ensure(com.techmap.learning.community.CommunityReaction.class, "uq_community_reaction",
+                new Document("target_type", 1).append("target_id", 1).append("user_id", 1), true);
+        ensure(com.techmap.learning.community.CommunityReaction.class, "idx_community_reaction_user",
+                new Document("target_type", 1).append("user_id", 1).append("target_id", 1));
+        ensure(com.techmap.learning.community.CommunityReport.class, "uq_community_report",
+                new Document("target_type", 1).append("target_id", 1).append("reporter_id", 1), true);
+        ensure(com.techmap.learning.community.CommunityReport.class, "idx_community_report_rate",
+                new Document("reporter_id", 1).append("created_at", 1));
+        ensure(com.techmap.learning.community.CommunityReport.class, "idx_community_report_queue",
+                new Document("status", 1).append("target_type", 1).append("target_id", 1));
+        ensure(com.techmap.learning.community.CommunityPost.class, "idx_community_post_review_queue",
+                new Document("moderation_status", 1).append("submitted_at", 1));
+        ensure(com.techmap.learning.community.CommunityPost.class, "idx_community_post_revision_queue",
+                new Document("pending_revision.status", 1).append("pending_revision.submitted_at", 1));
+        ensure(com.techmap.learning.community.CommunityPost.class, "idx_community_post_author_status",
+                new Document("author_id", 1).append("moderation_status", 1).append("created_at", -1));
+
         ensure(com.techmap.learning.mylearning.MyLearningItem.class, "idx_my_learning_user_updated",
                 new Document("user_id", 1).append("updated_at", -1));
 
@@ -76,9 +96,14 @@ public class MongoIndexInitializer implements ApplicationRunner {
     }
 
     private void ensure(Class<?> entity, String name, Document keys) {
+        ensure(entity, name, keys, false);
+    }
+
+    private void ensure(Class<?> entity, String name, Document keys, boolean unique) {
         try {
-            mongoTemplate.indexOps(entity)
-                    .ensureIndex(new CompoundIndexDefinition(keys).named(name));
+            var definition = new CompoundIndexDefinition(keys).named(name);
+            if (unique) definition.unique();
+            mongoTemplate.indexOps(entity).ensureIndex(definition);
             log.info("Ensured index {} on {}", name, entity.getSimpleName());
         } catch (Exception e) {
             log.warn("Skipped index {} on {}: {}", name, entity.getSimpleName(), e.getMessage());

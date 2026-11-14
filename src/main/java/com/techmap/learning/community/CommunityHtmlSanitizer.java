@@ -13,9 +13,25 @@ public class CommunityHtmlSanitizer {
             .addAttributes("a","href").addProtocols("a","href","http","https")
             .addEnforcedAttribute("a","target","_blank").addEnforcedAttribute("a","rel","noopener noreferrer")
             .addAttributes("img","src","alt");
+    /** Replies allow basic formatting and code but never images. */
+    private static final Safelist REPLY_POLICY = Safelist.none()
+            .addTags("p","br","strong","em","u","ul","ol","li","blockquote","pre","code","a")
+            .addAttributes("a","href").addProtocols("a","href","http","https")
+            .addEnforcedAttribute("a","target","_blank").addEnforcedAttribute("a","rel","noopener noreferrer");
+    private static final int REPLY_MAX_RAW = 50000;
+    private static final int REPLY_MAX_TEXT = 5000;
+
     public String sanitize(String raw) {
-        if (raw == null || raw.length() > 100000) throw invalid();
-        String clean = Jsoup.clean(raw, "", POLICY, new Document.OutputSettings().prettyPrint(false));
+        return clean(raw, POLICY, 100000, 10000);
+    }
+
+    public String sanitizeReply(String raw) {
+        return clean(raw, REPLY_POLICY, REPLY_MAX_RAW, REPLY_MAX_TEXT);
+    }
+
+    private String clean(String raw, Safelist policy, int maxRaw, int maxText) {
+        if (raw == null || raw.length() > maxRaw) throw invalid();
+        String clean = Jsoup.clean(raw, "", policy, new Document.OutputSettings().prettyPrint(false));
         Document doc = Jsoup.parseBodyFragment(clean);
         doc.outputSettings(new Document.OutputSettings().prettyPrint(false));
         for (Element image : doc.select("img"))
@@ -31,10 +47,10 @@ public class CommunityHtmlSanitizer {
             }
         }
         String output = doc.body().html();
-        if (output.length() > 100000) throw invalid();
+        if (output.length() > maxRaw) throw invalid();
         StringBuilder text = new StringBuilder();
         doc.body().forEachNode(node -> { if (node instanceof TextNode value) text.append(value.getWholeText()); });
-        if (text.length() > 10000 || text.toString().replaceAll("[\\s\\u00a0\\u200b\\u200c\\u200d\\u2060\\ufeff]", "").isEmpty()) throw invalid();
+        if (text.length() > maxText || text.toString().replaceAll("[\\s\\u00a0\\u200b\\u200c\\u200d\\u2060\\ufeff]", "").isEmpty()) throw invalid();
         return output;
     }
     private static AppException invalid() { return new AppException(ErrorCode.METHOD_ARGUMENT_NOT_VALID); }
