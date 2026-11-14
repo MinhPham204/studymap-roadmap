@@ -20,12 +20,15 @@ public interface IRoadMapService {
 
     Boolean updateStatusOfNode(String roadmapID, NodeStatusRequest nodeStatusRequest);
 
+    /** categoryId and sort (updated | name) are optional; null keeps the previous order and filtering. */
     PageResponse<RoadmapResponse> getMyRoadMap(int page, int size, String search,
-            ECreationSource creationSource, boolean node, boolean edge);
+            ECreationSource creationSource, boolean node, boolean edge, String categoryId, String sort);
 
-    PageResponse<RoadmapResponse> getAccessibleRoadmaps(int page, int size, String search);
+    PageResponse<RoadmapResponse> getAccessibleRoadmaps(int page, int size, String search,
+            String categoryId, String sort);
 
-    PageResponse<RoadmapResponse> getPublicRoadmaps(int page, int size, String search);
+    PageResponse<RoadmapResponse> getPublicRoadmaps(int page, int size, String search,
+            String categoryId, String sort);
 
     RoadmapDetailResponse getRoadmapById(String id);
 

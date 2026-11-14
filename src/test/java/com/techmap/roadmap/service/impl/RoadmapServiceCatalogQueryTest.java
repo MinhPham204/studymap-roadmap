@@ -1,0 +1,313 @@
+package com.techmap.roadmap.service.impl;
+
+import com.techmap.roadmap.entity.RoadMap;
+import com.techmap.roadmap.enums.EAccessStatusRoadmap;
+import com.techmap.roadmap.mapper.RoadmapMapper;
+import com.techmap.roadmap.messaging.NotificationStreamPublisher;
+import com.techmap.roadmap.repository.impl.ReactionRepository;
+import com.techmap.roadmap.repository.impl.RoadMapRepository;
+import com.techmap.roadmap.repository.impl.RoadmapCategoryRepository;
+import com.techmap.roadmap.repository.impl.RoadmapUserNodeStatusRepository;
+import com.techmap.roadmap.service.PaymentRestClient;
+import com.techmap.roadmap.service.StorageRestClient;
+import com.techmap.shared.exception.AppException;
+import com.techmap.shared.exception.ErrorCode;
+import org.bson.Document;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.InjectMocks;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Query;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+
+import java.util.List;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+
+/** Roadmap list endpoints: optional categoryId / sort parameters and unchanged behaviour without them. */
+@ExtendWith(MockitoExtension.class)
+class RoadmapServiceCatalogQueryTest {
+
+    @Mock RoadMapRepository roadMapRepository;
+    @Mock RoadmapCategoryRepository roadmapCategoryRepository;
+    @Mock RoadmapMapper roadmapMapper;
+    @Mock RoadmapVersionService roadmapVersionService;
+    @Mock RoadmapUserNodeStatusRepository nodeStatusRepo;
+    @Mock ReactionRepository reactionRepository;
+    @Mock NotificationStreamPublisher notificationStreamPublisher;
+    @Mock StorageRestClient storageRestClient;
+    @Mock PaymentRestClient paymentRestClient;
+    @Mock MongoTemplate mongoTemplate;
+    @Mock RoadmapCatalogEnricher roadmapCatalogEnricher;
+
+    @InjectMocks
+    RoadmapService roadmapService;
+
+    private static final String CATEGORY_ID = "64b7f0f2a1b2c3d4e5f60718";
+
+    @BeforeEach
+    void setUp() {
+        TransactionSynchronizationManager.initSynchronization();
+        var jwt = Jwt.withTokenValue("unit-fake").header("alg", "none").subject("user-1").build();
+        SecurityContextHolder.getContext().setAuthentication(new JwtAuthenticationToken(jwt));
+        lenient().when(roadmapMapper.toRoadmapResponse(any(RoadMap.class)))
+                .thenAnswer(i -> com.techmap.roadmap.dto.response.roadmap.RoadmapResponse.builder()
+                        .id(((RoadMap) i.getArgument(0)).getId()).build());
+    }
+
+    @AfterEach
+    void tearDown() {
+        TransactionSynchronizationManager.clearSynchronization();
+        SecurityContextHolder.clearContext();
+    }
+
+    private RoadMap roadmap(String id) {
+        var roadmap = new RoadMap();
+        roadmap.setId(id);
+        return roadmap;
+    }
+
+    private void stubQueryResult(long total, RoadMap... items) {
+        when(mongoTemplate.count(any(Query.class), eq(RoadMap.class))).thenReturn(total);
+        when(mongoTemplate.find(any(Query.class), eq(RoadMap.class))).thenReturn(List.of(items));
+    }
+
+    private Query capturedFindQuery() {
+        var captor = ArgumentCaptor.forClass(Query.class);
+        verify(mongoTemplate).find(captor.capture(), eq(RoadMap.class));
+        return captor.getValue();
+    }
+
+    private Query capturedCountQuery() {
+        var captor = ArgumentCaptor.forClass(Query.class);
+        verify(mongoTemplate).count(captor.capture(), eq(RoadMap.class));
+        return captor.getValue();
+    }
+
+    // ---- compatibility: no new parameters keeps the old repository path ----
+
+    @Test
+    void withoutNewParametersTheExistingRepositoryQueriesAreUsedForAllThreeLists() {
+        Page<RoadMap> empty = new PageImpl<>(List.of());
+        when(roadMapRepository.findAllByOwnerIdAndIsDeletedFalse(eq("user-1"), any(Pageable.class))).thenReturn(empty);
+        when(roadMapRepository.findSharedRoadmaps(eq("user-1"), any(Pageable.class))).thenReturn(empty);
+        when(roadMapRepository.findAllByScopeAndIsDeletedFalse(eq(EAccessStatusRoadmap.PUBLIC), any(Pageable.class)))
+                .thenReturn(empty);
+
+        roadmapService.getMyRoadMap(1, 10, null, null, true, true, null, null);
+        roadmapService.getAccessibleRoadmaps(1, 10, null, null, null);
+        roadmapService.getPublicRoadmaps(1, 10, null, null, null);
+        // blank values behave like missing values
+        roadmapService.getPublicRoadmaps(1, 10, null, "  ", " ");
+
+        verify(roadMapRepository).findAllByOwnerIdAndIsDeletedFalse(eq("user-1"), any(Pageable.class));
+        verify(roadMapRepository).findSharedRoadmaps(eq("user-1"), any(Pageable.class));
+        verify(roadMapRepository, org.mockito.Mockito.times(2))
+                .findAllByScopeAndIsDeletedFalse(eq(EAccessStatusRoadmap.PUBLIC), any(Pageable.class));
+        verify(mongoTemplate, never()).count(any(Query.class), eq(RoadMap.class));
+    }
+
+    @Test
+    void searchWithoutNewParametersStillUsesTheNameRegexRepositoryQuery() {
+        when(roadMapRepository.findAllByScopeAndIsDeletedFalseAndNameRegex(eq(EAccessStatusRoadmap.PUBLIC), anyString(),
+                any(Pageable.class))).thenReturn(new PageImpl<>(List.of()));
+
+        roadmapService.getPublicRoadmaps(1, 10, "java", null, null);
+
+        verify(roadMapRepository).findAllByScopeAndIsDeletedFalseAndNameRegex(eq(EAccessStatusRoadmap.PUBLIC),
+                anyString(), any(Pageable.class));
+    }
+
+    // ---- category filter ----
+
+    @Test
+    void publicCategoryFilterOnlyMatchesPublicNotDeletedRoadmapsOfThatCategory() {
+        stubQueryResult(1, roadmap("r1"));
+
+        var result = roadmapService.getPublicRoadmaps(1, 6, null, CATEGORY_ID, null);
+
+        Document query = capturedFindQuery().getQueryObject();
+        String rendered = query.toString();
+        assertThat(rendered).contains("scope").contains("PUBLIC").contains("isDeleted").contains("category.$id")
+                .contains(CATEGORY_ID);
+        assertThat(result.getTotalElements()).isEqualTo(1);
+        assertThat(capturedCountQuery().getQueryObject().toString()).contains("PUBLIC");
+        verifyNoInteractions(roadMapRepository);
+    }
+
+    @Test
+    void totalElementsReflectsTheFilterNotTheWholeCollection() {
+        stubQueryResult(7, roadmap("r1"), roadmap("r2"));
+
+        var result = roadmapService.getPublicRoadmaps(1, 2, null, CATEGORY_ID, null);
+
+        assertThat(result.getTotalElements()).isEqualTo(7);
+        assertThat(result.getTotalPages()).isEqualTo(4);
+        assertThat(result.getData()).hasSize(2);
+    }
+
+    @Test
+    void unknownCategoryReturnsAnEmptyPage() {
+        stubQueryResult(0);
+
+        var result = roadmapService.getPublicRoadmaps(1, 6, null, "does-not-exist", null);
+
+        assertThat(result.getData()).isEmpty();
+        assertThat(result.getTotalElements()).isZero();
+    }
+
+    @Test
+    void myRoadmapsFilterStaysLimitedToTheCaller() {
+        stubQueryResult(0);
+
+        roadmapService.getMyRoadMap(1, 6, "web", null, true, true, CATEGORY_ID, null);
+
+        String rendered = capturedFindQuery().getQueryObject().toString();
+        assertThat(rendered).contains("ownerId").contains("user-1").contains("isDeleted").contains("name")
+                .contains(CATEGORY_ID);
+    }
+
+    @Test
+    void accessibleFilterStaysLimitedToRoadmapsSharedWithTheCaller() {
+        stubQueryResult(0);
+
+        roadmapService.getAccessibleRoadmaps(1, 6, null, CATEGORY_ID, null);
+
+        String rendered = capturedFindQuery().getQueryObject().toString();
+        assertThat(rendered).contains("permissions").contains("user-1").contains("VIEW").contains("EDIT")
+                .contains("isDeleted");
+    }
+
+    // ---- sort ----
+
+    @Test
+    void sortUpdatedOrdersByLastChangeDescendingWithStableTieBreak() {
+        stubQueryResult(0);
+
+        roadmapService.getMyRoadMap(1, 6, null, null, true, true, null, "updated");
+
+        Document sort = capturedFindQuery().getSortObject();
+        assertThat(sort.keySet()).containsExactly("updatedDate", "id");
+        assertThat(sort.get("updatedDate")).isEqualTo(-1);
+        assertThat(capturedFindQuery().getCollation()).isEmpty();
+    }
+
+    @Test
+    void sortNameIsAscendingAndCaseInsensitive() {
+        stubQueryResult(0);
+
+        roadmapService.getPublicRoadmaps(1, 6, null, null, "NAME");
+
+        var query = capturedFindQuery();
+        assertThat(query.getSortObject().get("name")).isEqualTo(1);
+        assertThat(query.getCollation()).isPresent();
+        assertThat(query.getCollation().get().toDocument().get("strength")).isEqualTo(2);
+    }
+
+    @Test
+    void sortAndCategoryCombineWithSearchAndPagination() {
+        stubQueryResult(0);
+
+        roadmapService.getPublicRoadmaps(3, 6, "java", CATEGORY_ID, "name");
+
+        var query = capturedFindQuery();
+        assertThat(query.getSkip()).isEqualTo(12);
+        assertThat(query.getLimit()).isEqualTo(6);
+        assertThat(query.getQueryObject().toString()).contains("java").contains(CATEGORY_ID);
+    }
+
+    @Test
+    void unknownSortIsRejectedBeforeAnyQuery() {
+        assertThatThrownBy(() -> roadmapService.getPublicRoadmaps(1, 6, null, null, "stars"))
+                .isInstanceOfSatisfying(AppException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.METHOD_ARGUMENT_NOT_VALID));
+        assertThatThrownBy(() -> roadmapService.getMyRoadMap(1, 6, null, null, true, true, null, "stars"))
+                .isInstanceOf(AppException.class);
+        assertThatThrownBy(() -> roadmapService.getAccessibleRoadmaps(1, 6, null, null, "stars"))
+                .isInstanceOf(AppException.class);
+
+        verifyNoInteractions(mongoTemplate, roadMapRepository);
+    }
+
+    // ---- enrichment is requested with the right source ----
+
+    @Test
+    void eachListAsksForTheMatchingPreviewSource() {
+        Page<RoadMap> one = new PageImpl<>(List.of(roadmap("r1")));
+        when(roadMapRepository.findAllByOwnerIdAndIsDeletedFalse(eq("user-1"), any(Pageable.class))).thenReturn(one);
+        when(roadMapRepository.findSharedRoadmaps(eq("user-1"), any(Pageable.class))).thenReturn(one);
+        when(roadMapRepository.findAllByScopeAndIsDeletedFalse(eq(EAccessStatusRoadmap.PUBLIC), any(Pageable.class)))
+                .thenReturn(one);
+
+        roadmapService.getMyRoadMap(1, 6, null, null, true, true, null, null);
+        roadmapService.getAccessibleRoadmaps(1, 6, null, null, null);
+        roadmapService.getPublicRoadmaps(1, 6, null, null, null);
+
+        verify(roadmapCatalogEnricher).enrich(any(), any(), any(), eq("user-1"),
+                eq(RoadmapCatalogEnricher.Source.OWNER));
+        verify(roadmapCatalogEnricher).enrich(any(), any(), any(), eq("user-1"),
+                eq(RoadmapCatalogEnricher.Source.BY_PERMISSION));
+        // anonymous-safe: the test thread is authenticated, so the public list also receives the caller id
+        verify(roadmapCatalogEnricher).enrich(any(), any(), any(), eq("user-1"),
+                eq(RoadmapCatalogEnricher.Source.PUBLISHED));
+    }
+
+    @Test
+    void publicListStillHidesNodesAndEdgesAndMyListStillHonoursTheNodeEdgeFlags() {
+        var graph = (java.util.function.Supplier<com.techmap.roadmap.dto.response.roadmap.RoadmapResponse>) () ->
+                com.techmap.roadmap.dto.response.roadmap.RoadmapResponse.builder().id("r1")
+                        .nodes(List.of(com.techmap.roadmap.dto.response.roadmap.NodeResponse.builder().nodeId("n").build()))
+                        .edges(List.of(new com.techmap.roadmap.entity.Edge())).build();
+        when(roadmapMapper.toRoadmapResponse(any(RoadMap.class))).thenAnswer(i -> graph.get());
+        Page<RoadMap> one = new PageImpl<>(List.of(roadmap("r1")));
+        when(roadMapRepository.findAllByScopeAndIsDeletedFalse(eq(EAccessStatusRoadmap.PUBLIC), any(Pageable.class)))
+                .thenReturn(one);
+        when(roadMapRepository.findAllByOwnerIdAndIsDeletedFalse(eq("user-1"), any(Pageable.class))).thenReturn(one);
+
+        var publicItem = roadmapService.getPublicRoadmaps(1, 6, null, null, null).getData().get(0);
+        var mineWithGraph = roadmapService.getMyRoadMap(1, 6, null, null, true, true, null, null).getData().get(0);
+        var mineWithoutGraph = roadmapService.getMyRoadMap(1, 6, null, null, false, false, null, null).getData().get(0);
+
+        assertThat(publicItem.getNodes()).isNull();
+        assertThat(publicItem.getEdges()).isNull();
+        assertThat(mineWithGraph.getNodes()).hasSize(1);
+        assertThat(mineWithGraph.getEdges()).hasSize(1);
+        assertThat(mineWithoutGraph.getNodes()).isNull();
+        assertThat(mineWithoutGraph.getEdges()).isNull();
+    }
+
+    @Test
+    void publicListForAnAnonymousCallerPassesNoViewerId() {
+        SecurityContextHolder.getContext().setAuthentication(
+                new org.springframework.security.authentication.AnonymousAuthenticationToken("key", "anonymousUser",
+                        org.springframework.security.core.authority.AuthorityUtils.createAuthorityList("ROLE_ANONYMOUS")));
+        Page<RoadMap> one = new PageImpl<>(List.of(roadmap("r1")));
+        when(roadMapRepository.findAllByScopeAndIsDeletedFalse(eq(EAccessStatusRoadmap.PUBLIC), any(Pageable.class)))
+                .thenReturn(one);
+
+        roadmapService.getPublicRoadmaps(1, 6, null, null, null);
+
+        verify(roadmapCatalogEnricher).enrich(any(), any(), any(), eq((String) null),
+                eq(RoadmapCatalogEnricher.Source.PUBLISHED));
+    }
+}

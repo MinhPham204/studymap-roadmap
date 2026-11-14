@@ -24,6 +24,9 @@ public interface RoadmapMapper {
     RoadMap toRoadMap(CreateRoadMapRequest roadmapRequest);
 
     // @Mapping(target = "roadmapCategory", source = "category.name")
+    @Mapping(target = "preview", ignore = true)
+    @Mapping(target = "progress", ignore = true)
+    @Mapping(target = "updatedAt", ignore = true)
     RoadmapResponse toRoadmapResponse(RoadMap roadMapEntity);
 
     RoadmapDetailResponse toRoadmapDetailResponse(RoadMap roadMapEntity);

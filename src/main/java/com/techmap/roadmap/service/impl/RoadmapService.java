@@ -38,9 +38,12 @@ import lombok.RequiredArgsConstructor;
 import lombok.experimental.FieldDefaults;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Collation;
 import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.data.mongodb.core.query.Query;
 import org.bson.types.ObjectId;
@@ -76,6 +79,7 @@ public class RoadmapService implements IRoadMapService {
         StorageRestClient storageRestClient;
         PaymentRestClient paymentRestClient;
         MongoTemplate mongoTemplate;
+        RoadmapCatalogEnricher roadmapCatalogEnricher;
 
         public CreateRoadMapResponse create(CreateRoadMapRequest roadmapRequest) {
                 RoadMap roadMap = roadmapMapper.toRoadMap(roadmapRequest);
@@ -457,13 +461,24 @@ public class RoadmapService implements IRoadMapService {
          * B5: Return list of roadmap in page response
          */
         public PageResponse<RoadmapResponse> getMyRoadMap(int page, int size,
-                        String search, ECreationSource creationSource, boolean node, boolean edge) {
+                        String search, ECreationSource creationSource, boolean node, boolean edge,
+                        String categoryId, String sort) {
                 String userId = AuthenticationUtil.getUserIdFromToken();
+                CatalogSort catalogSort = parseCatalogSort(sort);
                 Pageable pageable = PageRequest.of(page - 1, size);
                 Page<RoadMap> pageRoadMapData;
                 boolean hasSearch = StringUtils.hasText(search);
                 boolean hasCreationSource = creationSource != null;
-                if (hasSearch) {
+                if (StringUtils.hasText(categoryId) || catalogSort != null) {
+                        Criteria base = Criteria.where("ownerId").is(userId).and("isDeleted").is(false);
+                        if (hasCreationSource) {
+                                base = base.and("creationSource").is(creationSource);
+                        }
+                        if (hasSearch) {
+                                base = base.and("name").regex(buildNameRegex(search), "i");
+                        }
+                        pageRoadMapData = queryRoadmaps(base, categoryId, catalogSort, pageable);
+                } else if (hasSearch) {
                         String regex = buildNameRegex(search);
                         if (hasCreationSource) {
                                 pageRoadMapData = roadMapRepository
@@ -479,10 +494,8 @@ public class RoadmapService implements IRoadMapService {
                 } else {
                         pageRoadMapData = roadMapRepository.findAllByOwnerIdAndIsDeletedFalse(userId, pageable);
                 }
-                // b4
                 List<RoadmapResponse> listRoadMapResponse = toRoadmapResponses(pageRoadMapData.getContent(), node,
-                                edge);
-                // b5
+                                edge, RoadmapCatalogEnricher.Source.OWNER, userId);
                 return PageResponse.<RoadmapResponse>builder()
                                 .currentPage(page)
                                 .pageSize(size)
@@ -501,19 +514,30 @@ public class RoadmapService implements IRoadMapService {
          * B4: Convert to response
          * B5: Return paginated response
          */
-        public PageResponse<RoadmapResponse> getAccessibleRoadmaps(int page, int size, String search) {
-                // b1
+        public PageResponse<RoadmapResponse> getAccessibleRoadmaps(int page, int size, String search,
+                        String categoryId, String sort) {
                 String userId = AuthenticationUtil.getUserIdFromToken();
-                // b2
+                CatalogSort catalogSort = parseCatalogSort(sort);
                 Pageable pageable = PageRequest.of(page - 1, size);
                 boolean hasSearch = StringUtils.hasText(search);
-                Page<RoadMap> pageRoadMapData = hasSearch
-                                ? roadMapRepository.findSharedRoadmapsByName(userId, buildNameRegex(search), pageable)
-                                : roadMapRepository.findSharedRoadmaps(userId, pageable);
-                // b4
+                Page<RoadMap> pageRoadMapData;
+                if (StringUtils.hasText(categoryId) || catalogSort != null) {
+                        Criteria base = Criteria.where("permissions")
+                                        .elemMatch(Criteria.where("userId").is(userId).and("permission")
+                                                        .in(ERoadMapPermission.VIEW, ERoadMapPermission.EDIT))
+                                        .and("isDeleted").is(false);
+                        if (hasSearch) {
+                                base = base.and("name").regex(buildNameRegex(search), "i");
+                        }
+                        pageRoadMapData = queryRoadmaps(base, categoryId, catalogSort, pageable);
+                } else {
+                        pageRoadMapData = hasSearch
+                                        ? roadMapRepository.findSharedRoadmapsByName(userId, buildNameRegex(search),
+                                                        pageable)
+                                        : roadMapRepository.findSharedRoadmaps(userId, pageable);
+                }
                 List<RoadmapResponse> listRoadMapResponse = toRoadmapResponses(pageRoadMapData.getContent(), true,
-                                true);
-                // b5
+                                true, RoadmapCatalogEnricher.Source.BY_PERMISSION, userId);
                 return PageResponse.<RoadmapResponse>builder()
                                 .currentPage(page)
                                 .pageSize(size)
@@ -524,17 +548,29 @@ public class RoadmapService implements IRoadMapService {
         }
 
         @Override
-        public PageResponse<RoadmapResponse> getPublicRoadmaps(int page, int size, String search) {
+        public PageResponse<RoadmapResponse> getPublicRoadmaps(int page, int size, String search,
+                        String categoryId, String sort) {
+                CatalogSort catalogSort = parseCatalogSort(sort);
                 Pageable pageable = PageRequest.of(page - 1, size);
                 boolean hasSearch = StringUtils.hasText(search);
-                Page<RoadMap> pageRoadMapData = hasSearch
-                                ? roadMapRepository.findAllByScopeAndIsDeletedFalseAndNameRegex(
-                                                EAccessStatusRoadmap.PUBLIC, buildNameRegex(search), pageable)
-                                : roadMapRepository.findAllByScopeAndIsDeletedFalse(EAccessStatusRoadmap.PUBLIC,
-                                                pageable);
+                Page<RoadMap> pageRoadMapData;
+                if (StringUtils.hasText(categoryId) || catalogSort != null) {
+                        Criteria base = Criteria.where("scope").is(EAccessStatusRoadmap.PUBLIC).and("isDeleted")
+                                        .is(false);
+                        if (hasSearch) {
+                                base = base.and("name").regex(buildNameRegex(search), "i");
+                        }
+                        pageRoadMapData = queryRoadmaps(base, categoryId, catalogSort, pageable);
+                } else {
+                        pageRoadMapData = hasSearch
+                                        ? roadMapRepository.findAllByScopeAndIsDeletedFalseAndNameRegex(
+                                                        EAccessStatusRoadmap.PUBLIC, buildNameRegex(search), pageable)
+                                        : roadMapRepository.findAllByScopeAndIsDeletedFalse(
+                                                        EAccessStatusRoadmap.PUBLIC, pageable);
+                }
 
                 List<RoadmapResponse> listRoadMapResponse = toRoadmapResponses(pageRoadMapData.getContent(), false,
-                                false);
+                                false, RoadmapCatalogEnricher.Source.PUBLISHED, AuthenticationUtil.getUserIdOrNull());
                 return PageResponse.<RoadmapResponse>builder()
                                 .currentPage(page)
                                 .pageSize(size)
@@ -542,6 +578,49 @@ public class RoadmapService implements IRoadMapService {
                                 .totalElements(pageRoadMapData.getTotalElements())
                                 .data(listRoadMapResponse)
                                 .build();
+        }
+
+        private enum CatalogSort {
+                UPDATED, NAME
+        }
+
+        /** Null keeps the previous order; any other unknown value is a client error. */
+        private CatalogSort parseCatalogSort(String sort) {
+                if (!StringUtils.hasText(sort)) {
+                        return null;
+                }
+                return switch (sort.trim().toLowerCase(Locale.ROOT)) {
+                        case "updated" -> CatalogSort.UPDATED;
+                        case "name" -> CatalogSort.NAME;
+                        default -> throw new AppException(ErrorCode.METHOD_ARGUMENT_NOT_VALID);
+                };
+        }
+
+        /** Paged query used only when a category filter or an explicit sort is requested. */
+        private Page<RoadMap> queryRoadmaps(Criteria base, String categoryId, CatalogSort sort, Pageable pageable) {
+                List<Criteria> conditions = new ArrayList<>();
+                conditions.add(base);
+                if (StringUtils.hasText(categoryId)) {
+                        String id = categoryId.trim();
+                        List<Object> ids = new ArrayList<>();
+                        ids.add(id);
+                        if (ObjectId.isValid(id)) {
+                                ids.add(new ObjectId(id));
+                        }
+                        conditions.add(Criteria.where("category.$id").in(ids));
+                }
+                Query query = new Query(new Criteria().andOperator(conditions.toArray(new Criteria[0])));
+                long total = mongoTemplate.count(query, RoadMap.class);
+
+                Query pageQuery = Query.of(query).skip(pageable.getOffset()).limit(pageable.getPageSize());
+                if (sort == CatalogSort.UPDATED) {
+                        pageQuery.with(Sort.by(Sort.Direction.DESC, "updatedDate")
+                                        .and(Sort.by(Sort.Direction.DESC, "id")));
+                } else if (sort == CatalogSort.NAME) {
+                        pageQuery.with(Sort.by(Sort.Direction.ASC, "name").and(Sort.by(Sort.Direction.ASC, "id")));
+                        pageQuery.collation(Collation.of("en").strength(2));
+                }
+                return new PageImpl<>(mongoTemplate.find(pageQuery, RoadMap.class), pageable, total);
         }
 
         @CheckRoadmapAccess(roadmapIdParam = "id")
@@ -629,22 +708,33 @@ public class RoadmapService implements IRoadMapService {
 
         private List<RoadmapResponse> toRoadmapResponses(List<RoadMap> roadMaps, boolean includeNodes,
                         boolean includeEdges) {
+                return toRoadmapResponses(roadMaps, includeNodes, includeEdges, null, null);
+        }
+
+        /** Adds preview/progress/updatedAt only when a catalog {@code source} is given. */
+        private List<RoadmapResponse> toRoadmapResponses(List<RoadMap> roadMaps, boolean includeNodes,
+                        boolean includeEdges, RoadmapCatalogEnricher.Source source, String viewerId) {
                 Map<String, Integer> totalStarsByRoadmapId = getTotalStarsByRoadmapIds(roadMaps);
                 List<String> roadmapIds = roadMaps.stream()
                                 .map(RoadMap::getId)
                                 .filter(StringUtils::hasText)
                                 .toList();
-                Set<String> publishedRoadmapIds = roadmapIds.isEmpty() ? Set.of()
+                Map<String, RoadmapPublishedCurrent> publishedByRoadmapId = roadmapIds.isEmpty() ? Map.of()
                                 : mongoTemplate.find(Query.query(Criteria.where("roadmapId").in(roadmapIds)),
                                                 RoadmapPublishedCurrent.class)
                                                 .stream()
                                                 .filter(this::hasExplicitPublish)
-                                                .map(RoadmapPublishedCurrent::getRoadmapId)
-                                                .collect(Collectors.toSet());
-                return roadMaps.stream()
+                                                .collect(Collectors.toMap(RoadmapPublishedCurrent::getRoadmapId,
+                                                                published -> published, (first, second) -> first));
+                List<RoadmapResponse> responses = roadMaps.stream()
                                 .map(roadMap -> toRoadmapResponse(roadMap, includeNodes, includeEdges,
-                                                totalStarsByRoadmapId, publishedRoadmapIds.contains(roadMap.getId())))
+                                                totalStarsByRoadmapId,
+                                                publishedByRoadmapId.containsKey(roadMap.getId())))
                                 .toList();
+                if (source != null) {
+                        roadmapCatalogEnricher.enrich(roadMaps, responses, publishedByRoadmapId, viewerId, source);
+                }
+                return responses;
         }
 
         private boolean hasExplicitPublish(RoadmapPublishedCurrent published) {
