@@ -13,7 +13,7 @@ class CommunityFeedTest {
     final CommunityTopicRepository topics=mock(CommunityTopicRepository.class);
     final MongoTemplate mongo=mock(MongoTemplate.class);
     final CommunityService service=new CommunityService(topics,mock(CommunityPostRepository.class),
-            mock(CommunityReplyRepository.class),mock(RoadMapRepository.class),mongo);
+            mock(CommunityReplyRepository.class),mock(RoadMapRepository.class),mongo,mock(CommunityReactionRepository.class));
     final List<CommunityPost> data=new ArrayList<>();
     @BeforeEach void setup() {
         var t=new CommunityTopic();t.setId("t");t.setName("Topic");
@@ -47,10 +47,27 @@ class CommunityFeedTest {
     }
     List<CommunityPost> filtered(Query q) {
         var fields=q.getQueryObject();
-        return data.stream().filter(p->fields.entrySet().stream().allMatch(e->Objects.equals(e.getValue(),switch(e.getKey()) {
-            case "deleted" -> p.getDeleted(); case "topicId" -> p.getTopicId();case "postType" -> p.getPostType();
+        return data.stream().filter(p->fields.entrySet().stream().allMatch(e->switch(e.getKey()) {
+            case "deleted" -> Objects.equals(e.getValue(),p.getDeleted());
+            case "topicId" -> Objects.equals(e.getValue(),p.getTopicId());
+            case "postType" -> Objects.equals(e.getValue(),p.getPostType());
+            case "hidden" -> { assertEquals(new org.bson.Document("$ne",true),e.getValue()); yield !p.hiddenByModerator(); }
+            case "moderationStatus" -> {
+                assertEquals(new org.bson.Document("$in",Arrays.asList(CommunityModerationStatus.APPROVED,null)),e.getValue());
+                yield p.approved();
+            }
             default -> throw new AssertionError(e.getKey());
-        }))).toList();
+        })).toList();
+    }
+    @Test void pendingRejectedAndHiddenPostsStayOutOfEveryListing() {
+        add("e","t",CommunityPostType.POST,0,false,4);data.getLast().setModerationStatus(CommunityModerationStatus.PENDING);
+        add("f","t",CommunityPostType.POST,0,false,5);data.getLast().setModerationStatus(CommunityModerationStatus.REJECTED);
+        add("g","t",CommunityPostType.POST,0,false,6);data.getLast().setHidden(true);
+        add("h","t",CommunityPostType.POST,0,false,7);data.getLast().setModerationStatus(CommunityModerationStatus.APPROVED);
+        var ids=service.feed(null,null,"recent",1,50).getData().stream().map(CommunityDtos.PostView::id).toList();
+        assertEquals(List.of("h","c","b","a"),ids);
+        assertEquals(List.of("h","b","a"),service.listPosts("t",null,1,50).getData().stream().map(CommunityDtos.PostView::id).toList());
+        assertEquals(4,service.feed(null,null,"recent",1,50).getTotalElements());
     }
     @Test void defaultsAllTopicsAndDeletedExcluded() {
         var page=service.feed(null,null,null,1,20);

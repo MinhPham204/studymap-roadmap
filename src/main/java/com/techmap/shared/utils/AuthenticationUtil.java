@@ -24,6 +24,16 @@ public class AuthenticationUtil {
     return userId;
   }
 
+  /** Caller id, or null when the caller is anonymous or not authenticated (public endpoints). */
+  public static String getUserIdOrNull() {
+    Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+    if (authentication == null
+        || authentication instanceof org.springframework.security.authentication.AnonymousAuthenticationToken) {
+      return null;
+    }
+    return authentication.getName();
+  }
+
   public static String getUserNameFromToken() {
     var authentication = SecurityContextHolder.getContext().getAuthentication();
     if (authentication != null && authentication.getPrincipal() instanceof Jwt jwt) {

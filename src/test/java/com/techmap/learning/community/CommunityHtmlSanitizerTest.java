@@ -59,4 +59,33 @@ class CommunityHtmlSanitizerTest {
         assertEquals(5,Jsoup.parseBodyFragment(sanitizer.sanitize("x"+image.repeat(5))).select("img").size());
         assertTrue(sanitizer.sanitize("<strong>"+"x".repeat(10000)+"</strong>").contains("<strong>"));
     }
+    @ParameterizedTest @ValueSource(strings={
+        "<script>alert(1)</script>x","<img src=x onerror=alert(1)>x","<a href=\"javascript:alert(1)\">x</a>",
+        "<img src=\"/storage/file/6aef5fbe02b495ed44bf8249/access\">x","<iframe src=\"https://a.test\"></iframe>x",
+        "<p style=\"color:red\" onclick=\"x()\">x</p>"})
+    void replyPolicyDropsScriptsHandlersImagesAndUnsafeLinks(String raw) {
+        String clean=sanitizer.sanitizeReply(raw);
+        for(String bad:new String[]{"script","onerror","onclick","<img","iframe","javascript:","style="})
+            assertFalse(clean.toLowerCase().contains(bad),bad+" in "+clean);
+    }
+    @Test void replyPolicyKeepsFormattingCodeAndHttpLinks() {
+        String raw="<p><strong>b</strong> <em>i</em> <u>u</u> <a href=\"https://a.test/x\">l</a></p><ul><li>one</li></ul><ol><li>two</li></ol>"
+                +"<blockquote>q</blockquote><pre><code>if (a < b) {}</code></pre><p>use <code>x</code></p>";
+        String clean=sanitizer.sanitizeReply(raw);
+        for(String kept:new String[]{"<strong>b</strong>","<em>i</em>","<u>u</u>","href=\"https://a.test/x\"","<ul>","<ol>","<blockquote>","<pre>","<code>x</code>"})
+            assertTrue(clean.contains(kept),kept+" missing in "+clean);
+        assertTrue(clean.contains("rel=\"noopener noreferrer\""));
+    }
+    @Test void replyPolicyLimitsVisibleTextTo5000AndRejectsEmpty() {
+        assertDoesNotThrow(()->sanitizer.sanitizeReply("<p>"+"a".repeat(5000)+"</p>"));
+        assertThrows(AppException.class,()->sanitizer.sanitizeReply("<p>"+"a".repeat(5001)+"</p>"));
+        assertThrows(AppException.class,()->sanitizer.sanitizeReply("<p> </p><script>x</script>"));
+        assertThrows(AppException.class,()->sanitizer.sanitizeReply(null));
+        assertThrows(AppException.class,()->sanitizer.sanitizeReply("x".repeat(50001)));
+    }
+    @Test void postPolicyStillAllowsStorageImagesWhileRepliesDoNot() {
+        String raw="<p>x</p><img src=\"/storage/file/6aef5fbe02b495ed44bf8249/access\">";
+        assertTrue(sanitizer.sanitize(raw).contains("<img"));
+        assertFalse(sanitizer.sanitizeReply(raw).contains("<img"));
+    }
 }

@@ -19,10 +19,21 @@ public class AdminAuditOutboxWriter {
 
     public void write(String eventId, String actor, String targetId, String action,
                       Map<String, Object> before, Map<String, Object> after, String outcome, String errorCode) {
+        write(eventId, actor, "ROADMAP_CATEGORY", targetId, action, before, after, outcome, errorCode);
+    }
+
+    /** Same event for a target that is not a roadmap category (for example a community post). */
+    public void writeTarget(String eventId, String actor, String targetType, String targetId, String action,
+                            Map<String, Object> before, Map<String, Object> after) {
+        write(eventId, actor, targetType, targetId, action, before, after, "SUCCESS", null);
+    }
+
+    private void write(String eventId, String actor, String targetType, String targetId, String action,
+                       Map<String, Object> before, Map<String, Object> after, String outcome, String errorCode) {
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("eventId", eventId); payload.put("source", "ROADMAP"); payload.put("actorId", actor);
         payload.put("correlationId", eventId);
-        payload.put("targetType", "ROADMAP_CATEGORY"); payload.put("targetId", targetId);
+        payload.put("targetType", targetType); payload.put("targetId", targetId);
         payload.put("action", action); payload.put("before", before); payload.put("after", after);
         payload.put("outcome", outcome); payload.put("occurredAt", Instant.now().toString());
         if (errorCode != null) payload.put("errorCode", errorCode);

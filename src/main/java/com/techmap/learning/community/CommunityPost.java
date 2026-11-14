@@ -1,6 +1,7 @@
 package com.techmap.learning.community;
 
 import com.techmap.learning.entity.BaseModel;
+import java.time.LocalDateTime;
 import lombok.Getter;
 import lombok.Setter;
 import org.springframework.data.mongodb.core.mapping.Document;
@@ -28,4 +29,32 @@ public class CommunityPost extends BaseModel {
     private String sourceRoadmapId;
     @Field("reply_count")
     private long replyCount;
+    @Field("moderation_status")
+    private CommunityModerationStatus moderationStatus;
+    @Field("submitted_at")
+    private LocalDateTime submittedAt;
+    @Field("reviewed_by")
+    private String reviewedBy;
+    @Field("reviewed_at")
+    private LocalDateTime reviewedAt;
+    @Field("rejection_reason")
+    private String rejectionReason;
+    @Field("pending_revision")
+    private CommunityPendingRevision pendingRevision;
+    @Field("like_count")
+    private long likeCount;
+    @Field("accepted_reply_id")
+    private String acceptedReplyId;
+    @Field("author_role")
+    private CommunityAuthorRole authorRole;
+    @Field("hidden")
+    private Boolean hidden;
+    @Field("hidden_at")
+    private LocalDateTime hiddenAt;
+    @Field("hidden_by")
+    private String hiddenBy;
+
+    /** Documents created before the review flow have no status and count as approved. */
+    public boolean approved() { return moderationStatus == null || moderationStatus == CommunityModerationStatus.APPROVED; }
+    public boolean hiddenByModerator() { return Boolean.TRUE.equals(hidden); }
 }

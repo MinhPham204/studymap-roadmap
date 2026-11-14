@@ -19,9 +19,10 @@ class CommunityControllerTest {
  CommunityPostRepository posts=mock(CommunityPostRepository.class);
  CommunityReplyRepository replies=mock(CommunityReplyRepository.class);
  MongoTemplate mongo=mock(MongoTemplate.class);
- CommunityService service=new CommunityService(topics,posts,replies,mock(RoadMapRepository.class),mongo);
+ CommunityService service=new CommunityService(topics,posts,replies,mock(RoadMapRepository.class),mongo,mock(CommunityReactionRepository.class));
  RoadMapRepository roadmaps = mock(RoadMapRepository.class);
- MockMvc mvc=MockMvcBuilders.standaloneSetup(new CommunityController(service)).build();
+ CommunityModerationService moderation=mock(CommunityModerationService.class);
+ MockMvc mvc=MockMvcBuilders.standaloneSetup(new CommunityController(service,moderation)).build();
  @BeforeEach void auth(){var jwt=Jwt.withTokenValue("test").header("alg","none").claim("sub","student").claim("name","Student Name").build();SecurityContextHolder.getContext().setAuthentication(new JwtAuthenticationToken(jwt,List.of(new SimpleGrantedAuthority("ROLE_STUDENT"))));}
  @AfterEach void clear(){SecurityContextHolder.clearContext();}
  @Test void bodyFormatContractAndUnknownValue() throws Exception {
@@ -60,10 +61,55 @@ class CommunityControllerTest {
   var p=new CommunityPost();p.setId("post");p.setSourceRoadmapId("public");when(posts.findByIdAndDeletedFalse("post")).thenReturn(Optional.of(p));
   var r=new com.techmap.roadmap.entity.RoadMap();r.setName("Public");r.setDescription("Preview");
   when(roadmaps.findByIdAndScopeAndIsDeletedFalse("public",com.techmap.roadmap.enums.EAccessStatusRoadmap.PUBLIC)).thenReturn(Optional.of(r));
-  var previewMvc=MockMvcBuilders.standaloneSetup(new CommunityController(new CommunityService(topics,posts,replies,roadmaps,mock(MongoTemplate.class)))).build();
+  var previewMvc=MockMvcBuilders.standaloneSetup(new CommunityController(new CommunityService(topics,posts,replies,roadmaps,mock(MongoTemplate.class),mock(CommunityReactionRepository.class)),mock(CommunityModerationService.class))).build();
   previewMvc.perform(get("/api/v1/community/posts/post")).andExpect(status().isOk())
    .andExpect(jsonPath("$.result.source.length()").value(4)).andExpect(jsonPath("$.result.source.roadmapId").value("public"))
    .andExpect(jsonPath("$.result.source.status").value("AVAILABLE")).andExpect(jsonPath("$.result.source.name").value("Public"))
    .andExpect(jsonPath("$.result.source.description").value("Preview")).andExpect(jsonPath("$.result.classId").doesNotExist());
+ }
+ @Test void replyBodyIgnoresAClientSuppliedRoleAndReturnsTheServerRole() throws Exception {
+  var post=new CommunityPost();post.setId("post");post.setAuthorId("asker");when(posts.findByIdAndDeletedFalse("post")).thenReturn(Optional.of(post));
+  when(replies.save(any())).thenAnswer(i->{CommunityReply r=i.getArgument(0);r.setId("reply");return r;});
+  mvc.perform(post("/api/v1/community/posts/post/replies").contentType("application/json")
+    .content("{\"body\":\"hi\",\"authorRole\":\"TEACHER\",\"likeCount\":99}"))
+   .andExpect(status().isOk()).andExpect(jsonPath("$.result.authorRole").value("STUDENT")).andExpect(jsonPath("$.result.likeCount").value(0))
+   .andExpect(jsonPath("$.result.bodyFormat").value("PLAIN"));
+ }
+ @Test void replySortParameterIsValidated() throws Exception {
+  var post=new CommunityPost();post.setId("post");when(posts.findByIdAndDeletedFalse("post")).thenReturn(Optional.of(post));
+  when(mongo.find(any(org.springframework.data.mongodb.core.query.Query.class),eq(CommunityReply.class))).thenReturn(List.of());
+  for(String sort:List.of("oldest","newest","liked"))
+   mvc.perform(get("/api/v1/community/posts/post/replies?sort="+sort)).andExpect(status().isOk());
+  mvc.perform(get("/api/v1/community/posts/post/replies")).andExpect(status().isOk());
+  mvc.perform(get("/api/v1/community/posts/post/replies?sort=random")).andExpect(status().isBadRequest());
+ }
+ @Test void likeEndpointsReturnTheCountAndWhetherTheViewerLikes() throws Exception {
+  var post=new CommunityPost();post.setId("post");post.setAuthorId("asker");post.setLikeCount(4);when(posts.findByIdAndDeletedFalse("post")).thenReturn(Optional.of(post));
+  for(String root:List.of("/api/v1/community","/learning/api/v1/community")) {
+   mvc.perform(put(root+"/posts/post/like")).andExpect(status().isOk())
+    .andExpect(jsonPath("$.result.likeCount").value(4)).andExpect(jsonPath("$.result.likedByMe").value(true));
+   mvc.perform(delete(root+"/posts/post/like")).andExpect(status().isOk()).andExpect(jsonPath("$.result.likedByMe").value(false));
+  }
+ }
+ @Test void reportFailuresKeepTheirStatusCodes() throws Exception {
+  String body="{\"reason\":\"SPAM\"}";
+  mvc.perform(post("/api/v1/community/posts/post/report").contentType("application/json").content(body)).andExpect(status().isOk());
+  verify(moderation).report(CommunityTargetType.POST,"post",new CommunityDtos.ReportRequest(CommunityReportReason.SPAM,null));
+  record Case(ErrorCode code,int status){}
+  for(var c:List.of(new Case(ErrorCode.COMMUNITY_REPORT_DUPLICATE,409),new Case(ErrorCode.TOO_MANY_REQUESTS,429),new Case(ErrorCode.FORBIDDEN,403),new Case(ErrorCode.RESOURCE_NOT_FOUND,404))) {
+   doThrow(new AppException(c.code())).when(moderation).report(eq(CommunityTargetType.REPLY),eq("reply"),any());
+   mvc.perform(post("/api/v1/community/replies/reply/report").contentType("application/json").content(body))
+    .andExpect(status().is(c.status())).andExpect(jsonPath("$.code").value(c.code().getCode()));
+  }
+  mvc.perform(post("/api/v1/community/posts/post/report").contentType("application/json").content("{\"reason\":\"BORING\"}")).andExpect(status().isBadRequest());
+  mvc.perform(post("/api/v1/community/posts/post/report").contentType("application/json").content("{}")).andExpect(status().isBadRequest());
+ }
+ @Test void acceptedAnswerEndpointsRouteToTheService() throws Exception {
+  var post=new CommunityPost();post.setId("post");post.setAuthorId("student");post.setPostType(CommunityPostType.QUESTION);
+  when(posts.findByIdAndDeletedFalse("post")).thenReturn(Optional.of(post));
+  var reply=new CommunityReply();reply.setId("reply");reply.setPostId("post");when(replies.findByIdAndDeletedFalse("reply")).thenReturn(Optional.of(reply));
+  mvc.perform(put("/api/v1/community/posts/post/accepted-reply").contentType("application/json").content("{\"replyId\":\"reply\"}")).andExpect(status().isOk());
+  mvc.perform(put("/api/v1/community/posts/post/accepted-reply").contentType("application/json").content("{}")).andExpect(status().isBadRequest());
+  mvc.perform(delete("/api/v1/community/posts/post/accepted-reply")).andExpect(status().isOk());
  }
 }

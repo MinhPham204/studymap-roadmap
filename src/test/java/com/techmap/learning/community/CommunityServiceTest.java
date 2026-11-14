@@ -21,7 +21,7 @@ class CommunityServiceTest {
     CommunityReplyRepository replies=mock(CommunityReplyRepository.class);
     RoadMapRepository roadmaps=mock(RoadMapRepository.class);
     MongoTemplate mongo=mock(MongoTemplate.class);
-    CommunityService service=new CommunityService(topics,posts,replies,roadmaps,mongo);
+    CommunityService service=new CommunityService(topics,posts,replies,roadmaps,mongo,mock(CommunityReactionRepository.class));
     CommunityPost post;
     void login(String id,String role) { SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(id,"",List.of(new SimpleGrantedAuthority("ROLE_"+role)))); }
     @BeforeEach void setup() {
@@ -52,7 +52,7 @@ class CommunityServiceTest {
         assertEquals("<p>Safe</p>",captured.getValue().getBody());
         assertEquals(CommunityBodyFormat.HTML,captured.getValue().getBodyFormat());
     }
-    @Test void htmlEditSanitizedBeforePartialUpdate() {
+    @Test void htmlEditSanitizedBeforePartialUpdate() { post.setModerationStatus(CommunityModerationStatus.PENDING);
         service.editPost("post",new EditPostRequest("Title","<p>Safe</p><script>bad()</script>",null,CommunityBodyFormat.HTML));
         var captured=org.mockito.ArgumentCaptor.forClass(Update.class);verify(mongo).updateFirst(any(Query.class),captured.capture(),eq(CommunityPost.class));
         var fields=(org.bson.Document)captured.getValue().getUpdateObject().get("$set");
@@ -118,7 +118,6 @@ class CommunityServiceTest {
     @Test void studentCannotCreateTopic() { error(ErrorCode.FORBIDDEN,()->service.createTopic(new TopicRequest("Topic",null))); }
     @Test void teacherCreatesTopic() { login("teacher","TEACHER");when(topics.save(any())).thenAnswer(i->i.getArgument(0));assertEquals("Topic",service.createTopic(new TopicRequest(" Topic ",null)).name()); }
     @Test void paginationClamped() {
-        when(posts.findByTopicIdAndDeletedFalse(eq("topic"),any())).thenAnswer(i->new PageImpl<>(List.of(),i.getArgument(1),0));
         assertEquals(50,service.listPosts("topic",null,1,500).getPageSize());
     }
     @Test void studentAndTeacherReplyWithAtomicCount() {
@@ -130,16 +129,18 @@ class CommunityServiceTest {
     @Test void othersCannotChangeReplies() { ownReply();login("teacher","TEACHER");error(ErrorCode.FORBIDDEN,()->service.editReply("reply",new ReplyRequest("x")));error(ErrorCode.FORBIDDEN,()->service.deleteReply("reply")); }
     @Test void replyDeletionDecrementsOnce() {
         ownReply(); when(mongo.updateFirst(any(Query.class),any(Update.class),eq(CommunityReply.class))).thenReturn(com.mongodb.client.result.UpdateResult.acknowledged(1,1L,null));
-        service.deleteReply("reply");var update=org.mockito.ArgumentCaptor.forClass(Update.class);verify(mongo).updateFirst(any(Query.class),update.capture(),eq(CommunityPost.class));assertEquals(-1,((org.bson.Document)update.getValue().getUpdateObject().get("$inc")).get("reply_count"));
+        service.deleteReply("reply");var update=org.mockito.ArgumentCaptor.forClass(Update.class);verify(mongo,times(2)).updateFirst(any(Query.class),update.capture(),eq(CommunityPost.class));
+        assertEquals(-1,((org.bson.Document)update.getAllValues().getFirst().getUpdateObject().get("$inc")).get("reply_count"));
+        assertTrue(update.getAllValues().get(1).getUpdateObject().containsKey("$unset"));
     }
-    @Test void deletedPostHidesRepliesAndRejectsWrites() { ownReply();post.setDeleted(true);error(ErrorCode.RESOURCE_NOT_FOUND,()->service.createReply("post",new ReplyRequest("x")));error(ErrorCode.RESOURCE_NOT_FOUND,()->service.listReplies("post",1,20));error(ErrorCode.RESOURCE_NOT_FOUND,()->service.editReply("reply",new ReplyRequest("x"))); }
+    @Test void deletedPostHidesRepliesAndRejectsWrites() { ownReply();post.setDeleted(true);error(ErrorCode.RESOURCE_NOT_FOUND,()->service.createReply("post",new ReplyRequest("x")));error(ErrorCode.RESOURCE_NOT_FOUND,()->service.listReplies("post","oldest",1,20));error(ErrorCode.RESOURCE_NOT_FOUND,()->service.editReply("reply",new ReplyRequest("x"))); }
     @Test void guestMineFalse() { SecurityContextHolder.clearContext();assertFalse(service.readPost("post").mine()); }
 
-    @Test void editUsesPartialUpdateWithoutReplyCount() {
+    @Test void editUsesPartialUpdateWithoutReplyCount() { post.setModerationStatus(CommunityModerationStatus.PENDING);
         post.setReplyCount(2); service.editPost("post",new EditPostRequest("Changed","Body",null));
         var update=org.mockito.ArgumentCaptor.forClass(Update.class); verify(mongo).updateFirst(any(Query.class),update.capture(),eq(CommunityPost.class));
         var fields=(org.bson.Document)update.getValue().getUpdateObject().get("$set");
-        assertEquals(Set.of("title","body","body_format","source_roadmap_id","updated_at"),fields.keySet());
+        assertEquals(Set.of("title","body","body_format","source_roadmap_id","updated_at","moderation_status","submitted_at"),fields.keySet());
         assertFalse(update.getValue().getUpdateObject().toString().contains("reply_count"));verify(posts,never()).save(any());assertEquals(2,service.readPost("post").replyCount());
     }
     @Test void deleteUsesPartialUpdateWithoutReplyCount() {
@@ -147,7 +148,7 @@ class CommunityServiceTest {
         assertEquals(Set.of("deleted","deleted_at","deleted_by"),((org.bson.Document)update.getValue().getUpdateObject().get("$set")).keySet());
         assertFalse(update.getValue().getUpdateObject().toString().contains("reply_count"));verify(posts,never()).save(any());
     }
-    @Test void unchangedPrivateSourceAllowsTitleEdit() {
+    @Test void unchangedPrivateSourceAllowsTitleEdit() { post.setModerationStatus(CommunityModerationStatus.PENDING);
         post.setSourceRoadmapId("private");assertEquals("Changed",service.editPost("post",new EditPostRequest("Changed","Body","private")).title());
         verify(roadmaps,times(1)).findByIdAndScopeAndIsDeletedFalse("private",EAccessStatusRoadmap.PUBLIC);
     }
@@ -158,10 +159,10 @@ class CommunityServiceTest {
     @Test void nullSourcePreservesExisting() {
         post.setSourceRoadmapId("private");service.editPost("post",new EditPostRequest("Changed","Body",null));assertEquals("private",post.getSourceRoadmapId());
     }
-    @Test void emptySourceExplicitlyRemovesExisting() {
+    @Test void emptySourceExplicitlyRemovesExisting() { post.setModerationStatus(CommunityModerationStatus.PENDING);
         post.setSourceRoadmapId("private");assertNull(service.editPost("post",new EditPostRequest("Changed","Body","")).source());assertNull(post.getSourceRoadmapId());verifyNoInteractions(roadmaps);
     }
-    @Test void changedPublicSourceIsValidatedAndStored() {
+    @Test void changedPublicSourceIsValidatedAndStored() { post.setModerationStatus(CommunityModerationStatus.PENDING);
         post.setSourceRoadmapId("old");when(roadmaps.findByIdAndScopeAndIsDeletedFalse("new-public",EAccessStatusRoadmap.PUBLIC)).thenReturn(Optional.of(new com.techmap.roadmap.entity.RoadMap()));
         assertEquals("new-public",service.editPost("post",new EditPostRequest("Changed","Body","new-public")).source().roadmapId());
     }

@@ -44,6 +44,8 @@ class CommunityGuestSecurityTest {
     @MockBean CommunityReplyRepository replies;
     @MockBean RoadMapRepository roadmaps;
     @MockBean MongoTemplate mongo;
+    @MockBean com.techmap.learning.community.CommunityReactionRepository reactions;
+    @MockBean com.techmap.learning.community.CommunityModerationService moderation;
 
     @BeforeEach void seedPost() {
         var p = new CommunityPost();
@@ -93,6 +95,23 @@ class CommunityGuestSecurityTest {
             mvc.perform(put(root + "/replies/r1").contentType("application/json").content("{\"body\":\"B\"}"))
                     .andExpect(status().isUnauthorized());
             mvc.perform(delete(root + "/replies/r1")).andExpect(status().isUnauthorized());
+        }
+    }
+
+    @Test void guestsCannotLikeReportAcceptOrListTheirOwnPosts() throws Exception {
+        for (String root : ROOTS) {
+            mvc.perform(put(root + "/posts/p1/like")).andExpect(status().isUnauthorized());
+            mvc.perform(delete(root + "/posts/p1/like")).andExpect(status().isUnauthorized());
+            mvc.perform(put(root + "/replies/r1/like")).andExpect(status().isUnauthorized());
+            mvc.perform(delete(root + "/replies/r1/like")).andExpect(status().isUnauthorized());
+            mvc.perform(post(root + "/posts/p1/report").contentType("application/json").content("{\"reason\":\"SPAM\"}"))
+                    .andExpect(status().isUnauthorized());
+            mvc.perform(post(root + "/replies/r1/report").contentType("application/json").content("{\"reason\":\"SPAM\"}"))
+                    .andExpect(status().isUnauthorized());
+            mvc.perform(put(root + "/posts/p1/accepted-reply").contentType("application/json").content("{\"replyId\":\"r1\"}"))
+                    .andExpect(status().isUnauthorized());
+            mvc.perform(delete(root + "/posts/p1/accepted-reply")).andExpect(status().isUnauthorized());
+            mvc.perform(get(root + "/posts/mine")).andExpect(status().isUnauthorized());
         }
     }
 
