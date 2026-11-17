@@ -213,7 +213,7 @@ class CommunityEngagementServiceTest {
         assertEquals("<p>new</p>", view.body());
         var update = ArgumentCaptor.forClass(Update.class);
         verify(mongo).updateFirst(any(Query.class), update.capture(), eq(CommunityReply.class));
-        assertEquals(Set.of("body", "body_format", "updated_at"), ((Document) update.getValue().getUpdateObject().get("$set")).keySet());
+        assertEquals(Set.of("body", "body_format", "updated_at", "media_file_ids"), ((Document) update.getValue().getUpdateObject().get("$set")).keySet());
     }
 
     // ---- sorting (3.3) ----

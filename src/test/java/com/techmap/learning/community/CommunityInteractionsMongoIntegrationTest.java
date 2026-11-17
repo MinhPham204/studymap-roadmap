@@ -245,4 +245,167 @@ class CommunityInteractionsMongoIntegrationTest {
         login("admin", "ADMIN");
         assertEquals(1, moderation.submissions(1, 20).getTotalElements());
     }
+
+    // ---- search (add-community-post-search) ----
+    CommunityPost searchable(String title, String body, CommunityModerationStatus status, String topic) {
+        var p = new CommunityPost();
+        p.setTopicId(topic); p.setAuthorId("author"); p.setAuthorName("author"); p.setPostType(CommunityPostType.QUESTION);
+        p.setTitle(title); p.setBody(body); p.setBodyFormat(CommunityBodyFormat.PLAIN); p.setModerationStatus(status);
+        p.setCreatedAt(LocalDateTime.of(2026, 1, 1, 0, 0)); p.setSubmittedAt(p.getCreatedAt());
+        p.setSearchText(CommunitySearchText.of(title, body, CommunityBodyFormat.PLAIN));
+        return mongo.save(p);
+    }
+    List<String> titles(String q) {
+        return community.feed(null, null, "recent", q, 1, 50).getData().stream().map(PostView::title).sorted().toList();
+    }
+    @Test void searchMatchesWithoutDiacriticsInTitleAndBodyAndNeedsEveryTerm() {
+        searchable("Học lập trình Java", "nội dung", CommunityModerationStatus.APPROVED, "t1");
+        searchable("Khác", "Đệ quy và Spring", CommunityModerationStatus.APPROVED, "t2");
+        searchable("Only java", "x", null, "t1");
+        assertEquals(List.of("Học lập trình Java"), titles("lap trinh"));
+        assertEquals(List.of("Khác"), titles("de quy"));
+        assertEquals(List.of("Học lập trình Java", "Only java"), titles("JAVA"));
+        assertEquals(List.of("Học lập trình Java"), titles("java lap"));
+        assertEquals(List.of(), titles("java spring"));
+        // Partial words match too ("trin" is inside "trinh").
+        assertEquals(List.of("Học lập trình Java"), titles("trin"));
+    }
+    @Test void searchTreatsSymbolsAsLiteralTextAndOnlySeesPublicPosts() {
+        searchable("Mang c++ co ban", "(array) dung", CommunityModerationStatus.APPROVED, "t1");
+        searchable("Mang c co ban", "array", CommunityModerationStatus.APPROVED, "t1");
+        searchable("Cho duyet c++", "x", CommunityModerationStatus.PENDING, "t1");
+        searchable("Bi tu choi c++", "x", CommunityModerationStatus.REJECTED, "t1");
+        var hidden = searchable("Bi an c++", "x", CommunityModerationStatus.APPROVED, "t1");
+        mongo.updateFirst(org.springframework.data.mongodb.core.query.Query.query(
+                        org.springframework.data.mongodb.core.query.Criteria.where("id").is(hidden.getId())),
+                new org.springframework.data.mongodb.core.query.Update().set("hidden", true), CommunityPost.class);
+        var deleted = searchable("Da xoa c++", "x", CommunityModerationStatus.APPROVED, "t1");
+        mongo.updateFirst(org.springframework.data.mongodb.core.query.Query.query(
+                        org.springframework.data.mongodb.core.query.Criteria.where("id").is(deleted.getId())),
+                new org.springframework.data.mongodb.core.query.Update().set("deleted", true), CommunityPost.class);
+        assertEquals(List.of("Mang c++ co ban"), titles("c++ (array"));
+        assertEquals(List.of("Mang c++ co ban"), titles("c++"));
+    }
+    @Test void searchCombinesWithTopicAndType() {
+        searchable("Java one", "x", CommunityModerationStatus.APPROVED, "t1");
+        searchable("Java two", "x", CommunityModerationStatus.APPROVED, "t2");
+        var topic = new CommunityTopic(); topic.setId("t1"); topic.setName("T1");
+        mongo.save(topic);
+        var page = community.feed("t1", CommunityPostType.QUESTION, "recent", "java", 1, 10);
+        assertEquals(1, page.getTotalElements());
+        assertEquals("Java one", page.getData().get(0).title());
+    }
+    @Test void reindexFillsOnlyMissingPostsAndNeverOverwritesOrRepeats() {
+        login("admin", "ADMIN");
+        var old = savePost("author", CommunityModerationStatus.APPROVED, 1);
+        old.setTitle("Bài cũ Spring");
+        mongo.save(old);
+        var keep = searchable("Giữ nguyên", "x", CommunityModerationStatus.APPROVED, "topic");
+        mongo.updateFirst(org.springframework.data.mongodb.core.query.Query.query(
+                        org.springframework.data.mongodb.core.query.Criteria.where("id").is(keep.getId())),
+                new org.springframework.data.mongodb.core.query.Update().set("search_text", "custom value"), CommunityPost.class);
+        assertEquals(List.of(), titles("spring"));
+        assertEquals(1, moderation.reindexSearch().updated());
+        assertEquals(List.of("Bài cũ Spring"), titles("bai cu"));
+        assertEquals("custom value", mongo.findById(keep.getId(), CommunityPost.class).getSearchText());
+        assertEquals(0, moderation.reindexSearch().updated());
+    }
+
+    // ---- file access for Community media (add-community-reply-images-and-post-clips task 1.3) ----
+    static final String FILE = "6afb1fd75af6e80188a7f8b0";
+    CommunityFileAccess files() { return new CommunityFileAccess(mongo); }
+    CommunityPost mediaPost(String author, CommunityModerationStatus status, List<String> media, String body) {
+        var p = new CommunityPost();
+        p.setTopicId("topic"); p.setAuthorId(author); p.setAuthorName(author); p.setPostType(CommunityPostType.POST);
+        p.setTitle("With media"); p.setBody(body); p.setBodyFormat(CommunityBodyFormat.HTML); p.setModerationStatus(status);
+        p.setMediaFileIds(media); p.setCreatedAt(LocalDateTime.of(2026, 1, 1, 0, 0)); p.setSubmittedAt(p.getCreatedAt());
+        return mongo.save(p);
+    }
+    void set(Class<?> type, String id, String field, Object value) {
+        mongo.updateFirst(org.springframework.data.mongodb.core.query.Query.query(
+                org.springframework.data.mongodb.core.query.Criteria.where("id").is(id)),
+                new org.springframework.data.mongodb.core.query.Update().set(field, value), type);
+    }
+    @Test void mediaIndexesExistOnPostsAndReplies() {
+        var postIndexes = mongo.indexOps(CommunityPost.class).getIndexInfo().stream().map(i -> i.getName()).toList();
+        var replyIndexes = mongo.indexOps(CommunityReply.class).getIndexInfo().stream().map(i -> i.getName()).toList();
+        assertTrue(postIndexes.contains("idx_community_post_media") && postIndexes.contains("idx_community_post_pending_media"));
+        assertTrue(replyIndexes.contains("idx_community_reply_media"));
+    }
+    @Test void postFilesFollowApprovalHidingAndDeletionAgainstARealDatabase() {
+        var post = mediaPost("author", CommunityModerationStatus.APPROVED, List.of(FILE), "<p>x</p>");
+        assertTrue(files().canAccess(FILE, null));
+        assertTrue(files().canAccess(FILE.toUpperCase(), "someone"));
+        assertFalse(files().canAccess("6afb20925af6e80188a7f8b2", "author"));
+
+        set(CommunityPost.class, post.getId(), "hidden", true);
+        assertFalse(files().canAccess(FILE, "someone"));
+        assertTrue(files().canAccess(FILE, "author"));
+
+        set(CommunityPost.class, post.getId(), "hidden", false);
+        set(CommunityPost.class, post.getId(), "moderation_status", CommunityModerationStatus.PENDING);
+        assertFalse(files().canAccess(FILE, null));
+        assertTrue(files().canAccess(FILE, "author"));
+
+        set(CommunityPost.class, post.getId(), "moderation_status", CommunityModerationStatus.APPROVED);
+        set(CommunityPost.class, post.getId(), "deleted", true);
+        assertFalse(files().canAccess(FILE, null));
+        assertFalse(files().canAccess(FILE, "author"));
+    }
+    @Test void oldPostsWithoutMediaIdsAreFoundByTheirBodyPath() {
+        mediaPost("author", CommunityModerationStatus.APPROVED, null, "<img src=\"/storage/file/" + FILE + "/access\">");
+        assertTrue(files().canAccess(FILE, null));
+        assertFalse(files().canAccess("6afb20925af6e80188a7f8b2", null));
+    }
+    @Test void aFileOnlyInAPendingRevisionIsForTheAuthorAndAnEditedOutFileIsNoLongerShared() {
+        var post = mediaPost("author", CommunityModerationStatus.APPROVED, List.of(), "<p>x</p>");
+        var revision = new CommunityPendingRevision();
+        revision.setTitle("New"); revision.setBody("<img src=\"/storage/file/" + FILE + "/access\">");
+        revision.setBodyFormat(CommunityBodyFormat.HTML); revision.setMediaFileIds(List.of(FILE));
+        revision.setSubmittedAt(LocalDateTime.now()); revision.setStatus(CommunityModerationStatus.PENDING);
+        set(CommunityPost.class, post.getId(), "pending_revision", revision);
+        assertFalse(files().canAccess(FILE, null));
+        assertFalse(files().canAccess(FILE, "someone"));
+        assertTrue(files().canAccess(FILE, "author"));
+    }
+    @Test void replyFilesNeedTheReplyAndItsPostToBeVisible() {
+        var post = mediaPost("author", CommunityModerationStatus.APPROVED, List.of(), "<p>x</p>");
+        var reply = new CommunityReply();
+        reply.setPostId(post.getId()); reply.setAuthorId("replier"); reply.setAuthorName("replier"); reply.setBody("<img>");
+        reply.setBodyFormat(CommunityBodyFormat.HTML); reply.setMediaFileIds(List.of(FILE));
+        reply.setCreatedAt(LocalDateTime.of(2026, 1, 1, 1, 0));
+        reply = mongo.save(reply);
+        assertTrue(files().canAccess(FILE, null));
+
+        set(CommunityReply.class, reply.getId(), "hidden", true);
+        assertFalse(files().canAccess(FILE, "someone"));
+        assertTrue(files().canAccess(FILE, "replier"));
+
+        set(CommunityReply.class, reply.getId(), "hidden", false);
+        set(CommunityPost.class, post.getId(), "moderation_status", CommunityModerationStatus.PENDING);
+        assertFalse(files().canAccess(FILE, "someone"));
+
+        set(CommunityPost.class, post.getId(), "moderation_status", CommunityModerationStatus.APPROVED);
+        set(CommunityReply.class, reply.getId(), "deleted", true);
+        assertFalse(files().canAccess(FILE, "replier"));
+    }
+
+    @Test void aModeratorCanOpenPendingAndRevisionMediaButNotDeletedOrUnreferencedFiles() {
+        var pending = mediaPost("author", CommunityModerationStatus.PENDING, List.of(FILE), "<p>x</p>");
+        assertFalse(files().canAccess(FILE, "admin"));
+        assertTrue(files().canAccess(FILE, "admin", true));
+        assertFalse(files().canAccess("6afb20925af6e80188a7f8b2", "admin", true));
+
+        set(CommunityPost.class, pending.getId(), "moderation_status", CommunityModerationStatus.APPROVED);
+        set(CommunityPost.class, pending.getId(), "media_file_ids", List.of());
+        var revision = new CommunityPendingRevision();
+        revision.setTitle("New"); revision.setBody("<p>y</p>"); revision.setBodyFormat(CommunityBodyFormat.HTML);
+        revision.setMediaFileIds(List.of(FILE)); revision.setSubmittedAt(LocalDateTime.now()); revision.setStatus(CommunityModerationStatus.PENDING);
+        set(CommunityPost.class, pending.getId(), "pending_revision", revision);
+        assertFalse(files().canAccess(FILE, "someone"));
+        assertTrue(files().canAccess(FILE, "admin", true));
+
+        set(CommunityPost.class, pending.getId(), "deleted", true);
+        assertFalse(files().canAccess(FILE, "admin", true));
+    }
 }

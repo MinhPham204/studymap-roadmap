@@ -35,6 +35,8 @@ public class AdminCommunityModerationController {
     public ApiResponse<?> reject(@PathVariable String postId, @Valid @RequestBody RejectRequest request) {
         service.reject(postId, request.submittedAt(), request.reason()); return ok(null);
     }
+    @PostMapping("/search/reindex")
+    public ApiResponse<?> reindexSearch() { return ok(service.reindexSearch()); }
     @GetMapping("/reports")
     public ApiResponse<?> reports(@RequestParam(defaultValue="OPEN") String status,
             @RequestParam(defaultValue="1") int page, @RequestParam(defaultValue="20") int size) {

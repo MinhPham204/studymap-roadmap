@@ -10,5 +10,11 @@ public interface IStorageGrpcClient {
 
   default VideoMetadata getVideoMetadata(String fileId) { return null; }
 
+  /** What storage knows about a file; {@code found=false} when it does not exist. */
+  record FileInfo(boolean found, String ownerId, String contentType, long size, long videoDurationMillis) { }
+
+  /** Returns null when storage could not be asked (callers must treat that as unreadable). */
+  default FileInfo getFileInfo(String fileId) { return null; }
+
   List<AssignmentSubmissionFileResponse> getFilesByIds(List<String> fileIds);
 }

@@ -32,6 +32,41 @@ public class CommunityService {
     private final MongoTemplate mongo;
     private final CommunityReactionRepository reactions;
     private final CommunityHtmlSanitizer sanitizer = new CommunityHtmlSanitizer();
+    /** Optional: absent in unit tests that build the service by hand. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private CommunityNotifier notifier;
+    void setNotifier(CommunityNotifier notifier) { this.notifier = notifier; }
+    /** Optional: only needed when a post carries a clip. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.techmap.roadmap.grpc.client.IStorageGrpcClient storage;
+    void setStorage(com.techmap.roadmap.grpc.client.IStorageGrpcClient storage) { this.storage = storage; }
+
+    static final long VIDEO_MAX_BYTES = 50L * 1024 * 1024;
+    static final long VIDEO_MAX_MILLIS = 60_000L;
+    private static final java.util.regex.Pattern FILE_ID = java.util.regex.Pattern.compile("^[0-9a-fA-F]{24}$");
+
+    /** Checks a clip against storage (design D3). Nothing the client says about type, size or length is trusted. */
+    private CommunityVideo validVideo(String fileId, String authorId) {
+        String id = fileId.trim().toLowerCase();
+        if (!FILE_ID.matcher(id).matches()) throw new AppException(ErrorCode.COMMUNITY_VIDEO_INVALID, "NOT_FOUND");
+        var info = storage == null ? null : storage.getFileInfo(id);
+        if (info == null) throw new AppException(ErrorCode.COMMUNITY_VIDEO_INVALID, "UNREADABLE");
+        if (!info.found()) throw new AppException(ErrorCode.COMMUNITY_VIDEO_INVALID, "NOT_FOUND");
+        if (!Objects.equals(authorId, info.ownerId())) throw new AppException(ErrorCode.COMMUNITY_VIDEO_INVALID, "NOT_OWNER");
+        if (!"video/mp4".equalsIgnoreCase(info.contentType())) throw new AppException(ErrorCode.COMMUNITY_VIDEO_INVALID, "UNSUPPORTED_TYPE");
+        if (info.size() <= 0 || info.size() > VIDEO_MAX_BYTES) throw new AppException(ErrorCode.COMMUNITY_VIDEO_INVALID, "TOO_LARGE");
+        if (info.videoDurationMillis() <= 0) throw new AppException(ErrorCode.COMMUNITY_VIDEO_INVALID, "UNREADABLE");
+        if (info.videoDurationMillis() > VIDEO_MAX_MILLIS) throw new AppException(ErrorCode.COMMUNITY_VIDEO_INVALID, "TOO_LONG");
+        return CommunityVideo.of(id, "video/mp4", info.size(), info.videoDurationMillis());
+    }
+    private static String clipId(CommunityVideo video) { return video == null ? null : video.getFileId(); }
+    /** Absent keeps {@code base}, blank removes, the id already on {@code base} keeps it, any other id is validated. */
+    private CommunityVideo requestedVideo(String requested, CommunityVideo base, String authorId) {
+        if (requested == null) return base;
+        if (requested.isBlank()) return null;
+        if (base != null && requested.trim().equalsIgnoreCase(base.getFileId())) return base;
+        return validVideo(requested, authorId);
+    }
     private CommunityBodyFormat format(CommunityBodyFormat value) { return value == null ? CommunityBodyFormat.PLAIN : value; }
     private String body(String value, CommunityBodyFormat format) {
         return format(format) == CommunityBodyFormat.HTML ? sanitizer.sanitize(value) : plainBody(value);
@@ -130,14 +165,15 @@ public class CommunityService {
         var revision = owner ? p.getPendingRevision() : null;
         var pending = revision == null ? null : new PendingRevisionView(revision.getTitle(), revision.getBody(),
                 format(revision.getBodyFormat()), revision.getSourceRoadmapId(), revision.getSubmittedAt(),
-                revision.getStatus(), revision.getRejectionReason());
+                revision.getStatus(), revision.getRejectionReason(), VideoView.of(revision.getVideo()),
+                Boolean.TRUE.equals(revision.getVideoChanged()));
         var status = p.getModerationStatus() == null ? CommunityModerationStatus.APPROVED : p.getModerationStatus();
         return new PostView(p.getId(), p.getTopicId(), p.getPostType(), p.getTitle(), p.getBody(),
                 p.getAuthorId(), p.getAuthorName(), p.getReplyCount(), p.getCreatedAt(), p.getUpdatedAt(),
                 source(p.getSourceRoadmapId()), owner, topicName, format(p.getBodyFormat()),
                 p.getLikeCount(), likedIds.contains(p.getId()), p.getAuthorRole(), p.getAcceptedReplyId(),
                 p.getPostType() == CommunityPostType.QUESTION && p.getAcceptedReplyId() != null,
-                p.hiddenByModerator(), status, owner ? p.getRejectionReason() : null, pending, accepted);
+                p.hiddenByModerator(), status, owner ? p.getRejectionReason() : null, pending, accepted, VideoView.of(p.getVideo()));
     }
     private PageResponse<PostView> postPage(Page<CommunityPost> values) {
         var names = new HashMap<String,String>();
@@ -212,8 +248,12 @@ public class CommunityService {
         var p = new CommunityPost(); p.setTopicId(topicId); p.setPostType(request.postType());
         p.setAuthorId(writer()); p.setAuthorName(AuthenticationUtil.getUserNameFromToken()); p.setAuthorRole(role());
         p.setBody(body(request.body(),request.bodyFormat())); p.setBodyFormat(format(request.bodyFormat()));
+        p.setVideo(requestedVideo(request.videoFileId(), null, p.getAuthorId()));
         p.setModerationStatus(CommunityModerationStatus.PENDING); p.setSubmittedAt(LocalDateTime.now());
-        fill(p,request.title(),request.sourceRoadmapId()); return view(posts.save(p));
+        fill(p,request.title(),request.sourceRoadmapId());
+        p.setSearchText(CommunitySearchText.of(p.getTitle(), p.getBody(), p.getBodyFormat()));
+        p.setMediaFileIds(CommunityMedia.fileIds(p.getBody(), p.getBodyFormat(), clipId(p.getVideo())));
+        return view(posts.save(p));
     }
     private void fill(CommunityPost p, String title, String source) {
         String id=sourceId(source); validateSource(id); p.setTitle(text(title,200)); p.setSourceRoadmapId(id);
@@ -234,6 +274,10 @@ public class CommunityService {
                 .and("moderationStatus").in(CommunityModerationStatus.APPROVED, null);
     }
     public PageResponse<PostView> feed(String topicId, CommunityPostType type, String sort, int page, int size) {
+        return feed(topicId, type, sort, null, page, size);
+    }
+    /** Public feed; {@code q} (2 to 100 chars) keeps posts whose normalised title/body contain every term. */
+    public PageResponse<PostView> feed(String topicId, CommunityPostType type, String sort, String q, int page, int size) {
         if (sort == null || sort.isEmpty()) sort = "recent";
         if (!sort.equals("recent") && !sort.equals("replies"))
             throw new AppException(ErrorCode.METHOD_ARGUMENT_NOT_VALID);
@@ -243,6 +287,19 @@ public class CommunityService {
             criteria.and("topicId").is(topicId);
         }
         if (type != null) criteria.and("postType").is(type);
+        if (q != null) {
+            String trimmed = q.trim();
+            if (!trimmed.isEmpty()) {
+                if (trimmed.length() < CommunitySearchText.MIN_QUERY || trimmed.length() > CommunitySearchText.MAX_QUERY)
+                    throw new AppException(ErrorCode.METHOD_ARGUMENT_NOT_VALID);
+                var terms = CommunitySearchText.terms(trimmed);
+                // A query that normalises to nothing (only combining marks) must not match every post.
+                if (terms.isEmpty()) throw new AppException(ErrorCode.METHOD_ARGUMENT_NOT_VALID);
+                criteria.andOperator(terms.stream()
+                        .map(term -> Criteria.where("searchText").regex(java.util.regex.Pattern.quote(term)))
+                        .toArray(Criteria[]::new));
+            }
+        }
         var order = Sort.by(Sort.Direction.DESC, "createdAt", "id");
         if (sort.equals("replies")) order = Sort.by(Sort.Direction.DESC, "replyCount").and(order);
         return queryPosts(criteria, PageRequest.of(Math.max(1, page)-1, Math.max(1, Math.min(50, size)), order));
@@ -284,19 +341,27 @@ public class CommunityService {
         String nextSource = request.sourceRoadmapId() == null ? current : sourceId(request.sourceRoadmapId());
         if (!Objects.equals(nextSource, current)) validateSource(nextSource);
         String title = text(request.title(),200), body = body(request.body(),request.bodyFormat());
+        CommunityVideo base = existingRevision != null ? existingRevision.getVideo() : p.getVideo();
+        CommunityVideo video = requestedVideo(request.videoFileId(), base, p.getAuthorId());
         var now = LocalDateTime.now();
         Update update;
         if (p.approved()) {
             var revision = new CommunityPendingRevision();
             revision.setTitle(title); revision.setBody(body); revision.setBodyFormat(format(request.bodyFormat()));
             revision.setSourceRoadmapId(nextSource); revision.setSubmittedAt(now);
+            revision.setVideo(video);
+            revision.setVideoChanged(!Objects.equals(clipId(video), clipId(p.getVideo())));
+            revision.setMediaFileIds(CommunityMedia.fileIds(body, format(request.bodyFormat()), clipId(video)));
             revision.setStatus(CommunityModerationStatus.PENDING);
             update = new Update().set("pending_revision", revision);
         } else {
             update = new Update().set("title",title).set("body",body).set("body_format",format(request.bodyFormat()))
                     .set("source_roadmap_id",nextSource).set("updated_at",now)
+                    .set("search_text", CommunitySearchText.of(title, body, format(request.bodyFormat())))
+                    .set("media_file_ids", CommunityMedia.fileIds(body, format(request.bodyFormat()), clipId(video)))
                     .set("moderation_status",CommunityModerationStatus.PENDING).set("submitted_at",now)
                     .unset("rejection_reason").unset("reviewed_by").unset("reviewed_at");
+            if (video == null) update.unset("video"); else update.set("video", video);
         }
         mongo.updateFirst(Query.query(Criteria.where("id").is(id).and("deleted").is(false)), update, CommunityPost.class);
         return readPost(id);
@@ -327,17 +392,22 @@ public class CommunityService {
                 .totalElements(total).totalPages((int) Math.ceil(total / (double) pageable.getPageSize())).data(views).build();
     }
     public ReplyView createReply(String postId, ReplyRequest request) {
-        contributor(); interactable(postId);
+        contributor(); var parentPost = interactable(postId);
         var format = format(request.bodyFormat());
         var r=new CommunityReply(); r.setPostId(postId); r.setBody(replyBody(request.body(), format)); r.setBodyFormat(format);
+        CommunityReply quotedReply = null;
         if (request.quotedReplyId() != null && !request.quotedReplyId().isBlank()) {
             var quoted = replies.findByIdAndDeletedFalse(request.quotedReplyId().trim()).orElseThrow(this::invalid);
             if (!Objects.equals(quoted.getPostId(), postId) || quoted.hiddenByModerator()) throw invalid();
             r.setQuotedReplyId(quoted.getId());
+            quotedReply = quoted;
         }
         r.setAuthorId(writer()); r.setAuthorName(AuthenticationUtil.getUserNameFromToken()); r.setAuthorRole(role());
+        r.setMediaFileIds(CommunityMedia.fileIds(r.getBody(), r.getBodyFormat()));
         r=replies.save(r);
-        increment(postId,1); return view(r);
+        increment(postId,1);
+        if (notifier != null) notifier.replyCreated(parentPost, r, quotedReply);
+        return view(r);
     }
     private void increment(String postId,int delta) {
         mongo.updateFirst(Query.query(Criteria.where("id").is(postId).and("deleted").is(false)),
@@ -349,7 +419,8 @@ public class CommunityService {
         String body = replyBody(request.body(), format);
         var now = LocalDateTime.now();
         mongo.updateFirst(Query.query(Criteria.where("id").is(id).and("deleted").is(false)),
-                new Update().set("body",body).set("body_format",format).set("updated_at",now), CommunityReply.class);
+                new Update().set("body",body).set("body_format",format).set("updated_at",now)
+                        .set("media_file_ids", CommunityMedia.fileIds(body, format)), CommunityReply.class);
         r.setBody(body); r.setBodyFormat(format); r.setUpdatedAt(now);
         return view(r);
     }
@@ -410,6 +481,7 @@ public class CommunityService {
         if (!Objects.equals(reply.getPostId(), postId) || reply.hiddenByModerator()) throw invalid();
         mongo.updateFirst(Query.query(Criteria.where("id").is(postId).and("deleted").is(false)),
                 new Update().set("accepted_reply_id", replyId), CommunityPost.class);
+        if (notifier != null) notifier.accepted(p, reply);
         return readPost(postId);
     }
     public PostView unacceptReply(String postId) {

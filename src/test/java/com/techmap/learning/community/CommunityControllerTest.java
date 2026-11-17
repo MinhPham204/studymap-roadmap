@@ -46,6 +46,15 @@ class CommunityControllerTest {
    mvc.perform(get(root+"/posts?topicId=missing")).andExpect(status().isNotFound());
   }
  }
+ @Test void searchQueryIsAcceptedOnBothPrefixesAndValidated() throws Exception {
+  when(mongo.find(any(org.springframework.data.mongodb.core.query.Query.class),eq(CommunityPost.class))).thenReturn(List.of());
+  for(String root:List.of("/api/v1/community","/learning/api/v1/community")) {
+   mvc.perform(get(root+"/posts?q=lap%20trinh")).andExpect(status().isOk()).andExpect(jsonPath("$.result.currentPage").value(1));
+   mvc.perform(get(root+"/posts?q=%20%20")).andExpect(status().isOk());
+   mvc.perform(get(root+"/posts?q=a")).andExpect(status().isBadRequest());
+   mvc.perform(get(root+"/posts?q="+"x".repeat(101))).andExpect(status().isBadRequest());
+  }
+ }
  @Test void studentTopicForbidden() throws Exception { mvc.perform(post("/api/v1/community/topics").contentType("application/json").content("{\"name\":\"Topic\"}")).andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value(ErrorCode.FORBIDDEN.getCode())); }
  @Test void missingPostMapped() throws Exception { mvc.perform(get("/api/v1/community/posts/missing")).andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value(ErrorCode.RESOURCE_NOT_FOUND.getCode())); }
  @Test void invalidBody() throws Exception { mvc.perform(post("/api/v1/community/topics").contentType("application/json").content("{\"name\":\"\"}")).andExpect(status().isBadRequest()); }

@@ -35,6 +35,10 @@ public class CommunityModerationService {
     private final CommunityReportRepository reports;
     private final MongoTemplate mongo;
     private final AdminAuditOutboxWriter audit;
+    /** Optional: absent in unit tests that build the service by hand. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private CommunityNotifier notifier;
+    void setNotifier(CommunityNotifier notifier) { this.notifier = notifier; }
 
     private AppException notFound() { return new AppException(ErrorCode.RESOURCE_NOT_FOUND); }
     private AppException invalid() { return new AppException(ErrorCode.METHOD_ARGUMENT_NOT_VALID); }
@@ -115,11 +119,13 @@ public class CommunityModerationService {
                     names.get(p.getTopicId()), p.getAuthorId(), p.getAuthorName(), p.getAuthorRole(), p.getPostType(),
                     revision.getTitle(), revision.getBody(), revision.getBodyFormat() == null ? CommunityBodyFormat.PLAIN : revision.getBodyFormat(),
                     revision.getSourceRoadmapId(), new CurrentContent(p.getTitle(), p.getBody(),
-                    p.getBodyFormat() == null ? CommunityBodyFormat.PLAIN : p.getBodyFormat(), p.getSourceRoadmapId()), null);
+                    p.getBodyFormat() == null ? CommunityBodyFormat.PLAIN : p.getBodyFormat(), p.getSourceRoadmapId(),
+                    VideoView.of(p.getVideo())), null, VideoView.of(revision.getVideo()));
         }
         return new SubmissionView(p.getId(), SubmissionKind.NEW, p.getSubmittedAt(), p.getTopicId(), names.get(p.getTopicId()),
                 p.getAuthorId(), p.getAuthorName(), p.getAuthorRole(), p.getPostType(), p.getTitle(), p.getBody(),
-                p.getBodyFormat() == null ? CommunityBodyFormat.PLAIN : p.getBodyFormat(), p.getSourceRoadmapId(), null, null);
+                p.getBodyFormat() == null ? CommunityBodyFormat.PLAIN : p.getBodyFormat(), p.getSourceRoadmapId(), null, null,
+                VideoView.of(p.getVideo()));
     }
 
     /** Approves the new post or the pending revision the admin looked at; 409 when the author sent a newer one. */
@@ -138,17 +144,26 @@ public class CommunityModerationService {
             if (result.getModifiedCount() == 0) throw new AppException(ErrorCode.COMMUNITY_SUBMISSION_STALE);
             audit("COMMUNITY_POST", postId, "COMMUNITY_POST_APPROVE", admin,
                     Map.of("status", "PENDING", "kind", "NEW"), Map.of("status", "APPROVED"));
+            if (notifier != null) notifier.reviewed(p, p.getTitle(), true, false, p.getSubmittedAt());
         } else if (revision != null && revision.getStatus() == CommunityModerationStatus.PENDING) {
             if (!Objects.equals(revision.getSubmittedAt(), submittedAt)) throw new AppException(ErrorCode.COMMUNITY_SUBMISSION_STALE);
-            var result = mongo.updateFirst(Query.query(byId.and("pendingRevision.submittedAt").is(revision.getSubmittedAt())
-                            .and("pendingRevision.status").is(CommunityModerationStatus.PENDING)),
-                    new Update().set("title", revision.getTitle()).set("body", revision.getBody())
+            boolean clipChanged = Boolean.TRUE.equals(revision.getVideoChanged());
+            var approvedClip = clipChanged ? revision.getVideo() : p.getVideo();
+            var apply = new Update().set("title", revision.getTitle()).set("body", revision.getBody())
                             .set("body_format", revision.getBodyFormat() == null ? CommunityBodyFormat.PLAIN : revision.getBodyFormat())
                             .set("source_roadmap_id", revision.getSourceRoadmapId()).set("updated_at", now)
-                            .set("reviewed_by", admin).set("reviewed_at", now).unset("pending_revision"), CommunityPost.class);
+                            .set("search_text", CommunitySearchText.of(revision.getTitle(), revision.getBody(), revision.getBodyFormat()))
+                            .set("media_file_ids", revision.getMediaFileIds() != null ? revision.getMediaFileIds()
+                                    : CommunityMedia.fileIds(revision.getBody(), revision.getBodyFormat(),
+                                            approvedClip == null ? null : approvedClip.getFileId()))
+                            .set("reviewed_by", admin).set("reviewed_at", now).unset("pending_revision");
+            if (clipChanged) { if (revision.getVideo() == null) apply.unset("video"); else apply.set("video", revision.getVideo()); }
+            var result = mongo.updateFirst(Query.query(byId.and("pendingRevision.submittedAt").is(revision.getSubmittedAt())
+                            .and("pendingRevision.status").is(CommunityModerationStatus.PENDING)), apply, CommunityPost.class);
             if (result.getModifiedCount() == 0) throw new AppException(ErrorCode.COMMUNITY_SUBMISSION_STALE);
             audit("COMMUNITY_POST", postId, "COMMUNITY_POST_APPROVE", admin,
                     Map.of("status", "APPROVED", "kind", "REVISION"), Map.of("status", "APPROVED", "revision", "APPLIED"));
+            if (notifier != null) notifier.reviewed(p, revision.getTitle(), true, true, revision.getSubmittedAt());
         } else {
             throw new AppException(ErrorCode.COMMUNITY_SUBMISSION_STALE);
         }
@@ -171,6 +186,7 @@ public class CommunityModerationService {
             if (result.getModifiedCount() == 0) throw new AppException(ErrorCode.COMMUNITY_SUBMISSION_STALE);
             audit("COMMUNITY_POST", postId, "COMMUNITY_POST_REJECT", admin,
                     Map.of("status", "PENDING", "kind", "NEW"), Map.of("status", "REJECTED", "reason", why));
+            if (notifier != null) notifier.reviewed(p, p.getTitle(), false, false, p.getSubmittedAt());
         } else if (revision != null && revision.getStatus() == CommunityModerationStatus.PENDING) {
             if (!Objects.equals(revision.getSubmittedAt(), submittedAt)) throw new AppException(ErrorCode.COMMUNITY_SUBMISSION_STALE);
             var result = mongo.updateFirst(Query.query(byId.and("pendingRevision.submittedAt").is(revision.getSubmittedAt())
@@ -181,9 +197,39 @@ public class CommunityModerationService {
             if (result.getModifiedCount() == 0) throw new AppException(ErrorCode.COMMUNITY_SUBMISSION_STALE);
             audit("COMMUNITY_POST", postId, "COMMUNITY_POST_REJECT", admin,
                     Map.of("status", "APPROVED", "kind", "REVISION"), Map.of("status", "APPROVED", "revision", "REJECTED", "reason", why));
+            if (notifier != null) notifier.reviewed(p, revision.getTitle(), false, true, revision.getSubmittedAt());
         } else {
             throw new AppException(ErrorCode.COMMUNITY_SUBMISSION_STALE);
         }
+    }
+
+    // ---- search index (admin) ----
+    private static final int REINDEX_BATCH = 200;
+
+    /**
+     * Computes {@code search_text} for posts that predate search. Only posts still missing the field are touched and
+     * every write is conditional on it still being missing, so concurrent edits and repeated runs are safe.
+     */
+    public SearchReindexResult reindexSearch() {
+        String admin = actor();
+        long updated = 0;
+        while (true) {
+            var batch = mongo.find(Query.query(Criteria.where("searchText").exists(false).and("deleted").is(false))
+                    .limit(REINDEX_BATCH), CommunityPost.class);
+            if (batch.isEmpty()) break;
+            long changed = 0;
+            for (var post : batch) {
+                var result = mongo.updateFirst(Query.query(Criteria.where("id").is(post.getId()).and("searchText").exists(false)),
+                        new Update().set("search_text", CommunitySearchText.of(post.getTitle(), post.getBody(), post.getBodyFormat())),
+                        CommunityPost.class);
+                changed += result.getModifiedCount();
+            }
+            updated += changed;
+            if (changed == 0) break;
+        }
+        audit("COMMUNITY_SEARCH", "community-post-index", "COMMUNITY_SEARCH_REINDEX", admin,
+                Map.of(), Map.of("updated", updated));
+        return new SearchReindexResult(updated);
     }
 
     // ---- report queue (admin) ----

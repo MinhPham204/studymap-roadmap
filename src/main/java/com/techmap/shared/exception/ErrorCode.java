@@ -65,7 +65,8 @@ public enum ErrorCode {
     RESOURCE_STUDY_KIND_INVALID(1053, "This resource does not support the requested study action.", HttpStatus.BAD_REQUEST),
     COMMUNITY_REPORT_DUPLICATE(1054, "You already reported this content", HttpStatus.CONFLICT),
     TOO_MANY_REQUESTS(1055, "Too many requests. Please try again later.", HttpStatus.TOO_MANY_REQUESTS),
-    COMMUNITY_SUBMISSION_STALE(1056, "The author changed this submission. Reload and review it again.", HttpStatus.CONFLICT);
+    COMMUNITY_SUBMISSION_STALE(1056, "The author changed this submission. Reload and review it again.", HttpStatus.CONFLICT),
+    COMMUNITY_VIDEO_INVALID(1057, "The video clip is not valid", HttpStatus.BAD_REQUEST);
 
     ErrorCode(int code, String message, HttpStatusCode statusCode) {
         this.code = code;

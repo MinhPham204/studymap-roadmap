@@ -24,9 +24,9 @@ public class CommunityController {
     @GetMapping("/posts")
     public ApiResponse<?> feed(@RequestParam(required=false) String topicId,
             @RequestParam(required=false) CommunityPostType type,
-            @RequestParam(defaultValue="recent") String sort,
+            @RequestParam(defaultValue="recent") String sort, @RequestParam(required=false) String q,
             @RequestParam(defaultValue="1") int page, @RequestParam(defaultValue="20") int size) {
-        return ok(service.feed(topicId,type,sort,page,size));
+        return ok(service.feed(topicId,type,sort,q,page,size));
     }
     @GetMapping("/topics")
     public ApiResponse<?> topics() { return ok(service.listTopics()); }
@@ -76,7 +76,12 @@ public class CommunityController {
     @PostMapping("/replies/{replyId}/report") @PreAuthorize("isAuthenticated()")
     public ApiResponse<?> reportReply(@PathVariable String replyId,@Valid @RequestBody ReportRequest request) { moderation.report(CommunityTargetType.REPLY,replyId,request); return ok(null); }
     @ExceptionHandler(AppException.class)
-    public ResponseEntity<ApiResponse<Void>> failure(AppException exception) { return error(exception.getErrorCode()); }
+    public ResponseEntity<ApiResponse<Void>> failure(AppException exception) {
+        // A short reason (for example TOO_LONG for a clip) is part of the message so the client can say what is wrong.
+        var code = exception.getErrorCode();
+        return ResponseEntity.status(code.getStatusCode()).body(ApiResponse.<Void>builder().code(code.getCode())
+                .message(exception.getDetail() == null ? code.getMessage() : code.getMessage() + ": " + exception.getDetail()).build());
+    }
     @ExceptionHandler(AccessDeniedException.class)
     public ResponseEntity<ApiResponse<Void>> forbidden(AccessDeniedException exception) { return error(ErrorCode.FORBIDDEN); }
     @ExceptionHandler({MethodArgumentNotValidException.class,HttpMessageNotReadableException.class,MethodArgumentTypeMismatchException.class})

@@ -17,6 +17,13 @@ public class CommunityPendingRevision {
     private CommunityBodyFormat bodyFormat;
     @Field("source_roadmap_id")
     private String sourceRoadmapId;
+    /** Full proposed clip state (null = no clip); only applied on approval when {@code videoChanged}. */
+    @Field("video")
+    private CommunityVideo video;
+    @Field("video_changed")
+    private Boolean videoChanged;
+    @Field("media_file_ids")
+    private java.util.List<String> mediaFileIds;
     @Field("submitted_at")
     private LocalDateTime submittedAt;
     @Field("status")

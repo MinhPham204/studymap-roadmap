@@ -61,7 +61,7 @@ class CommunityHtmlSanitizerTest {
     }
     @ParameterizedTest @ValueSource(strings={
         "<script>alert(1)</script>x","<img src=x onerror=alert(1)>x","<a href=\"javascript:alert(1)\">x</a>",
-        "<img src=\"/storage/file/6aef5fbe02b495ed44bf8249/access\">x","<iframe src=\"https://a.test\"></iframe>x",
+        "<iframe src=\"https://a.test\"></iframe>x",
         "<p style=\"color:red\" onclick=\"x()\">x</p>"})
     void replyPolicyDropsScriptsHandlersImagesAndUnsafeLinks(String raw) {
         String clean=sanitizer.sanitizeReply(raw);
@@ -83,9 +83,30 @@ class CommunityHtmlSanitizerTest {
         assertThrows(AppException.class,()->sanitizer.sanitizeReply(null));
         assertThrows(AppException.class,()->sanitizer.sanitizeReply("x".repeat(50001)));
     }
-    @Test void postPolicyStillAllowsStorageImagesWhileRepliesDoNot() {
-        String raw="<p>x</p><img src=\"/storage/file/6aef5fbe02b495ed44bf8249/access\">";
+    @Test void repliesKeepUploadedImagesLikePosts() {
+        String raw="<p>See</p><img src=\""+IMAGE+"\" alt=\"error\" onerror=\"bad()\" style=\"x\">";
+        var image=Jsoup.parseBodyFragment(sanitizer.sanitizeReply(raw)).selectFirst("img");
+        assertEquals(IMAGE,image.attr("src"));
+        assertEquals("error",image.attr("alt"));
+        assertFalse(image.hasAttr("onerror"));assertFalse(image.hasAttr("style"));
         assertTrue(sanitizer.sanitize(raw).contains("<img"));
-        assertFalse(sanitizer.sanitizeReply(raw).contains("<img"));
+    }
+    @ParameterizedTest @ValueSource(strings={
+        "https://evil.example/x.png","http://localhost/storage/file/6aef5fbe02b495ed44bf8249/access","data:image/png;base64,AAAA",
+        "javascript:alert(1)","/storage/file/123/access","/storage/file/6aef5fbe02b495ed44bf8249/download",
+        "/storage/file/6aef5fbe02b495ed44bf8249/access?x=1","//evil.example/storage/file/6aef5fbe02b495ed44bf8249/access"})
+    void repliesDropEveryOtherImageSource(String src) {
+        var doc=Jsoup.parseBodyFragment(sanitizer.sanitizeReply("<p>x</p><img src='"+src+"'>"));
+        assertTrue(doc.select("img").isEmpty(),src);
+    }
+    @Test void repliesAllowThreeImagesButNotFour() {
+        String image="<img src='"+IMAGE+"'>";
+        assertEquals(3,Jsoup.parseBodyFragment(sanitizer.sanitizeReply("x"+image.repeat(3))).select("img").size());
+        assertThrows(AppException.class,()->sanitizer.sanitizeReply("x"+image.repeat(4)));
+        assertEquals(5,Jsoup.parseBodyFragment(sanitizer.sanitize("x"+image.repeat(5))).select("img").size());
+    }
+    @Test void aReplyStillNeedsSomeTextAlongsideItsImage() {
+        assertThrows(AppException.class,()->sanitizer.sanitizeReply("<img src='"+IMAGE+"'>"));
+        assertDoesNotThrow(()->sanitizer.sanitizeReply("<p>Screenshot</p><img src='"+IMAGE+"'>"));
     }
 }

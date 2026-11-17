@@ -140,7 +140,7 @@ class CommunityServiceTest {
         post.setReplyCount(2); service.editPost("post",new EditPostRequest("Changed","Body",null));
         var update=org.mockito.ArgumentCaptor.forClass(Update.class); verify(mongo).updateFirst(any(Query.class),update.capture(),eq(CommunityPost.class));
         var fields=(org.bson.Document)update.getValue().getUpdateObject().get("$set");
-        assertEquals(Set.of("title","body","body_format","source_roadmap_id","updated_at","moderation_status","submitted_at"),fields.keySet());
+        assertEquals(Set.of("title","body","body_format","source_roadmap_id","updated_at","search_text","media_file_ids","moderation_status","submitted_at"),fields.keySet());
         assertFalse(update.getValue().getUpdateObject().toString().contains("reply_count"));verify(posts,never()).save(any());assertEquals(2,service.readPost("post").replyCount());
     }
     @Test void deleteUsesPartialUpdateWithoutReplyCount() {
