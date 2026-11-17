@@ -87,7 +87,8 @@ public class GlobalExceptionHandler {
   ResponseEntity<ApiResponse<Void>> handlingAppException(AppException exception) {
     ErrorCode errorCode = exception.getErrorCode();
     ApiResponse<Void> apiResponse = ApiResponse.<Void>builder().code(errorCode.getCode())
-        .message(errorCode.getMessage())
+        .message(exception.getDetail() == null ? errorCode.getMessage()
+            : errorCode.getMessage() + ": " + exception.getDetail())
         .build();
     return ResponseEntity.status(errorCode.getStatusCode()).body(apiResponse);
   }

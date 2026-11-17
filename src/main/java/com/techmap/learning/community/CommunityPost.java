@@ -53,6 +53,15 @@ public class CommunityPost extends BaseModel {
     private LocalDateTime hiddenAt;
     @Field("hidden_by")
     private String hiddenBy;
+    /** Normalised title + body text for search; absent on posts created before search existed. */
+    @Field("search_text")
+    private String searchText;
+    /** Optional clip (at most one); changed through a pending revision once the post is approved. */
+    @Field("video")
+    private CommunityVideo video;
+    /** Storage file ids referenced by the body (images) and, for posts, the clip; absent on older documents. */
+    @Field("media_file_ids")
+    private java.util.List<String> mediaFileIds;
 
     /** Documents created before the review flow have no status and count as approved. */
     public boolean approved() { return moderationStatus == null || moderationStatus == CommunityModerationStatus.APPROVED; }

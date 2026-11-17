@@ -24,11 +24,16 @@ service RoadmapLookupService {
   rpc CanAccessQuizAttemptFile(CanAccessQuizAttemptFileRequest) returns (CanAccessRoadmapFileResponse);
   // Fail-closed reference lookup used before Storage deletes a learning illustration.
   rpc IsLearningFileReferenced(FileReferenceRequest) returns (FileReferenceResponse);
+  // Community posts or replies reference the file and the caller may see that content.
+  // user_id is empty for guests. allowed=false with verified=false means "could not check": callers must deny.
+  rpc CanAccessCommunityFile(CanAccessCommunityFileRequest) returns (CanAccessRoadmapFileResponse);
 }
 
 message CanAccessRoadmapFileRequest { string roadmap_id = 1; string file_id = 2; string user_id = 3; }
 message CanAccessRoadmapFileResponse { bool allowed = 1; string scope = 2; bool verified = 3; }
 message CanAccessQuizAttemptFileRequest { string attempt_id = 1; string file_id = 2; string user_id = 3; }
+// moderator=true is set by storage only for an authenticated ADMIN: moderators open pending Community media to review it.
+message CanAccessCommunityFileRequest { string file_id = 1; string user_id = 2; bool moderator = 3; }
 message FileReferenceRequest { string file_id = 1; }
 message FileReferenceResponse { bool referenced = 1; bool verified = 2; }
 

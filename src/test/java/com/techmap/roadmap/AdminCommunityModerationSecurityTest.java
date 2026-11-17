@@ -104,4 +104,16 @@ class AdminCommunityModerationSecurityTest {
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value(ErrorCode.COMMUNITY_SUBMISSION_STALE.getCode()));
     }
+
+    @Test void searchReindexIsAdminOnly() throws Exception {
+        mvc.perform(post(ROOT + "/search/reindex")).andExpect(status().isUnauthorized());
+        for (String role : List.of("TEACHER", "STUDENT")) {
+            mvc.perform(post(ROOT + "/search/reindex").with(as(role))).andExpect(status().isForbidden());
+        }
+        verify(service, never()).reindexSearch();
+        Mockito.when(service.reindexSearch()).thenReturn(new com.techmap.learning.community.CommunityDtos.SearchReindexResult(26));
+        mvc.perform(post(ROOT + "/search/reindex").with(as("ADMIN")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.result.updated").value(26));
+        verify(service).reindexSearch();
+    }
 }

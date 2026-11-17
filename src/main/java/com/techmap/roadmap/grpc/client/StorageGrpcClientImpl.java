@@ -43,6 +43,20 @@ public class StorageGrpcClientImpl implements IStorageGrpcClient {
     }
   }
 
+  @Override
+  public FileInfo getFileInfo(String fileId) {
+    if (storageStub == null || fileId == null || fileId.isBlank()) return null;
+    try {
+      var response = storageStub.withDeadlineAfter(deadlineMs, TimeUnit.MILLISECONDS)
+          .getFileInfo(GetFileInfoRequest.newBuilder().setFileId(fileId).build());
+      return new FileInfo(response.getFound(), response.getOwnerId(), response.getContentType(), response.getSize(),
+          response.getVideoDurationMillis());
+    } catch (Exception failure) {
+      log.warn("File info lookup failed for fileId {}: {}", fileId, failure.getMessage());
+      return null;
+    }
+  }
+
   public StorageGrpcClientImpl(@Value("${grpc.client.storage-service.deadline:5000}") long deadlineMs) {
     this.deadlineMs = deadlineMs;
   }

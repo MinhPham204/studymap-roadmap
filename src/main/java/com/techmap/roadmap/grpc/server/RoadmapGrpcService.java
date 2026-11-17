@@ -44,6 +44,13 @@ public class RoadmapGrpcService extends RoadmapLookupServiceGrpc.RoadmapLookupSe
   private final MongoTemplate mongo;
   private final ClassRoadmapAllocationService allocations;
   private final ObjectMapper objectMapper;
+  private com.techmap.learning.community.CommunityFileAccess communityFiles;
+
+  /** Optional so the service can be built without Community in unit tests; a missing bean fails closed. */
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  public void setCommunityFiles(com.techmap.learning.community.CommunityFileAccess communityFiles) {
+    this.communityFiles = communityFiles;
+  }
 
   /**
    * Get roadmap name by ID (single lookup).
@@ -341,6 +348,22 @@ public class RoadmapGrpcService extends RoadmapLookupServiceGrpc.RoadmapLookupSe
       responseObserver.onNext(FileReferenceResponse.newBuilder().setReferenced(true).setVerified(false).build());
       responseObserver.onCompleted();
     }
+  }
+
+  @Override
+  public void canAccessCommunityFile(CanAccessCommunityFileRequest request,
+      StreamObserver<CanAccessRoadmapFileResponse> responseObserver) {
+    try {
+      if (communityFiles == null) throw new IllegalStateException("Community file access is not available");
+      boolean allowed = communityFiles.canAccess(request.getFileId(), request.getUserId(), request.getModerator());
+      responseObserver.onNext(CanAccessRoadmapFileResponse.newBuilder()
+          .setAllowed(allowed).setScope(allowed ? "COMMUNITY" : "").setVerified(true).build());
+    } catch (Exception failure) {
+      // Storage must deny when this check could not be completed.
+      log.warn("Community file access check failed closed: {}", failure.getMessage());
+      responseObserver.onNext(CanAccessRoadmapFileResponse.newBuilder().setAllowed(false).setVerified(false).build());
+    }
+    responseObserver.onCompleted();
   }
 
   private boolean referencesQuizAttemptFile(QuizAttempt attempt, String fileId) {

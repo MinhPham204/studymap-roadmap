@@ -59,6 +59,14 @@ public class MongoIndexInitializer implements ApplicationRunner {
         ensure(com.techmap.learning.community.CommunityPost.class, "idx_community_topic_replies",
                 new Document("topic_id", 1).append("deleted", 1).append("reply_count", -1).append("created_at", -1).append("_id", -1));
 
+        // Community media references (file access check by storage)
+        ensure(com.techmap.learning.community.CommunityPost.class, "idx_community_post_media",
+                new Document("media_file_ids", 1));
+        ensure(com.techmap.learning.community.CommunityPost.class, "idx_community_post_pending_media",
+                new Document("pending_revision.media_file_ids", 1));
+        ensure(com.techmap.learning.community.CommunityReply.class, "idx_community_reply_media",
+                new Document("media_file_ids", 1));
+
         // Community interactions and moderation
         ensure(com.techmap.learning.community.CommunityReply.class, "idx_community_reply_liked",
                 new Document("post_id", 1).append("deleted", 1).append("like_count", -1).append("created_at", 1));

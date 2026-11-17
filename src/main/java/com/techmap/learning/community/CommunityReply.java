@@ -33,6 +33,9 @@ public class CommunityReply extends BaseModel {
     private LocalDateTime hiddenAt;
     @Field("hidden_by")
     private String hiddenBy;
+    /** Storage file ids referenced by the body (images) and, for posts, the clip; absent on older documents. */
+    @Field("media_file_ids")
+    private java.util.List<String> mediaFileIds;
 
     public boolean hiddenByModerator() { return Boolean.TRUE.equals(hidden); }
 }
