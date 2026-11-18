@@ -59,6 +59,7 @@ class RoadmapServiceTest {
     @Mock StorageRestClient storageRestClient;
     @Mock PaymentRestClient paymentRestClient;
     @Mock MongoTemplate mongoTemplate;
+    @Mock com.techmap.classes.ClassRoadmapAllocationService classRoadmapAllocationService;
 
     @InjectMocks
     RoadmapService roadmapService;

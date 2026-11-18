@@ -15,6 +15,9 @@ public class AssignmentResponse {
     String id;
     String roadmapId;
     String allocationId;
+    String logicalActivityId;
+    java.time.Instant effectiveStartAt;
+    java.time.Instant effectiveDeadlineAt;
     String roadmapVersionId;
     String teacherId;
     String title;

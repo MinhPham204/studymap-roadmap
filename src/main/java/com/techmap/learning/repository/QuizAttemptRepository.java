@@ -13,19 +13,19 @@ import java.util.Optional;
 @Repository
 public interface QuizAttemptRepository extends MongoRepository<QuizAttempt, String> {
 
-    @Query(value = "{ 'quiz_id': ?0, 'student_id': ?1, 'deleted': false }", sort = "{ 'attempt_number': -1 }")
+    @Query(value = "{ 'quiz_id': ?0, 'student_id': ?1, 'deleted': false, 'allocation_id': null }", sort = "{ 'attempt_number': -1 }")
     List<QuizAttempt> findByQuizIdAndStudentId(String quizId, String studentId);
 
-    @Query(value = "{ 'student_id': ?0, 'deleted': false }", sort = "{ 'started_at': -1 }")
+    @Query(value = "{ 'student_id': ?0, 'deleted': false, 'allocation_id': null }", sort = "{ 'started_at': -1 }")
     Page<QuizAttempt> findByStudentId(String studentId, Pageable pageable);
 
-    @Query(value = "{ 'quiz_id': ?0, 'student_id': ?1, 'deleted': false }", sort = "{ 'attempt_number': -1 }")
+    @Query(value = "{ 'quiz_id': ?0, 'student_id': ?1, 'deleted': false, 'allocation_id': null }", sort = "{ 'attempt_number': -1 }")
     Optional<QuizAttempt> findLatestAttempt(String quizId, String studentId);
 
-    @Query(value = "{ 'quiz_id': ?0, 'student_id': ?1, 'submitted_at': null, 'deleted': false }")
+    @Query(value = "{ 'quiz_id': ?0, 'student_id': ?1, 'submitted_at': null, 'deleted': false, 'allocation_id': null }")
     Optional<QuizAttempt> findInProgressAttempt(String quizId, String studentId);
 
-    @Query(value = "{ 'quiz_id': ?0, 'deleted': false }", sort = "{ 'submitted_at': -1 }")
+    @Query(value = "{ 'quiz_id': ?0, 'deleted': false, 'allocation_id': null }", sort = "{ 'submitted_at': -1 }")
     Page<QuizAttempt> findByQuizId(String quizId, Pageable pageable);
 
     Optional<QuizAttempt> findByIdAndDeletedFalse(String id);
@@ -34,24 +34,28 @@ public interface QuizAttemptRepository extends MongoRepository<QuizAttempt, Stri
         return findByIdAndDeletedFalse(id);
     }
 
+    @Query(value = "{'quiz_id':?0,'student_id':?1,'deleted':false,'allocation_id':null}", count = true)
     int countByQuizIdAndStudentIdAndDeletedFalse(String quizId, String studentId);
 
+    @Query(value = "{'quiz_id':?0,'deleted':false,'allocation_id':null}", count = true)
     int countByQuizIdAndDeletedFalse(String quizId);
 
+    @Query(value = "{'quiz_id':?0,'is_passed':true,'deleted':false,'allocation_id':null}", count = true)
     int countByQuizIdAndIsPassedTrueAndDeletedFalse(String quizId);
 
-    @Query(value = "{ 'quiz_id': ?0, 'student_id': ?1, 'submitted_at': { $ne: null }, 'deleted': false }", count = true)
+    @Query(value = "{ 'quiz_id': ?0, 'student_id': ?1, 'submitted_at': { $ne: null }, 'deleted': false, 'allocation_id': null }", count = true)
     int countSubmittedAttempts(String quizId, String studentId);
 
+    @Query(value = "{'quiz_id':?0,'student_id':?1,'is_passed':true,'deleted':false,'allocation_id':null}", exists = true)
     boolean existsByQuizIdAndStudentIdAndIsPassedTrueAndDeletedFalse(String quizId, String studentId);
 
-    @Query(value = "{ 'quiz_id': { $in: ?0 }, 'student_id': ?1, 'submitted_at': null, 'deleted': false }", fields = "{ 'quiz_id': 1 }")
+    @Query(value = "{ 'quiz_id': { $in: ?0 }, 'student_id': ?1, 'submitted_at': null, 'deleted': false, 'allocation_id': null }", fields = "{ 'quiz_id': 1 }")
     List<QuizAttempt> findInProgressAttemptsForQuizIds(List<String> quizIds, String studentId);
 
-    @Query(value = "{ 'quiz_id': { $in: ?0 }, 'student_id': ?1, 'submitted_at': { $ne: null }, 'deleted': false }", fields = "{ 'quiz_id': 1 }")
+    @Query(value = "{ 'quiz_id': { $in: ?0 }, 'student_id': ?1, 'submitted_at': { $ne: null }, 'deleted': false, 'allocation_id': null }", fields = "{ 'quiz_id': 1 }")
     List<QuizAttempt> findSubmittedAttemptsForQuizIds(List<String> quizIds, String studentId);
 
-    @Query(value = "{ 'quiz_id': { $in: ?0 }, 'student_id': ?1, 'submitted_at': { $ne: null }, 'deleted': false }", fields = "{ 'quiz_id': 1, 'score': 1, 'is_passed': 1 }")
+    @Query(value = "{ 'quiz_id': { $in: ?0 }, 'student_id': ?1, 'submitted_at': { $ne: null }, 'deleted': false, 'allocation_id': null }", fields = "{ 'quiz_id': 1, 'score': 1, 'is_passed': 1 }")
     List<QuizAttempt> findSubmittedAttemptsWithScoreForQuizIds(List<String> quizIds, String studentId);
 
     default int countByQuizIdAndStudentId(String quizId, String studentId) {

@@ -133,7 +133,7 @@ public class RoadmapCatalogEnricher {
         return done;
     }
 
-    static RoadmapProgressResponse toProgress(List<Node> nodes, Collection<String> doneNodeIds) {
+    public static RoadmapProgressResponse toProgress(List<Node> nodes, Collection<String> doneNodeIds) {
         List<Node> source = nodes == null ? List.of() : nodes;
         Set<String> nodeIds = new HashSet<>();
         for (Node node : source) {
@@ -160,7 +160,7 @@ public class RoadmapCatalogEnricher {
     }
 
     /** Builds the reduced graph. Node content, resources and any other field are deliberately not copied. */
-    static RoadmapPreviewResponse toPreview(List<Node> nodes, List<Edge> edges) {
+    public static RoadmapPreviewResponse toPreview(List<Node> nodes, List<Edge> edges) {
         List<RoadmapPreviewResponse.PreviewNode> previewNodes = new ArrayList<>();
         if (nodes != null) {
             for (Node node : nodes) {

@@ -103,10 +103,12 @@ class QuizAttemptServiceImplTest {
     Quiz quiz = Quiz.builder().roadmapId("roadmap").visible(true).title("Quiz").questions(List.of()).build();
     quiz.setId("quiz-gated");
     when(quizRepository.findByIdAndNotDeleted("quiz-gated")).thenReturn(Optional.of(quiz));
-    when(allocations.requireLearnerAllocationForRoadmap("allocation", "roadmap", "student"))
-        .thenReturn(ClassRoadmapAllocation.builder().id("allocation").classId("class")
-            .roadmapId("roadmap").build());
-    when(videoGate.requirements("roadmap", "quiz-gated", "allocation")).thenReturn(List.of(
+    var allocation = ClassRoadmapAllocation.builder().id("allocation").classId("class")
+        .roadmapId("roadmap").build();
+    when(allocations.requireLearnerActivity("allocation", null, RoadmapActivityAttachment.AssetType.QUIZ, "quiz-gated", "student"))
+        .thenReturn(new ClassRoadmapAllocationService.ActivityAccess(allocation, "activity", null, "node"));
+    when(allocations.requireLearnerAllocation("allocation", "student")).thenReturn(allocation);
+    when(videoGate.requirements("roadmap", "quiz-gated", "allocation", "activity")).thenReturn(List.of(
         new VideoQuizGateService.RequiredVideo("node", "video", "Lesson", 9000)));
     when(resourceStudy.get("roadmap", "node", "video", "allocation", "student")).thenReturn(
         new ResourceStudyService.Evidence("revision", null, null, null, null, null, 0,
@@ -124,7 +126,7 @@ class QuizAttemptServiceImplTest {
     Quiz quiz = Quiz.builder().roadmapId("roadmap").visible(true).title("Quiz").questions(List.of()).build();
     quiz.setId("quiz-gated");
     when(quizRepository.findByIdAndNotDeleted("quiz-gated")).thenReturn(Optional.of(quiz));
-    when(allocations.requireLearnerAllocationForRoadmap("allocation", "roadmap", "student"))
+    when(allocations.requireLearnerActivity("allocation", null, RoadmapActivityAttachment.AssetType.QUIZ, "quiz-gated", "student"))
         .thenThrow(new com.techmap.shared.exception.AppException(
             com.techmap.shared.exception.ErrorCode.CANNOT_ACCESS_RESOURCE));
 
@@ -297,9 +299,10 @@ class QuizAttemptServiceImplTest {
         .logicalActivityId("activity-class-1").allocationId("allocation-1").assetId("quiz-class")
         .assetType(RoadmapActivityAttachment.AssetType.QUIZ).active(true).build();
     when(quizRepository.findByIdAndNotDeleted("quiz-class")).thenReturn(Optional.of(quiz));
-    when(allocations.requireLearnerAllocationForRoadmap("allocation-1", "roadmap-1", "student-1")).thenReturn(allocation);
+    when(allocations.requireLearnerActivity(eq("allocation-1"), org.mockito.ArgumentMatchers.nullable(String.class), eq(RoadmapActivityAttachment.AssetType.QUIZ), eq("quiz-class"), eq("student-1")))
+        .thenReturn(new ClassRoadmapAllocationService.ActivityAccess(allocation, "activity-class-1", "placement-1", null));
+    when(allocations.requireLearnerAllocation("allocation-1", "student-1")).thenReturn(allocation);
     when(mongoTemplate.findOne(any(Query.class), org.mockito.ArgumentMatchers.eq(QuizAttempt.class))).thenReturn(null);
-    when(mongoTemplate.findOne(any(Query.class), org.mockito.ArgumentMatchers.eq(ClassActivityPlacement.class))).thenReturn(placement);
     when(mongoTemplate.count(any(Query.class), org.mockito.ArgumentMatchers.eq(QuizAttempt.class))).thenReturn(0L);
     when(quizAttemptMapper.toJson(quiz)).thenReturn("{\"title\":\"Class quiz\"}");
     when(quizAttemptRepository.save(any(QuizAttempt.class))).thenAnswer(invocation -> invocation.getArgument(0));
@@ -328,9 +331,10 @@ class QuizAttemptServiceImplTest {
         .assetType(RoadmapActivityAttachment.AssetType.QUIZ).active(true).build();
     LearningRedoRequirement requirement = LearningRedoRequirement.builder().id("redo-1").build();
     when(quizRepository.findByIdAndNotDeleted("quiz-redo")).thenReturn(Optional.of(quiz));
-    when(allocations.requireLearnerAllocationForRoadmap("allocation-1", "roadmap-1", "student-1")).thenReturn(allocation);
+    when(allocations.requireLearnerActivity(eq("allocation-1"), org.mockito.ArgumentMatchers.nullable(String.class), eq(RoadmapActivityAttachment.AssetType.QUIZ), eq("quiz-redo"), eq("student-1")))
+        .thenReturn(new ClassRoadmapAllocationService.ActivityAccess(allocation, "activity-1", "placement-1", null));
+    when(allocations.requireLearnerAllocation("allocation-1", "student-1")).thenReturn(allocation);
     when(mongoTemplate.findOne(any(Query.class), eq(QuizAttempt.class))).thenReturn(null);
-    when(mongoTemplate.findOne(any(Query.class), eq(ClassActivityPlacement.class))).thenReturn(placement);
     when(mongoTemplate.count(any(Query.class), eq(QuizAttempt.class))).thenReturn(1L);
     when(redoRequirements.pending("allocation-1", "activity-1", "quiz-redo", "student-1")).thenReturn(requirement);
     when(quizAttemptMapper.toJson(quiz)).thenReturn("{\"title\":\"Changed quiz\"}");
@@ -355,13 +359,14 @@ class QuizAttemptServiceImplTest {
     allocation.setRoadmapId("roadmap-1");
     allocation.setRoadmapVersionId("version-4");
     when(quizRepository.findByIdAndNotDeleted("quiz-1")).thenReturn(Optional.of(quiz));
-    when(allocations.requireLearnerAllocationForRoadmap("allocation-1", "roadmap-1", "student-1"))
-        .thenReturn(allocation);
+    when(allocations.requireLearnerActivity("allocation-1", null, RoadmapActivityAttachment.AssetType.QUIZ, "quiz-1", "student-1"))
+        .thenReturn(new ClassRoadmapAllocationService.ActivityAccess(allocation, "activity-1", null, null));
     when(mongoTemplate.count(any(Query.class), eq(QuizAttempt.class))).thenReturn(2L);
 
     assertThat(quizAttemptService.getAttemptCount("quiz-1", "student-1", "allocation-1")).isEqualTo(2);
     verify(mongoTemplate).count(argThat(query -> query.getQueryObject().getString("allocation_id").equals("allocation-1")
-            && query.getQueryObject().getString("roadmap_version_id").equals("version-4")),
+            && query.getQueryObject().getString("roadmap_version_id").equals("version-4")
+            && query.getQueryObject().getString("logical_activity_id").equals("activity-1")),
         eq(QuizAttempt.class));
   }
 

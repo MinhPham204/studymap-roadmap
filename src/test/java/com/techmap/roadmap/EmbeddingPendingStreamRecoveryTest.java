@@ -34,7 +34,7 @@ class EmbeddingPendingStreamRecoveryTest {
         when(commands.xClaim(any(byte[].class), eq("group"), eq("new"), eq(Duration.ofSeconds(1)), eq(id))).thenReturn(List.of(record));
         when(record.getId()).thenReturn(id);
         when(record.getValue()).thenReturn(Map.of("roadmapId".getBytes(StandardCharsets.UTF_8), "r".getBytes(StandardCharsets.UTF_8)));
-        doThrow(new IllegalStateException("temporary")).doNothing().when(processor).processEvent(anyMap());
+        doThrow(new IllegalStateException("temporary")).doReturn(null).when(processor).processEvent(anyMap());
         var recovery = new EmbeddingPendingStreamRecovery(factory, processor, "stream", "group", "new", 1000);
         recovery.recover();
         verify(commands, never()).xAck(any(byte[].class), anyString(), any(RecordId.class));

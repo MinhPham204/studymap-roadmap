@@ -14,9 +14,12 @@ public interface AssignmentSubmissionRepository extends BaseRepository<Assignmen
 
   List<AssignmentSubmission> findByAssignmentIdAndStudentIdOrderBySubmissionRoundDescSubmittedAtDesc(String assignmentId, String studentId);
 
+  @org.springframework.data.mongodb.repository.Query("{'assignment_id':?0,'student_id':?1,'allocation_id':null,'is_deleted':false}")
   Optional<AssignmentSubmission> findByAssignmentIdAndStudentIdAndIsDeletedFalse(String assignmentId, String studentId);
 
+  @org.springframework.data.mongodb.repository.Query("{'assignment_id':?0,'allocation_id':null,'is_deleted':false}")
   Page<AssignmentSubmission> findByAssignmentIdAndIsDeletedFalse(String assignmentId, Pageable pageable);
 
+  @org.springframework.data.mongodb.repository.Query("{'student_id':?0,'assignment_id':{$in:?1},'allocation_id':null,'is_deleted':false}")
   List<AssignmentSubmission> findByStudentIdAndAssignmentIdInAndIsDeletedFalse(String studentId, List<String> assignmentIds);
 }

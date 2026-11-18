@@ -108,9 +108,10 @@ public class TeacherAssignmentController {
   public ApiResponse<PageResponse<AssignmentSubmissionResponse>> getSubmissions(
       @PathVariable String id,
       @RequestParam(value = "page", defaultValue = "1") int page,
-      @RequestParam(value = "size", defaultValue = "10") int size) {
+      @RequestParam(value = "size", defaultValue = "10") int size,
+      @RequestParam(required = false) String allocationId, @RequestParam(required = false) String logicalActivityId) {
     return ApiResponse.<PageResponse<AssignmentSubmissionResponse>>builder()
-        .result(assignmentSubmissionService.getSubmissions(id, page, size))
+        .result(assignmentSubmissionService.getSubmissions(id, page, size, allocationId, logicalActivityId))
         .build();
   }
 

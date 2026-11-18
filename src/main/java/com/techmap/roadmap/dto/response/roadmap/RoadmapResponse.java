@@ -33,6 +33,10 @@ public class RoadmapResponse {
     ERoadMapPermission permission;
     int totalStar;
     boolean hasPublished;
+    String classId;
+    String className;
+    String allocationId;
+    Boolean publishedAvailable;
     /** Optional list fields; null when the viewer has no source for them. */
     RoadmapPreviewResponse preview;
     RoadmapProgressResponse progress;

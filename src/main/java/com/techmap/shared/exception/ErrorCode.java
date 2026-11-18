@@ -51,6 +51,7 @@ public enum ErrorCode {
     CLASS_INVITATION_NOT_FOUND(1043, "Class invitation not found", HttpStatus.NOT_FOUND),
     CLASS_GROUP_NOT_FOUND(1044, "Class group not found", HttpStatus.NOT_FOUND),
     CLASS_GROUP_INVALID_MEMBER(1045, "Group members must be current students of this class", HttpStatus.BAD_REQUEST),
+    CLASS_ALLOCATION_CONFLICT(1060, "The allocation changed. Reload before saving again.", HttpStatus.CONFLICT),
     CLASS_ANNOUNCEMENT_NOT_FOUND(1046, "Class announcement not found", HttpStatus.NOT_FOUND),
     BULK_COMPLETION_RETIRED(1047, "Bulk completion is no longer supported. Completion requires learning evidence.", HttpStatus.GONE),
     COMPLETION_EVIDENCE_REQUIRED(1048, "Completion is calculated from learning requirements and cannot be set manually.", HttpStatus.FORBIDDEN),

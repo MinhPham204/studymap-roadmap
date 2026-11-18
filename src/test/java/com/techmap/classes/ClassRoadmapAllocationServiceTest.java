@@ -18,6 +18,107 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
 class ClassRoadmapAllocationServiceTest {
+    private final MongoTemplate mongo = mock(MongoTemplate.class);
+    private final RoadMapRepository roadmaps = mock(RoadMapRepository.class);
+    private final RoadmapVersionService versions = mock(RoadmapVersionService.class);
+    private final ClassRoadmapAllocationService service = new ClassRoadmapAllocationService(mongo, roadmaps, versions);
+
+    private void source() {
+        when(mongo.findById("class", Classroom.class)).thenReturn(classroom());
+        RoadMap roadmap = RoadMap.builder().ownerId("teacher").permissions(List.of()).build(); roadmap.setId("roadmap");
+        when(roadmaps.findByIdAndIsDeletedFalse("roadmap")).thenReturn(Optional.of(roadmap));
+        when(versions.getCurrent("roadmap")).thenReturn(com.techmap.roadmap.dto.response.roadmap.RoadmapPublishedResponse.builder()
+                .roadmapId("roadmap").attachments(List.of(com.techmap.roadmap.entity.RoadmapActivityAttachment.builder()
+                        .logicalActivityId("activity").assetType(com.techmap.roadmap.entity.RoadmapActivityAttachment.AssetType.QUIZ)
+                        .assetId("quiz").build())).build());
+        when(mongo.findById("quiz", com.techmap.learning.entity.Quiz.class)).thenReturn(
+                com.techmap.learning.entity.Quiz.builder().visible(false).build());
+        when(mongo.insert(any(ClassRoadmapAllocation.class))).thenAnswer(call -> call.getArgument(0));
+    }
+
+    @Test void createPersistsGroupAndPublishedActivityRequirements() {
+        source();
+        ClassGroup group = new ClassGroup(); group.setId("group"); group.setClassId("class");
+        when(mongo.findById("group", ClassGroup.class)).thenReturn(group);
+        var requirement = new ClassRoadmapAllocationDtos.ActivityRequirement("activity",
+                com.techmap.roadmap.entity.RoadmapActivityAttachment.AssetType.QUIZ, "quiz", true);
+        var result = service.create("class", new ClassRoadmapAllocationDtos.CreateRequest("roadmap", "group", List.of(requirement)), "teacher");
+        assertThat(result.groupId()).isEqualTo("group");
+        assertThat(result.requirements()).containsExactly(requirement);
+        assertThat(result.roadmapVersionId()).isNull();
+    }
+
+    @Test void missingPublishedForeignGroupAndMismatchedContentCannotCreateAllocation() {
+        source();
+        ClassGroup foreign = new ClassGroup(); foreign.setClassId("other-class");
+        when(mongo.findById("foreign", ClassGroup.class)).thenReturn(foreign);
+        assertThatThrownBy(() -> service.create("class", new ClassRoadmapAllocationDtos.CreateRequest("roadmap", "foreign", null), "teacher"))
+                .isInstanceOf(com.techmap.shared.exception.AppException.class);
+        var mismatched = new ClassRoadmapAllocationDtos.ActivityRequirement("activity",
+                com.techmap.roadmap.entity.RoadmapActivityAttachment.AssetType.QUIZ, "other-quiz", true);
+        assertThatThrownBy(() -> service.create("class", new ClassRoadmapAllocationDtos.CreateRequest("roadmap", null, List.of(mismatched)), "teacher"))
+                .isInstanceOf(com.techmap.shared.exception.AppException.class);
+        when(versions.getCurrent("roadmap")).thenThrow(new com.techmap.shared.exception.AppException(
+                com.techmap.shared.exception.ErrorCode.ROADMAP_VERSION_NOT_FOUND));
+        assertThatThrownBy(() -> service.create("class", "roadmap", "teacher")).isInstanceOf(com.techmap.shared.exception.AppException.class);
+        verify(mongo, never()).insert(any(ClassRoadmapAllocation.class));
+    }
+
+    @Test void otherTeacherAndInaccessibleRoadmapCannotBeAssigned() {
+        source();
+        assertThatThrownBy(() -> service.create("class", "roadmap", "other-teacher")).isInstanceOf(com.techmap.shared.exception.AppException.class);
+        RoadMap foreign = RoadMap.builder().ownerId("other-teacher").permissions(List.of()).build();
+        when(roadmaps.findByIdAndIsDeletedFalse("roadmap")).thenReturn(Optional.of(foreign));
+        assertThatThrownBy(() -> service.create("class", "roadmap", "teacher")).isInstanceOf(com.techmap.shared.exception.AppException.class);
+        verify(mongo, never()).insert(any(ClassRoadmapAllocation.class));
+    }
+
+    @Test void listAndPublishedReadHideGroupAllocationFromOtherClassStudents() {
+        var classroom = classroom();
+        classroom.setStudents(List.of(new Classroom.Student("student", "Student", Instant.now())));
+        when(mongo.findById("class", Classroom.class)).thenReturn(classroom);
+        var groupAllocation = ClassRoadmapAllocation.builder().id("allocation").classId("class").roadmapId("roadmap").groupId("group").build();
+        when(mongo.find(any(Query.class), eq(ClassRoadmapAllocation.class))).thenReturn(List.of(groupAllocation));
+        when(mongo.findOne(any(Query.class), eq(ClassRoadmapAllocation.class))).thenReturn(groupAllocation);
+        assertThat(service.list("class", "student")).isEmpty();
+        assertThat(service.list("class", "teacher")).hasSize(1);
+        assertThatThrownBy(() -> service.getPublished("class", "allocation", "student")).isInstanceOf(com.techmap.shared.exception.AppException.class);
+        verifyNoInteractions(versions);
+    }
+
+    @Test void changingRequirementsCannotSubstituteTheClassOrRepeatLogicalActivities() {
+        source();
+        var allocation = ClassRoadmapAllocation.builder().id("allocation").classId("class").roadmapId("roadmap").build();
+        when(mongo.findById("allocation", ClassRoadmapAllocation.class)).thenReturn(allocation);
+        when(mongo.find(any(Query.class), eq(ClassActivityPlacement.class))).thenReturn(List.of());
+        var requirement = new ClassRoadmapAllocationDtos.ActivityRequirement("activity",
+                com.techmap.roadmap.entity.RoadmapActivityAttachment.AssetType.QUIZ, "quiz", true);
+        assertThatThrownBy(() -> service.setRequirements("other-class", "allocation", List.of(requirement), "teacher"))
+                .isInstanceOf(com.techmap.shared.exception.AppException.class);
+        assertThatThrownBy(() -> service.setRequirements("class", "allocation", List.of(requirement, requirement), "teacher"))
+                .isInstanceOf(com.techmap.shared.exception.AppException.class);
+        verify(mongo, never()).findAndModify(any(Query.class), any(org.springframework.data.mongodb.core.query.Update.class),
+                any(org.springframework.data.mongodb.core.FindAndModifyOptions.class), eq(ClassRoadmapAllocation.class));
+    }
+
+    @Test void repeatedAssetRequiresTheExactPositionAndReturnsItsOwnNode() {
+        source();
+        Classroom classroom = classroom(); classroom.setStudents(List.of(new Classroom.Student("student", "Student", Instant.now())));
+        when(mongo.findById("class", Classroom.class)).thenReturn(classroom);
+        var allocation = ClassRoadmapAllocation.builder().id("allocation").classId("class").roadmapId("roadmap").build();
+        when(mongo.findById("allocation", ClassRoadmapAllocation.class)).thenReturn(allocation);
+        when(versions.getCurrent("roadmap")).thenReturn(com.techmap.roadmap.dto.response.roadmap.RoadmapPublishedResponse.builder()
+                .roadmapId("roadmap").attachments(List.of("one", "two").stream().map(position -> com.techmap.roadmap.entity.RoadmapActivityAttachment.builder()
+                        .logicalActivityId(position).nodeId("node-" + position).assetId("quiz")
+                        .assetType(com.techmap.roadmap.entity.RoadmapActivityAttachment.AssetType.QUIZ).build()).toList()).build());
+        assertThat(service.requireLearnerActivity("allocation", "one", com.techmap.roadmap.entity.RoadmapActivityAttachment.AssetType.QUIZ, "quiz", "student").nodeId()).isEqualTo("node-one");
+        assertThat(service.requireLearnerActivity("allocation", "two", com.techmap.roadmap.entity.RoadmapActivityAttachment.AssetType.QUIZ, "quiz", "student").nodeId()).isEqualTo("node-two");
+        assertThatThrownBy(() -> service.requireLearnerActivity("allocation", com.techmap.roadmap.entity.RoadmapActivityAttachment.AssetType.QUIZ, "quiz", "student"))
+                .isInstanceOf(com.techmap.shared.exception.AppException.class);
+        assertThatThrownBy(() -> service.requireLearnerActivity("allocation", "wrong", com.techmap.roadmap.entity.RoadmapActivityAttachment.AssetType.QUIZ, "quiz", "student"))
+                .isInstanceOf(com.techmap.shared.exception.AppException.class);
+    }
+
     @Test
     void createStoresRoadmapScopedAllocationsWithoutPinningVersion() {
         MongoTemplate mongo = mock(MongoTemplate.class);

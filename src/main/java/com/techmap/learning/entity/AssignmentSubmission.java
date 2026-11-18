@@ -22,7 +22,7 @@ import java.util.List;
 @Document(collection = "AssignmentSubmission")
 @FieldDefaults(level = AccessLevel.PRIVATE)
 @CompoundIndexes({
-    @CompoundIndex(name = "idx_submission_assignment_student_round_unique", def = "{'assignment_id': 1, 'student_id': 1, 'submission_round': 1}", unique = true),
+    @CompoundIndex(name = "idx_submission_assignment_student_allocation_activity_round_unique", def = "{'assignment_id': 1, 'student_id': 1, 'allocation_id': 1, 'logical_activity_id': 1, 'submission_round': 1}", unique = true),
     @CompoundIndex(name = "idx_submission_assignment_list", def = "{'assignment_id': 1, 'is_deleted': 1, 'submitted_at': -1}")
 })
 public class AssignmentSubmission extends BaseDocument {
@@ -39,6 +39,8 @@ public class AssignmentSubmission extends BaseDocument {
 
   @Field("allocation_id")
   String allocationId;
+  @Field("effective_deadline_at") java.time.Instant effectiveDeadlineAt;
+  Boolean late;
 
   @Field("roadmap_version_id")
   String roadmapVersionId;

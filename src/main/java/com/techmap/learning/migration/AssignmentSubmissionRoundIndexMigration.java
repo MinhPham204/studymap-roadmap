@@ -21,6 +21,7 @@ public class AssignmentSubmissionRoundIndexMigration {
     private final MongoTemplate mongo;
 
     public Result apply() {
+        requireLegacyIndexMode();
         long legacyRows = mongo.count(Query.query(Criteria.where("submissionRound").exists(false)), AssignmentSubmission.class);
         mongo.updateMulti(Query.query(Criteria.where("submissionRound").exists(false)),
                 Update.update("submissionRound", 1), AssignmentSubmission.class);
@@ -31,6 +32,7 @@ public class AssignmentSubmissionRoundIndexMigration {
 
     /** Roll back only while no redo rounds have been created. Submission records are never deleted. */
     public void rollback() {
+        requireLegacyIndexMode();
         if (mongo.exists(Query.query(Criteria.where("submissionRound").gt(1)), AssignmentSubmission.class)) {
             throw new IllegalStateException("Cannot restore one-submission-per-student index after redo rounds exist");
         }
@@ -43,6 +45,10 @@ public class AssignmentSubmissionRoundIndexMigration {
     private boolean hasIndex(String name) {
         return mongo.indexOps(AssignmentSubmission.class).getIndexInfo().stream().map(IndexInfo::getName)
                 .anyMatch(name::equals);
+    }
+    private void requireLegacyIndexMode() {
+        if (hasIndex(AssignmentAllocationIndexMigration.SCOPED_INDEX))
+            throw new IllegalStateException("Allocation-scoped indexes are installed. Use AssignmentAllocationIndexMigration; do not restore global uniqueness.");
     }
     private void dropIndexIfPresent(String name) {
         if (hasIndex(name)) mongo.indexOps(AssignmentSubmission.class).dropIndex(name);

@@ -109,6 +109,8 @@ public class RedisStreamConsumerConfig {
             java.util.Map<String, String> eventData = new java.util.HashMap<>();
             message.getValue().forEach((key, value) -> eventData.put(
                     key.toString(), value == null ? null : value.toString()));
+            // Ordering must use the Redis entry id, never a value supplied in the payload.
+            eventData.put("_streamId", message.getId().getValue());
             RoadmapStreamEvent durableCheckpoint = processor.processEvent(eventData);
             // Acknowledge the editor only after the Mongo write, but before XACK so
             // a Redis/pubsub failure leaves the stream entry reclaimable for retry.

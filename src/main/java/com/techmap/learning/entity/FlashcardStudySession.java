@@ -24,6 +24,8 @@ import java.util.List;
 @FieldDefaults(level = AccessLevel.PRIVATE)
 @Document(collection = "FlashcardStudySession")
 @CompoundIndexes({
+    @CompoundIndex(name = "idx_flashcard_active_allocation_position", def = "{'allocation_id':1,'logical_activity_id':1,'set_id':1,'student_id':1}", unique = true,
+        partialFilter = "{'allocation_id':{'$type':'string'},'logical_activity_id':{'$type':'string'},'status':'IN_PROGRESS','deleted':false}"),
     @CompoundIndex(name = "idx_flashcard_session_student", def = "{'student_id': 1, 'set_id': 1, 'status': 1}"),
     @CompoundIndex(name = "idx_flashcard_session_set", def = "{'set_id': 1, 'completed_at': -1}")
 })
@@ -34,6 +36,15 @@ public class FlashcardStudySession extends BaseModel {
 
   @Field("set_id")
   String setId;
+
+  @Field("allocation_id") String allocationId;
+  @Field("logical_activity_id") String logicalActivityId;
+  @Field("class_id") String classId;
+  @Field("roadmap_id") String roadmapId;
+  @Field("node_id") String nodeId;
+  @Field("content_snapshot") FlashcardSet contentSnapshot;
+  @Field("effective_deadline_at") java.time.Instant effectiveDeadlineAt;
+  Boolean late;
 
   @Field("student_id")
   String studentId;

@@ -57,6 +57,13 @@ public class RoadmapPublishNotificationDispatcher {
                 Criteria.where("notificationStatus").is("PENDING")), com.techmap.learning.entity.LearningRedoRequirement.class);
         for (var requirement : pending) {
             try {
+                ClassRoadmapAllocation allocation = mongo.findById(requirement.getAllocationId(), ClassRoadmapAllocation.class);
+                Classroom classroom = allocation == null ? null : mongo.findById(allocation.getClassId(), Classroom.class);
+                if (!com.techmap.classes.ClassAllocationAudience.includes(mongo, allocation, classroom, requirement.getStudentId())) {
+                    mongo.updateFirst(Query.query(Criteria.where("_id").is(requirement.getId()).and("notificationStatus").is("PENDING")),
+                            new Update().set("notificationStatus", "SKIPPED"), com.techmap.learning.entity.LearningRedoRequirement.class);
+                    continue;
+                }
                 RoadmapPublishedCurrent current = mongo.findById(requirement.getRoadmapId(), RoadmapPublishedCurrent.class);
                 String roadmapName = current == null || !StringUtils.hasText(current.getName()) ? "roadmap" : current.getName();
                 Map<String, String> metadata = new LinkedHashMap<>();
@@ -68,7 +75,7 @@ public class RoadmapPublishNotificationDispatcher {
                 metadata.put("redoRequirementId", requirement.getId());
                 publisher.publish(NotificationEventMessage.builder().templateKey("ROADMAP_UPDATED")
                         .originService("roadmap-service").receiverUserId(requirement.getStudentId())
-                        .referenceType("ROADMAP").referenceId(requirement.getRoadmapId()).metadata(metadata).build());
+                        .referenceType("CLASS_ALLOCATION").referenceId(com.techmap.classes.ClassAllocationReference.encode(allocation)).metadata(metadata).build());
                 mongo.updateFirst(Query.query(Criteria.where("_id").is(requirement.getId())
                                 .and("notificationStatus").is("PENDING")),
                         new Update().set("notificationStatus", "SENT"), com.techmap.learning.entity.LearningRedoRequirement.class);
@@ -91,7 +98,7 @@ public class RoadmapPublishNotificationDispatcher {
                     RoadmapPublishedCurrent current = mongo.findById(placement.getRoadmapId(), RoadmapPublishedCurrent.class);
                     String roadmapName = current == null || current.getName() == null ? "roadmap" : current.getName();
                     if (classroom != null && classroom.getStudents() != null) {
-                        for (Classroom.Student student : classroom.getStudents()) {
+                        for (Classroom.Student student : com.techmap.classes.ClassAllocationAudience.recipients(mongo, allocation, classroom)) {
                             if (student == null || !StringUtils.hasText(student.userId())) continue;
                             Map<String, String> metadata = new LinkedHashMap<>();
                             metadata.put("eventId", "placement:" + placement.getId() + ":" + event.getRequestId()
@@ -102,7 +109,7 @@ public class RoadmapPublishNotificationDispatcher {
                             metadata.put("changeSummary", "A class-only learning activity was replaced.");
                             publisher.publish(NotificationEventMessage.builder().templateKey("ROADMAP_UPDATED")
                                     .originService("roadmap-service").receiverUserId(student.userId())
-                                    .referenceType("ROADMAP").referenceId(placement.getRoadmapId())
+                                    .referenceType("CLASS_ALLOCATION").referenceId(com.techmap.classes.ClassAllocationReference.encode(allocation))
                                     .metadata(metadata).build());
                         }
                     }
@@ -129,7 +136,7 @@ public class RoadmapPublishNotificationDispatcher {
         for (ClassRoadmapAllocation allocation : allocations) {
             Classroom classroom = mongo.findById(allocation.getClassId(), Classroom.class);
             if (classroom == null || classroom.getStudents() == null) continue;
-            for (Classroom.Student student : classroom.getStudents()) {
+            for (Classroom.Student student : com.techmap.classes.ClassAllocationAudience.recipients(mongo, allocation, classroom)) {
                 if (student == null || !StringUtils.hasText(student.userId())) continue;
                 Map<String, String> metadata = new LinkedHashMap<>();
                 metadata.put("eventId", event.getId() + ":" + allocation.getId() + ":" + student.userId());
@@ -139,7 +146,7 @@ public class RoadmapPublishNotificationDispatcher {
                 metadata.put("changeSummary", summary);
                 publisher.publish(NotificationEventMessage.builder().templateKey("ROADMAP_UPDATED")
                         .originService("roadmap-service").receiverUserId(student.userId())
-                        .referenceType("ROADMAP").referenceId(event.getRoadmapId()).metadata(metadata).build());
+                        .referenceType("CLASS_ALLOCATION").referenceId(com.techmap.classes.ClassAllocationReference.encode(allocation)).metadata(metadata).build());
             }
         }
     }

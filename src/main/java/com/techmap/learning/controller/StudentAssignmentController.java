@@ -62,9 +62,10 @@ public class StudentAssignmentController {
   @Operation(summary = "Get my assignment submission")
   @GetMapping("/{id}/my-submission")
   public ApiResponse<AssignmentSubmissionResponse> getMySubmission(@PathVariable String id,
-      @org.springframework.web.bind.annotation.RequestParam(value = "allocationId", required = false) String allocationId) {
+      @org.springframework.web.bind.annotation.RequestParam(value = "allocationId", required = false) String allocationId,
+      @org.springframework.web.bind.annotation.RequestParam(value = "logicalActivityId", required = false) String logicalActivityId) {
     return ApiResponse.<AssignmentSubmissionResponse>builder()
-        .result(assignmentSubmissionService.getMySubmission(id, allocationId))
+        .result(assignmentSubmissionService.getMySubmission(id, allocationId, logicalActivityId))
         .build();
   }
 }
