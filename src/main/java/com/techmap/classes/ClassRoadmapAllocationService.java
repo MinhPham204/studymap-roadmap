@@ -31,6 +31,10 @@ public class ClassRoadmapAllocationService {
     private final RoadMapRepository roadmaps;
     private final RoadmapVersionService versions;
 
+    public List<com.techmap.roadmap.dto.response.roadmap.RoadmapResponse> listSharedRoadmaps(String userId, String search) {
+        return listSharedRoadmaps(userId, search, null);
+    }
+
     /** List each currently authorized class allocation without granting permanent roadmap permissions. */
     public List<com.techmap.roadmap.dto.response.roadmap.RoadmapResponse> listSharedRoadmaps(String userId,
             String search, String categoryId) {
@@ -74,7 +78,9 @@ public class ClassRoadmapAllocationService {
                     .and("allocationId").is(assignment.getId()).and("roadmapVersionId").is(assignment.getRoadmapVersionId())
                     .and("trackingStatus").is(com.techmap.roadmap.enums.ENodeStatus.DONE)), com.techmap.roadmap.entity.NodeProgressTracking.class);
             responses.add(com.techmap.roadmap.dto.response.roadmap.RoadmapResponse.builder()
-                    .id(assignment.getRoadmapId()).name(name).description(content == null ? null : content.description())
+                    .id(assignment.getRoadmapId()).name(name).description(content == null
+                            ? "Published content is unavailable. Ask your teacher to publish this roadmap." : content.description())
+                    .nodes(List.of()).edges(List.of())
                     .ownerId(source.getOwnerId()).imageUrl(source.getImageUrl()).scope(source.getScope())
                     .category(content == null ? null : content.category()).permission(ERoadMapPermission.VIEW)
                     .classId(assignment.getClassId()).className(classrooms.get(assignment.getClassId()).getName())

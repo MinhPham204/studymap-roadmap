@@ -107,7 +107,7 @@ class ClassControllerTest {
                 .thenThrow(new AppException(ErrorCode.CLASS_INVITATION_NOT_FOUND));
         mvc.perform(post("/api/classes/invitations/preview").with(as("STUDENT"))
                 .contentType(MediaType.APPLICATION_JSON).content("{\"code\":\"invalid\"}"))
-                .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value(1032));
+                .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value(ErrorCode.CLASS_INVITATION_NOT_FOUND.getCode()));
     }
 
     @Test void joinUsesJwtStudentIdentityAndName() throws Exception {

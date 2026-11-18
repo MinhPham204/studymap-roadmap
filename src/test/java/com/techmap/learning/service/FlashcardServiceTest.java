@@ -328,6 +328,7 @@ class FlashcardServiceTest {
     var allocation = com.techmap.classes.ClassRoadmapAllocation.builder().id("allocation-1").classId("class-1").roadmapId("roadmap-1").build();
     var placement = com.techmap.classes.ClassActivityPlacement.builder().logicalActivityId("activity-1").allocationId("allocation-1").roadmapId("roadmap-1")
         .assetType(com.techmap.roadmap.entity.RoadmapActivityAttachment.AssetType.FLASHCARD).assetId("set-class").active(true).build();
+    when(roadmapVersions.getCurrent("roadmap-1")).thenReturn(RoadmapPublishedResponse.builder().name("Roadmap").attachments(List.of()).build());
     when(mongo.find(any(org.springframework.data.mongodb.core.query.Query.class), org.mockito.ArgumentMatchers.eq(com.techmap.classes.Classroom.class)))
         .thenReturn(List.of(classroom), List.of(classroom));
     when(mongo.find(any(org.springframework.data.mongodb.core.query.Query.class), org.mockito.ArgumentMatchers.eq(com.techmap.classes.ClassRoadmapAllocation.class)))

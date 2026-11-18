@@ -21,6 +21,10 @@ import java.util.Map;
 @FieldDefaults(level = AccessLevel.PRIVATE)
 public class RoadmapResponse {
     String id;
+    String classId;
+    String className;
+    String allocationId;
+    Boolean publishedAvailable;
     String name;
     String description;
     List<NodeResponse> nodes;
@@ -33,10 +37,6 @@ public class RoadmapResponse {
     ERoadMapPermission permission;
     int totalStar;
     boolean hasPublished;
-    String classId;
-    String className;
-    String allocationId;
-    Boolean publishedAvailable;
     /** Optional list fields; null when the viewer has no source for them. */
     RoadmapPreviewResponse preview;
     RoadmapProgressResponse progress;

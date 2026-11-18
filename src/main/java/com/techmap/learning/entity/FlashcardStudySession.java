@@ -49,6 +49,9 @@ public class FlashcardStudySession extends BaseModel {
   @Field("student_id")
   String studentId;
 
+  @Field("roadmap_name") String roadmapName;
+  @Field("set_snapshot") FlashcardSet setSnapshot;
+
   @Field("status")
   @Builder.Default
   Status status = Status.IN_PROGRESS;

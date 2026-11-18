@@ -52,4 +52,12 @@ class ClassRoadmapAllocationControllerTest {
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value(ErrorCode.FORBIDDEN.getCode()));
     }
+
+    @Test void invalidAllocationKeepsExistingAccessErrorContract() throws Exception {
+        when(service.getPublished("class", "invalid", "teacher"))
+                .thenThrow(new AppException(ErrorCode.CANNOT_ACCESS_RESOURCE));
+        mvc.perform(get("/api/classes/class/allocations/invalid/published"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value(ErrorCode.CANNOT_ACCESS_RESOURCE.getCode()));
+    }
 }

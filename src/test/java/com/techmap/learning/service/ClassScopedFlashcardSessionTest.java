@@ -73,6 +73,17 @@ class ClassScopedFlashcardSessionTest {
         assertThat(service.getSession(otherClass.getId(), "student").getStatus()).isEqualTo(FlashcardStudySession.Status.IN_PROGRESS);
     }
 
+    @Test void reopensLegacyFrozenSessionsWithoutReadingMutableCards() {
+        var legacy = FlashcardStudySession.builder().setId("set").studentId("student")
+                .allocationId("allocation-a").classId("class-allocation-a").roadmapId("roadmap")
+                .setSnapshot(set).build();
+        legacy.setId("legacy");
+        saved.put("legacy", legacy);
+        assertThat(service.getSession("legacy", "student").getFlashcardSet().getTitle()).isEqualTo("Original");
+        legacy.setRoadmapId("another-roadmap");
+        assertThatThrownBy(() -> service.getSession("legacy", "student")).isInstanceOf(RuntimeException.class);
+    }
+
     @Test void completionNeedsAllSnapshotCardsAndRevocationBlocksEveryMutationAndRead() {
         var session = service.startSession("set", "student", "allocation-a", "position-1");
         assertThatThrownBy(() -> service.completeSession(session.getId(), "student")).isInstanceOf(RuntimeException.class);

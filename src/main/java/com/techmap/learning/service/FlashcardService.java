@@ -391,6 +391,17 @@ public class FlashcardService {
           .forEach(item -> scopedIds.put(item.getLogicalActivityId(), RoadmapActivityAttachment.builder()
               .logicalActivityId(item.getLogicalActivityId()).assetType(item.getAssetType()).assetId(item.getAssetId()).nodeId(item.getNodeId()).build()));
       Classroom classroom = mongo.findById(allocation.getClassId(), Classroom.class);
+      if (scopedIds.isEmpty()) {
+        for (FlashcardSet legacy : roadmapVersions.getLegacyClassFlashcards(allocation.getRoadmapId())) {
+          var response = toSetResponse(legacy, buildScopedSummary(legacy.getId(), studentId, allocation.getId(), null));
+          response.setAllocationId(allocation.getId());
+          response.setClassId(allocation.getClassId());
+          response.setClassName(classroom == null ? null : classroom.getName());
+          response.setRoadmapId(allocation.getRoadmapId());
+          response.setRoadmapName(published == null ? "" : published.name());
+          result.add(response);
+        }
+      }
       scopedIds.forEach((logicalId, item) -> setRepository.findByIdAndDeletedFalse(item.getAssetId()).ifPresent(set -> {
         var response = toSetResponse(set, buildScopedSummary(item.getAssetId(), studentId, allocation.getId(), logicalId));
         response.setLogicalActivityId(logicalId);
@@ -420,6 +431,20 @@ public class FlashcardService {
   @Transactional
   public FlashcardDtos.SessionResponse startSession(String setId, String studentId, String allocationId, String logicalActivityId) {
     if (!StringUtils.hasText(allocationId)) return startSession(setId, studentId);
+    if (!StringUtils.hasText(logicalActivityId)) {
+      var allocation = allocations.requireLearnerAllocation(allocationId, studentId);
+      var legacy = roadmapVersions.getLegacyClassFlashcards(allocation.getRoadmapId()).stream()
+          .filter(set -> Objects.equals(setId, set.getId())).findFirst();
+      if (legacy.isPresent()) {
+        var set = legacy.get();
+        var session = sessionRepository.findFirstBySetIdAndStudentIdAndAllocationIdAndStatusOrderByCreatedAtDesc(
+            setId, studentId, allocationId, FlashcardStudySession.Status.IN_PROGRESS)
+            .orElseGet(() -> sessionRepository.save(FlashcardStudySession.builder().setId(setId).studentId(studentId)
+                .allocationId(allocationId).classId(allocation.getClassId()).roadmapId(allocation.getRoadmapId())
+                .contentSnapshot(snapshot(set)).startedAt(LocalDateTime.now(java.time.ZoneOffset.UTC)).build()));
+        return toSessionResponse(session, sessionSet(session, studentId));
+      }
+    }
     var access = allocations.requireLearnerActivity(allocationId, logicalActivityId, RoadmapActivityAttachment.AssetType.FLASHCARD, setId, studentId);
     FlashcardStudySession existing = mongo.findOne(Query.query(Criteria.where("setId").is(setId).and("studentId").is(studentId)
         .and("allocationId").is(allocationId).and("logicalActivityId").is(access.logicalActivityId())
@@ -661,15 +686,18 @@ public class FlashcardService {
       response.getFlashcardSet().setLogicalActivityId(session.getLogicalActivityId());
       response.getFlashcardSet().setClassId(session.getClassId());
       response.getFlashcardSet().setRoadmapId(session.getRoadmapId());
+      response.getFlashcardSet().setRoadmapName(session.getRoadmapName());
     }
     return response;
   }
 
   private FlashcardSet sessionSet(FlashcardStudySession session, String studentId) {
     if (session.getAllocationId() == null) return findSet(session.getSetId());
-    allocations.requireLearnerAllocation(session.getAllocationId(), studentId);
-    if (session.getContentSnapshot() == null) throw new AppException(ErrorCode.FLASHCARD_SESSION_NOT_FOUND);
-    return session.getContentSnapshot();
+    var allocation = allocations.requireLearnerAllocation(session.getAllocationId(), studentId);
+    var frozen = session.getContentSnapshot() != null ? session.getContentSnapshot() : session.getSetSnapshot();
+    if (!Objects.equals(allocation.getRoadmapId(), session.getRoadmapId()) || frozen == null
+        || !Objects.equals(session.getSetId(), frozen.getId())) throw new AppException(ErrorCode.FLASHCARD_SESSION_NOT_FOUND);
+    return frozen;
   }
 
   private FlashcardSet snapshot(FlashcardSet source) {

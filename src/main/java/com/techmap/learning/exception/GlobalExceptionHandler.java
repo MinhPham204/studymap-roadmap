@@ -25,7 +25,8 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
         QuizAttemptController.class,
         StudentQuizController.class,
         StudentQuizAttemptController.class,
-        FlashcardTeacherController.class
+        FlashcardTeacherController.class,
+        com.techmap.learning.controller.FlashcardStudentController.class
 })
 @Slf4j
 public class GlobalExceptionHandler {

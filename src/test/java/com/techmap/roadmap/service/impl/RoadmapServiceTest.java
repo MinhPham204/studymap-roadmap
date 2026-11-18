@@ -59,6 +59,7 @@ class RoadmapServiceTest {
     @Mock StorageRestClient storageRestClient;
     @Mock PaymentRestClient paymentRestClient;
     @Mock MongoTemplate mongoTemplate;
+    @Mock RoadmapCatalogEnricher roadmapCatalogEnricher;
     @Mock com.techmap.classes.ClassRoadmapAllocationService classRoadmapAllocationService;
 
     @InjectMocks
@@ -67,6 +68,29 @@ class RoadmapServiceTest {
     @BeforeEach
     void initializeSynchronization() {
         TransactionSynchronizationManager.initSynchronization();
+    }
+
+    @Test
+    void sharedPaginationIncludesAllocationsWithoutLosingDirectSharesOrRepeatingRows() {
+        setUpJwtAuthentication("learner");
+        var direct = new RoadMap();
+        direct.setId("direct");
+        var directResponse = com.techmap.roadmap.dto.response.roadmap.RoadmapResponse.builder().id("direct").build();
+        when(roadmapMapper.toRoadmapResponse(direct)).thenReturn(directResponse);
+        when(reactionRepository.countActiveReactionsByRoadmapIdsAndContent(any(), any())).thenReturn(List.of());
+        when(roadMapRepository.findSharedRoadmaps("learner", org.springframework.data.domain.Pageable.unpaged()))
+                .thenReturn(new org.springframework.data.domain.PageImpl<>(List.of(direct)));
+        var first = com.techmap.roadmap.dto.response.roadmap.RoadmapResponse.builder().id("same-roadmap").allocationId("a1").build();
+        var second = com.techmap.roadmap.dto.response.roadmap.RoadmapResponse.builder().id("same-roadmap").allocationId("a2").build();
+        when(classRoadmapAllocationService.listSharedRoadmaps("learner", null, null)).thenReturn(List.of(first, second));
+
+        var pageOne = roadmapService.getAccessibleRoadmaps(1, 2, null, null, null);
+        var pageTwo = roadmapService.getAccessibleRoadmaps(2, 2, null, null, null);
+
+        assertThat(pageOne.getTotalElements()).isEqualTo(3);
+        assertThat(pageOne.getTotalPages()).isEqualTo(2);
+        assertThat(pageOne.getData()).containsExactly(directResponse, first);
+        assertThat(pageTwo.getData()).containsExactly(second);
     }
 
     @Test
