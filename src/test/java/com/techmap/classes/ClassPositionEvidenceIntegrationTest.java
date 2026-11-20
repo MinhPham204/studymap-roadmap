@@ -108,7 +108,9 @@ class ClassPositionEvidenceIntegrationTest {
         assertThat(submissions.findByAssignmentIdAndStudentIdAndIsDeletedFalse("ASSIGNMENT", "student")).isEmpty();
         assignment.setTitle("Edited assignment"); assignmentRepository.save(assignment);
         assertThat(submissions.findAll()).allSatisfy(value -> assertThat(value.getAssignmentTitleSnapshot()).isEqualTo("Original assignment"));
-        assertThatThrownBy(() -> quizService.getAttemptById(otherClass.getAttemptId(), "teacher", true)).isInstanceOf(com.techmap.shared.exception.AppException.class);
+        assertThatThrownBy(() -> quizService.getAttemptById(otherClass.getAttemptId(), "teacher", true))
+                .isInstanceOfSatisfying(com.techmap.learning.exception.AppException.class,
+                        error -> assertThat(error.getErrorCode()).isEqualTo(com.techmap.learning.exception.ErrorCode.ACCESS_DENIED));
         assertThat(quizService.getAttemptById(otherClass.getAttemptId(), "teacher-b", true).getId()).isEqualTo(otherClass.getAttemptId());
         SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken("teacher", "test", List.of()));
         assertThatThrownBy(() -> submissionService.getSubmissions("ASSIGNMENT", 1, 10, "b", "ASSIGNMENT-one"))

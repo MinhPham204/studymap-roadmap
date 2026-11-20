@@ -117,6 +117,7 @@ public class RoadmapVersionService {
         }
         changes = new java.util.ArrayList<>(diffAttachments(changes, previous == null ? List.of() : previous.getAttachments(),
                 staged.getAttachments()));
+        appendNewResources(changes, previous == null ? previouslyPublishedNodes(roadmapId) : previous.getNodes(), staged.getNodes());
         for (var resolution : placementResolutions) {
             if (!java.util.Objects.equals(eventId, resolution.getPublishEventId())) continue;
             changes.add(RoadmapPublishEvent.Change.builder()
@@ -605,6 +606,35 @@ public class RoadmapVersionService {
                 .lastPublishChanges(current.getLastPublishChanges() == null ? List.of() : current.getLastPublishChanges())
                 .placementResolutions(current.getPlacementResolutions() == null ? List.of() : current.getPlacementResolutions())
                 .publishedAt(current.getPublishedAt()).build();
+    }
+
+    private List<com.techmap.roadmap.entity.Node> previouslyPublishedNodes(String roadmapId) {
+        try {
+            return getCurrent(roadmapId).nodes();
+        } catch (AppException exception) {
+            if (exception.getErrorCode() == ErrorCode.ROADMAP_VERSION_NOT_FOUND) return List.of();
+            throw exception;
+        }
+    }
+
+    static void appendNewResources(List<RoadmapPublishEvent.Change> changes,
+                                   List<com.techmap.roadmap.entity.Node> oldNodes,
+                                   List<com.techmap.roadmap.entity.Node> newNodes) {
+        var seen = new java.util.HashSet<String>();
+        if (oldNodes != null) for (var node : oldNodes) {
+            if (node.getResources() == null) continue;
+            for (var resource : node.getResources()) seen.add(resource.getResourceId());
+        }
+        if (newNodes == null) return;
+        for (var node : newNodes) {
+            if (node.getResources() == null || node.getNodeId() == null) continue;
+            for (var resource : node.getResources()) {
+                String id = resource.getResourceId();
+                if (id == null || id.isBlank() || !seen.add(id)) continue;
+                changes.add(RoadmapPublishEvent.Change.builder().type("RESOURCE_PUBLISHED")
+                        .logicalId(node.getNodeId()).assetIdAfter(id).build());
+            }
+        }
     }
 
     private List<RoadmapPublishEvent.Change> diff(List<com.techmap.roadmap.entity.Node> oldNodes,

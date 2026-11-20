@@ -17,6 +17,15 @@ public class Classroom {
     private String id;
     private String name;
     private String description;
+    private String academicTerm;
+    private String bannerId;
+    private Boolean enrollmentOpen;
+    private Long settingsRevision;
+    private List<SettingsReceipt> settingsReceipts = new ArrayList<>();
+    private List<ClassAuditEvent> auditEvents = new ArrayList<>();
+    public record SettingsSnapshot(String name, String description, String academicTerm, boolean enrollmentOpen,
+                                   String joinCode, long revision, Instant updatedAt) {}
+    public record SettingsReceipt(String requestId, String fingerprint, SettingsSnapshot result) {}
     private String ownerId;
     private String joinCode;
     private Instant createdAt;

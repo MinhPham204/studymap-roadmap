@@ -25,7 +25,7 @@ class ClassServiceIntegrationTest {
     void setup() {
         client = MongoClients.create(System.getenv("C1_TEST_MONGO_URI"));
         mongo = new MongoTemplate(client, "c1_test_" + UUID.randomUUID().toString().replace("-", ""));
-        service = new ClassService(mongo);
+        service = new ClassService(mongo, org.mockito.Mockito.mock(com.techmap.roadmap.grpc.client.IProfileGrpcClient.class));
     }
 
     @AfterEach

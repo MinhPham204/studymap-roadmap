@@ -200,7 +200,7 @@ public class ClassRoadmapAllocationService {
         return learningInventory(allocation);
     }
 
-    private List<AllocationActivity> learningInventory(ClassRoadmapAllocation allocation) {
+    List<AllocationActivity> learningInventory(ClassRoadmapAllocation allocation) {
         String allocationId = allocation.getId();
         var published = versions.getCurrent(allocation.getRoadmapId());
         var placements = mongo.find(Query.query(Criteria.where("allocationId").is(allocationId).and("active").is(true)), ClassActivityPlacement.class);

@@ -48,6 +48,17 @@ public class ClassController {
         return success(service.preview(request.code(), userId()));
     }
 
+    @PostMapping("/{classId}/invitations/rotate")
+    @PreAuthorize("hasRole('TEACHER')")
+    public ApiResponse<ClassResponse> rotate(@PathVariable String classId, @RequestBody RevisionRequest request) {
+        return success(service.rotateInvitation(classId, request, userId()));
+    }
+    @PatchMapping("/{classId}/enrollment")
+    @PreAuthorize("hasRole('TEACHER')")
+    public ApiResponse<ClassResponse> enrollment(@PathVariable String classId, @RequestBody EnrollmentRequest request) {
+        return success(service.enrollment(classId, request, userId()));
+    }
+
     @PostMapping("/join")
     @PreAuthorize("hasRole('STUDENT')")
     public ApiResponse<ClassResponse> join(@Valid @RequestBody JoinRequest request) {
