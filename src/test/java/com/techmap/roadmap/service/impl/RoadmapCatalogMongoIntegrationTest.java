@@ -66,7 +66,7 @@ class RoadmapCatalogMongoIntegrationTest {
                 mock(RoadmapVersionService.class), mock(RoadmapUserNodeStatusRepository.class),
                 mock(ReactionRepository.class), mock(NotificationStreamPublisher.class),
                 mock(StorageRestClient.class), mock(PaymentRestClient.class), mongo,
-                mock(RoadmapCatalogEnricher.class));
+                mock(RoadmapCatalogEnricher.class), mock(com.techmap.classes.ClassRoadmapAllocationService.class));
 
         backend = mongo.save(RoadmapCategory.builder().name("Backend").description("b").build());
         frontend = mongo.save(RoadmapCategory.builder().name("Frontend").description("f").build());

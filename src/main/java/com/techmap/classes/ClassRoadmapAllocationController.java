@@ -28,12 +28,31 @@ public class ClassRoadmapAllocationController {
     @ResponseStatus(HttpStatus.CREATED)
     @PreAuthorize("hasRole('TEACHER')")
     public ApiResponse<AllocationResponse> create(@PathVariable String classId, @Valid @RequestBody CreateRequest request) {
-        return success(service.create(classId, request.roadmapId(), AuthenticationUtil.getUserIdFromToken()));
+        return success(service.create(classId, request, AuthenticationUtil.getUserIdFromToken()));
+    }
+
+    @PutMapping("/{allocationId}/requirements")
+    @PreAuthorize("hasRole('TEACHER')")
+    public ApiResponse<AllocationResponse> requirements(@PathVariable String classId, @PathVariable String allocationId,
+            @Valid @RequestBody RequirementsRequest request) {
+        return success(service.setRequirements(classId, allocationId, request.requirements(), AuthenticationUtil.getUserIdFromToken()));
     }
 
     @GetMapping("/{allocationId}/published")
     public ApiResponse<PublishedAllocationResponse> getPublished(@PathVariable String classId, @PathVariable String allocationId) {
         return success(service.getPublished(classId, allocationId, AuthenticationUtil.getUserIdFromToken()));
+    }
+
+    @PutMapping("/{allocationId}/schedule")
+    @PreAuthorize("hasRole('TEACHER')")
+    public ApiResponse<AllocationResponse> schedule(@PathVariable String classId, @PathVariable String allocationId,
+            @Valid @RequestBody ScheduleRequest request) {
+        return success(service.setSchedule(classId, allocationId, request, AuthenticationUtil.getUserIdFromToken()));
+    }
+
+    @GetMapping("/{allocationId}/learning-items")
+    public ApiResponse<List<AllocationActivity>> learningItems(@PathVariable String classId, @PathVariable String allocationId) {
+        return success(service.learningItems(classId, allocationId, AuthenticationUtil.getUserIdFromToken()));
     }
 
     private <T> ApiResponse<T> success(T result) { return ApiResponse.<T>builder().result(result).build(); }

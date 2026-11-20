@@ -255,8 +255,8 @@ public class RoadmapGrpcService extends RoadmapLookupServiceGrpc.RoadmapLookupSe
           && mongo.find(Query.query(Criteria.where("roadmapId").is(roadmapId)), ClassRoadmapAllocation.class)
               .stream().anyMatch(allocation -> {
                 Classroom classroom = mongo.findById(allocation.getClassId(), Classroom.class);
-                return classroom != null && classroom.getStudents() != null
-                    && classroom.getStudents().stream().anyMatch(student -> userId.equals(student.userId()));
+                return com.techmap.classes.ClassAllocationAudience.includes(mongo, allocation, classroom, userId)
+                    && (allocation.getStartAt() == null || !java.time.Instant.now().isBefore(allocation.getStartAt()));
               });
       boolean evidenceReader = userId != null && !userId.isBlank()
           && mongo.find(Query.query(Criteria.where("roadmapId").is(roadmapId).and("fileIds").is(fileId)),

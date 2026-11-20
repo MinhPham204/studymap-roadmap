@@ -53,6 +53,7 @@ public class QuizAttemptMapper {
         .studentName(attempt.getStudentName())
         .quizId(attempt.getQuiz() != null ? attempt.getQuiz().getId() : null)
         .allocationId(attempt.getAllocationId())
+        .effectiveDeadlineAt(attempt.getEffectiveDeadlineAt()).late(attempt.getLate())
         .roadmapVersionId(attempt.getRoadmapVersionId())
         .logicalActivityId(attempt.getLogicalActivityId())
         .placementId(attempt.getPlacementId())

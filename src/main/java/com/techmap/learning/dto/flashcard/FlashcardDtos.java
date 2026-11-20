@@ -62,7 +62,13 @@ public final class FlashcardDtos {
 
   @Data @Builder @NoArgsConstructor @AllArgsConstructor @FieldDefaults(level = AccessLevel.PRIVATE)
   public static class SetResponse {
+    String allocationId;
+    String classId;
+    String className;
     String id;
+    String logicalActivityId;
+    java.time.Instant effectiveStartAt;
+    java.time.Instant effectiveDeadlineAt;
     String knowledgeCheckPublicationId;
     String title;
     String description;
@@ -91,8 +97,14 @@ public final class FlashcardDtos {
 
   @Data @Builder @NoArgsConstructor @AllArgsConstructor @FieldDefaults(level = AccessLevel.PRIVATE)
   public static class SessionResponse {
+    String allocationId;
     String id;
     String setId;
+    String logicalActivityId;
+    String classId;
+    String roadmapId;
+    java.time.Instant effectiveDeadlineAt;
+    Boolean late;
     String studentId;
     FlashcardStudySession.Status status;
     Integer currentIndex;

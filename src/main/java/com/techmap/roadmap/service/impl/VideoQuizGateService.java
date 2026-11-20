@@ -75,6 +75,10 @@ public class VideoQuizGateService {
     }
 
     public List<RequiredVideo> requirements(String roadmapId, String quizId, String allocationId) {
+        return requirements(roadmapId, quizId, allocationId, null);
+    }
+
+    public List<RequiredVideo> requirements(String roadmapId, String quizId, String allocationId, String logicalActivityId) {
         RoadmapPublishedCurrent current = mongo.findById(roadmapId, RoadmapPublishedCurrent.class);
         if (current == null) {
             ClassActivityPlacement gatedPlacement = mongo.findOne(Query.query(Criteria.where("roadmapId").is(roadmapId)
@@ -88,9 +92,11 @@ public class VideoQuizGateService {
         String nodeId = null;
         boolean placementFound = false;
         if (allocationId != null && !allocationId.isBlank()) {
-            ClassActivityPlacement placement = mongo.findOne(Query.query(Criteria.where("allocationId").is(allocationId)
+            Criteria placementCriteria = Criteria.where("allocationId").is(allocationId)
                     .and("assetId").is(quizId).and("assetType").is(RoadmapActivityAttachment.AssetType.QUIZ)
-                    .and("active").is(true)), ClassActivityPlacement.class);
+                    .and("active").is(true);
+            if (logicalActivityId != null) placementCriteria.and("logicalActivityId").is(logicalActivityId);
+            ClassActivityPlacement placement = mongo.findOne(Query.query(placementCriteria), ClassActivityPlacement.class);
             if (placement != null) {
                 placementFound = true;
                 ids = placement.getRequiredVideoResourceIds();
@@ -100,7 +106,7 @@ public class VideoQuizGateService {
         if (!placementFound) {
             RoadmapActivityAttachment attachment = current.getAttachments() == null ? null : current.getAttachments().stream()
                     .filter(a -> a.getAssetType() == RoadmapActivityAttachment.AssetType.QUIZ
-                            && Objects.equals(a.getAssetId(), quizId)).findFirst().orElse(null);
+                            && Objects.equals(a.getAssetId(), quizId) && (logicalActivityId == null || Objects.equals(logicalActivityId, a.getLogicalActivityId()))).findFirst().orElse(null);
             if (attachment == null) {
                 if (allocationId == null || allocationId.isBlank()) {
                     ClassActivityPlacement classOnly = mongo.findOne(Query.query(Criteria.where("assetId").is(quizId)

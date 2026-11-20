@@ -28,6 +28,8 @@ public class QuizAttemptResponse {
   String studentName;
   String quizId;
   String allocationId;
+  java.time.Instant effectiveDeadlineAt;
+  Boolean late;
   String roadmapVersionId;
   String logicalActivityId;
   String placementId;

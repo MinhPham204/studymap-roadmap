@@ -34,6 +34,9 @@ public class QuizAttempt extends BaseModel {
 
   @Field("allocation_id")
   String allocationId;
+  @Field("allocation_node_id") String allocationNodeId;
+  @Field("effective_deadline_at") java.time.Instant effectiveDeadlineAt;
+  Boolean late;
 
   @Field("roadmap_id")
   String roadmapId;

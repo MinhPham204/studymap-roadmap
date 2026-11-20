@@ -50,7 +50,7 @@ class InitialRoadmapTransactionIntegrationTest {
             var service = new RoadmapService(repo, categories, mapper,
                     mock(RoadmapVersionService.class), mock(RoadmapUserNodeStatusRepository.class),
                     mock(ReactionRepository.class), notifications,
-                    mock(StorageRestClient.class), payments, mongo, mock(RoadmapCatalogEnricher.class));
+                    mock(StorageRestClient.class), payments, mongo, mock(RoadmapCatalogEnricher.class), mock(com.techmap.classes.ClassRoadmapAllocationService.class));
             var proxyFactory = new ProxyFactory(service);
             proxyFactory.setProxyTargetClass(true);
             proxyFactory.addAdvice(new TransactionInterceptor(manager, new AnnotationTransactionAttributeSource()));

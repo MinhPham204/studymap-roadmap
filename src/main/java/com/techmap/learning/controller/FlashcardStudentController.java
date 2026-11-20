@@ -1,5 +1,7 @@
 package com.techmap.learning.controller;
 
+import org.springframework.web.bind.annotation.RequestParam;
+
 import com.techmap.learning.dto.ApiResponse;
 import com.techmap.learning.dto.flashcard.FlashcardDtos;
 import com.techmap.learning.service.FlashcardService;
@@ -50,8 +52,9 @@ public class FlashcardStudentController {
   }
 
   @PostMapping("/sets/{setId}/sessions")
-  public ApiResponse<FlashcardDtos.SessionResponse> start(@PathVariable String setId) {
-    return response("Flashcard session started", flashcardService.startSession(setId, userId()));
+  public ApiResponse<FlashcardDtos.SessionResponse> start(@PathVariable String setId,
+      @RequestParam(required = false) String allocationId, @RequestParam(required = false) String logicalActivityId) {
+    return response("Flashcard session started", flashcardService.startSession(setId, userId(), allocationId, logicalActivityId));
   }
 
   @GetMapping("/sessions/{sessionId}")

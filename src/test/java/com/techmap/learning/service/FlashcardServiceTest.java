@@ -234,7 +234,7 @@ class FlashcardServiceTest {
         .build();
     existing.setId("session-1");
     when(setRepository.findByIdAndDeletedFalse("set-1")).thenReturn(Optional.of(set));
-    when(sessionRepository.findFirstBySetIdAndStudentIdAndStatusOrderByCreatedAtDesc(
+    when(sessionRepository.findFirstBySetIdAndStudentIdAndAllocationIdIsNullAndStatusOrderByCreatedAtDesc(
         "set-1", "student-1", FlashcardStudySession.Status.IN_PROGRESS)).thenReturn(Optional.of(existing));
     var roadmap = com.techmap.roadmap.entity.RoadMap.builder()
         .permissions(List.of(com.techmap.roadmap.entity.RoadMapAccessPermission.builder()
@@ -296,7 +296,7 @@ class FlashcardServiceTest {
         RoadmapActivityAttachment.builder().assetType(RoadmapActivityAttachment.AssetType.FLASHCARD).assetId("set-1").build()
     )).build());
     when(setRepository.findByIdAndDeletedFalse("set-1")).thenReturn(Optional.of(set));
-    when(sessionRepository.findFirstBySetIdAndStudentIdAndStatusOrderByCreatedAtDesc(
+    when(sessionRepository.findFirstBySetIdAndStudentIdAndAllocationIdIsNullAndStatusOrderByCreatedAtDesc(
         "set-1", "student-1", FlashcardStudySession.Status.IN_PROGRESS)).thenReturn(Optional.empty());
     when(sessionRepository.save(any(FlashcardStudySession.class))).thenAnswer(invocation -> {
       var saved = invocation.getArgument(0, FlashcardStudySession.class); saved.setId("session-1"); return saved;
@@ -323,26 +323,29 @@ class FlashcardServiceTest {
         .cards(List.of(card("card-1", "Front", "Back", 0))).build();
     set.setId("set-class"); set.setDeleted(false);
     var classroom = new com.techmap.classes.Classroom(); classroom.setId("class-1");
+    when(mongo.findById("class-1", com.techmap.classes.Classroom.class)).thenReturn(classroom);
     classroom.setStudents(List.of(new com.techmap.classes.Classroom.Student("student-1", "Student", null)));
     var allocation = com.techmap.classes.ClassRoadmapAllocation.builder().id("allocation-1").classId("class-1").roadmapId("roadmap-1").build();
-    var placement = com.techmap.classes.ClassActivityPlacement.builder().allocationId("allocation-1").roadmapId("roadmap-1")
+    var placement = com.techmap.classes.ClassActivityPlacement.builder().logicalActivityId("activity-1").allocationId("allocation-1").roadmapId("roadmap-1")
         .assetType(com.techmap.roadmap.entity.RoadmapActivityAttachment.AssetType.FLASHCARD).assetId("set-class").active(true).build();
+    when(roadmapVersions.getCurrent("roadmap-1")).thenReturn(RoadmapPublishedResponse.builder().name("Roadmap").attachments(List.of()).build());
     when(mongo.find(any(org.springframework.data.mongodb.core.query.Query.class), org.mockito.ArgumentMatchers.eq(com.techmap.classes.Classroom.class)))
         .thenReturn(List.of(classroom), List.of(classroom));
     when(mongo.find(any(org.springframework.data.mongodb.core.query.Query.class), org.mockito.ArgumentMatchers.eq(com.techmap.classes.ClassRoadmapAllocation.class)))
         .thenReturn(List.of(allocation), List.of(allocation));
     when(placements.listForLearner("class-1", "allocation-1", "student-1")).thenReturn(List.of(placement));
-    when(setRepository.findById("set-class")).thenReturn(Optional.of(set));
     when(setRepository.findByIdAndDeletedFalse("set-class")).thenReturn(Optional.of(set));
     when(roadMapRepository.findByIdAndIsDeletedFalse("roadmap-1")).thenReturn(Optional.of(com.techmap.roadmap.entity.RoadMap.builder().name("Roadmap").permissions(List.of()).build()));
-    when(sessionRepository.findFirstBySetIdAndStudentIdAndStatusOrderByCreatedAtDesc("set-class", "student-1", FlashcardStudySession.Status.IN_PROGRESS))
-        .thenReturn(Optional.empty());
+    when(allocations.requireLearnerActivity("allocation-1", "activity-1", RoadmapActivityAttachment.AssetType.FLASHCARD, "set-class", "student-1"))
+        .thenReturn(new ClassRoadmapAllocationService.ActivityAccess(allocation, "activity-1", "placement-1", null));
+    when(allocations.effectiveSchedule(allocation, null, "activity-1"))
+        .thenReturn(new com.techmap.classes.ClassRoadmapAllocationDtos.EffectiveSchedule(null, null));
     when(sessionRepository.save(any(FlashcardStudySession.class))).thenAnswer(invocation -> {
       var saved = invocation.getArgument(0, FlashcardStudySession.class); saved.setId("session-1"); return saved;
     });
 
     var available = service.getAvailableSets("student-1");
-    var session = service.startSession("set-class", "student-1");
+    var session = service.startSession("set-class", "student-1", "allocation-1", "activity-1");
 
     assertThat(available).extracting(FlashcardDtos.SetResponse::getId).containsExactly("set-class");
     assertThat(session.getId()).isEqualTo("session-1");

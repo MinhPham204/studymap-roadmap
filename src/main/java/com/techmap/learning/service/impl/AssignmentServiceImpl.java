@@ -236,7 +236,11 @@ public class AssignmentServiceImpl implements IAssignmentService {
 
     Page<Assignment> assignments;
     if (allocationId != null && !allocationId.isBlank()) {
-      allocations.requireTeacherAllocation(allocationId, teacherId);
+      var allocation = allocations.requireTeacherAllocation(allocationId, teacherId);
+      if (roadmapId != null && !roadmapId.isBlank() && !Objects.equals(roadmapId, allocation.getRoadmapId()))
+        throw new AppException(ErrorCode.CANNOT_ACCESS_RESOURCE);
+      if (allocation.getRoadmapVersionId() == null)
+        return getCurrentPublishedAssignmentsForAllocation(allocation, roadmapVersionService.getCurrent(allocation.getRoadmapId()).name(), teacherId, page, size, pageable, true);
       assignments = assignmentRepository.findByTeacherIdAndAllocationIdAndIsDeletedFalse(teacherId, allocationId, pageable);
     } else {
       assignments = (roadmapId != null && !roadmapId.isBlank())
@@ -373,38 +377,36 @@ public class AssignmentServiceImpl implements IAssignmentService {
 
   private PageResponse<AssignmentResponse> getCurrentPublishedAssignmentsForAllocation(ClassRoadmapAllocation allocation,
       String roadmapName, String studentId, int page, int size, Pageable pageable) {
-    var published = roadmapVersionService.getCurrent(allocation.getRoadmapId());
-    java.util.Set<String> assignmentIds = new java.util.LinkedHashSet<>();
-    List<ClassActivityPlacement> placements = classActivityPlacementService.listForLearner(
-        allocation.getClassId(), allocation.getId(), studentId);
-    java.util.Set<String> overriddenActivities = placements.stream().filter(ClassActivityPlacement::isOverridesSharedActivity)
-        .map(ClassActivityPlacement::getLogicalActivityId).collect(java.util.stream.Collectors.toSet());
-    if (published.attachments() != null) {
-      published.attachments().stream()
-          .filter(item -> item.getAssetType() == RoadmapActivityAttachment.AssetType.ASSIGNMENT)
-          .filter(item -> !overriddenActivities.contains(item.getLogicalActivityId()))
-          .map(RoadmapActivityAttachment::getAssetId).forEach(assignmentIds::add);
-    }
-    placements.stream().filter(item -> item.getAssetType() == RoadmapActivityAttachment.AssetType.ASSIGNMENT)
-        .map(ClassActivityPlacement::getAssetId).forEach(assignmentIds::add);
-    List<Assignment> assignments = assignmentIds.stream().map(id -> assignmentRepository.findByIdAndIsDeletedFalse(id).orElse(null))
-        .filter(Objects::nonNull)
-        .peek(item -> item.setRoadmapId(allocation.getRoadmapId()))
-        .sorted(java.util.Comparator.comparing(Assignment::getEndDate,
-            java.util.Comparator.nullsLast(java.util.Comparator.naturalOrder())))
-        .toList();
-    int start = Math.min(pageable.getOffset() > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) pageable.getOffset(), assignments.size());
-    int end = Math.min(start + size, assignments.size());
-    Page<Assignment> assignmentPage = new PageImpl<>(assignments.subList(start, end), pageable, assignments.size());
-    return toPageResponse(assignmentPage, page, size, assignment -> {
+    return getCurrentPublishedAssignmentsForAllocation(allocation, roadmapName, studentId, page, size, pageable, false);
+  }
+
+  private PageResponse<AssignmentResponse> getCurrentPublishedAssignmentsForAllocation(ClassRoadmapAllocation allocation,
+      String roadmapName, String actorId, int page, int size, Pageable pageable, boolean teacher) {
+    var items = allocations.learningItems(allocation.getClassId(), allocation.getId(), actorId).stream()
+        .filter(item -> item.assetType() == RoadmapActivityAttachment.AssetType.ASSIGNMENT).toList();
+    int start = (int) Math.min(pageable.getOffset(), items.size());
+    int end = Math.min(start + size, items.size());
+    var responses = items.subList(start, end).stream().map(item -> {
+      Assignment assignment = assignmentRepository.findByIdAndIsDeletedFalse(item.assetId()).orElseThrow(() -> new AppException(ErrorCode.ASSIGNMENT_NOT_FOUND));
       AssignmentResponse response = assignmentMapper.toAssignmentResponse(assignment);
       response.setAllocationId(allocation.getId());
+      response.setRoadmapId(allocation.getRoadmapId());
+      response.setLogicalActivityId(item.logicalActivityId());
       response.setRoadmapVersionId(null);
       enrichAssignmentResponse(response, assignment, roadmapName);
-      assignmentSubmissionRepository.findByAssignmentIdAndStudentIdAndIsDeletedFalse(assignment.getId(), studentId)
-          .ifPresent(submission -> enrichStudentSubmissionState(response, submission));
+      response.setEffectiveStartAt(item.effectiveStartAt()); response.setEffectiveDeadlineAt(item.effectiveDeadlineAt());
+      response.setStartDate(item.effectiveStartAt() == null ? null : Date.from(item.effectiveStartAt()));
+      response.setEndDate(item.effectiveDeadlineAt() == null ? null : Date.from(item.effectiveDeadlineAt()));
+      response.setCanGrade(teacher); response.setCanSubmit(!teacher); response.setCanEditSubmission(!teacher);
+      response.setWorkspaceStatus(item.effectiveDeadlineAt() != null && java.time.Instant.now().isAfter(item.effectiveDeadlineAt()) ? "OVERDUE" : "OPEN");
+      if (!teacher) assignmentSubmissionRepository.findByAssignmentIdAndStudentIdOrderBySubmissionRoundDescSubmittedAtDesc(assignment.getId(), actorId).stream()
+          .filter(value -> Objects.equals(allocation.getId(), value.getAllocationId()) && Objects.equals(item.logicalActivityId(), value.getLogicalActivityId()))
+          .findFirst().ifPresent(submission -> { enrichStudentSubmissionState(response, submission);
+            response.setCanSubmit(submission.getSubmittedAt() == null); response.setCanEditSubmission(submission.getSubmittedAt() == null); });
       return response;
-    }, false);
+    }).toList();
+    return PageResponse.<AssignmentResponse>builder().data(responses).currentPage(page).pageSize(size)
+        .totalElements((long) items.size()).totalPages((items.size() + size - 1) / size).build();
   }
 
   // --- helpers ---

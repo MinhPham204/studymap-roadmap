@@ -217,6 +217,7 @@ public interface QuizAttemptService {
    */
   QuizAttemptStatusResponse startAttemptWithQuestions(String quizId, String studentId, String studentName);
   QuizAttemptStatusResponse startAttemptWithQuestions(String quizId, String studentId, String studentName, String allocationId);
+  QuizAttemptStatusResponse startAttemptWithQuestions(String quizId, String studentId, String studentName, String allocationId, String logicalActivityId);
 
   /**
    * Auto-save attempt progress (answers, flagged questions).
@@ -247,11 +248,14 @@ public interface QuizAttemptService {
    */
   int getAttemptCount(String quizId, String studentId);
   int getAttemptCount(String quizId, String studentId, String allocationId);
+  int getAttemptCount(String quizId, String studentId, String allocationId, String logicalActivityId);
 
   GetQuizAttemptActiveResponse getActiveAttempt(String quizId, String studentId, String allocationId);
+  GetQuizAttemptActiveResponse getActiveAttempt(String quizId, String studentId, String allocationId, String logicalActivityId);
   GetQuizAttemptActiveResponse getHistoricalActiveAttempt(String quizId, String studentId, String allocationId, String roadmapVersionId);
 
   List<QuizAttemptSummaryResponse> getStudentAttemptsForQuiz(String quizId, String studentId, String allocationId);
+  List<QuizAttemptSummaryResponse> getStudentAttemptsForQuiz(String quizId, String studentId, String allocationId, String logicalActivityId);
 
   /**
    * Get the full attempt status including quiz info, student-safe questions,

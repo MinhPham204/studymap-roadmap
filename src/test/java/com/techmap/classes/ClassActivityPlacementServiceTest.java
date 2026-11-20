@@ -25,6 +25,29 @@ class ClassActivityPlacementServiceTest {
     private final ClassActivityPlacementService service = new ClassActivityPlacementService(mongo, allocations, versions);
 
     @Test
+    void unpublishedManualAssetCannotBeSelectedForLearners() {
+        when(allocations.requireTeacherAllocation("allocation-1", "teacher-1")).thenReturn(
+                ClassRoadmapAllocation.builder().id("allocation-1").classId("class-1").roadmapId("roadmap-1").build());
+        when(versions.getCurrent("roadmap-1")).thenReturn(RoadmapPublishedResponse.builder().roadmapId("roadmap-1").build());
+        when(mongo.findById("draft", Quiz.class)).thenReturn(Quiz.builder().teacherId("teacher-1").visible(false).build());
+        assertThatThrownBy(() -> service.place("class-1", "allocation-1", new ClassActivityPlacementRequest("request",
+                RoadmapActivityAttachment.Scope.ROADMAP, null, RoadmapActivityAttachment.AssetType.QUIZ, "draft", 0), "teacher-1"))
+                .isInstanceOf(AppException.class);
+        verify(mongo, never()).insert(any(ClassActivityPlacement.class));
+    }
+
+    @Test
+    void learnerInventoryDoesNotExposeAnUnpublishedClassDraft() {
+        when(allocations.requireLearnerAllocation("allocation-1", "student-1")).thenReturn(
+                ClassRoadmapAllocation.builder().id("allocation-1").classId("class-1").roadmapId("roadmap-1").build());
+        when(versions.getCurrent("roadmap-1")).thenReturn(RoadmapPublishedResponse.builder().roadmapId("roadmap-1").build());
+        when(mongo.find(any(org.springframework.data.mongodb.core.query.Query.class), eq(ClassActivityPlacement.class)))
+                .thenReturn(List.of(ClassActivityPlacement.builder().assetType(RoadmapActivityAttachment.AssetType.QUIZ).assetId("draft").build()));
+        when(mongo.findById("draft", Quiz.class)).thenReturn(Quiz.builder().visible(false).build());
+        assertThat(service.listForLearner("class-1", "allocation-1", "student-1")).isEmpty();
+    }
+
+    @Test
     void createsClassPlacementOnlyForNodeInCurrentPublishedAndOwnedQuiz() {
         when(allocations.requireTeacherAllocation("allocation-1", "teacher-1"))
                 .thenReturn(ClassRoadmapAllocation.builder().id("allocation-1").classId("class-1")
@@ -82,7 +105,7 @@ class ClassActivityPlacementServiceTest {
                         .roadmapId("roadmap-1").build());
         when(versions.getCurrent("roadmap-1")).thenReturn(RoadmapPublishedResponse.builder().roadmapId("roadmap-1")
                 .nodes(List.of(Node.builder().nodeId("node-1").build())).build());
-        when(mongo.findById("set-1", FlashcardSet.class)).thenReturn(FlashcardSet.builder().teacherId("teacher-1").build());
+        when(mongo.findById("set-1", FlashcardSet.class)).thenReturn(FlashcardSet.builder().teacherId("teacher-1").visible(true).build());
         when(mongo.insert(any(ClassActivityPlacement.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
         var result = service.place("class-1", "allocation-1", new ClassActivityPlacementRequest(
@@ -130,13 +153,16 @@ class ClassActivityPlacementServiceTest {
 
     @Test
     void learnerReadsOnlyThePlacementListForTheirOwnAllocation() {
+        when(versions.getCurrent("roadmap-1")).thenReturn(RoadmapPublishedResponse.builder().roadmapId("roadmap-1").build());
+        when(mongo.findById("quiz-1", Quiz.class)).thenReturn(Quiz.builder().visible(true).build());
+        when(mongo.findById("quiz-2", Quiz.class)).thenReturn(Quiz.builder().visible(true).build());
         when(allocations.requireLearnerAllocation("allocation-1", "student-1"))
                 .thenReturn(ClassRoadmapAllocation.builder().id("allocation-1").classId("class-1").roadmapId("roadmap-1").build());
         when(allocations.requireLearnerAllocation("allocation-2", "student-2"))
                 .thenReturn(ClassRoadmapAllocation.builder().id("allocation-2").classId("class-2").roadmapId("roadmap-1").build());
         when(mongo.find(any(org.springframework.data.mongodb.core.query.Query.class), eq(ClassActivityPlacement.class)))
-                .thenReturn(List.of(ClassActivityPlacement.builder().allocationId("allocation-1").assetId("quiz-1").build()))
-                .thenReturn(List.of(ClassActivityPlacement.builder().allocationId("allocation-2").assetId("quiz-2").build()));
+                .thenReturn(List.of(ClassActivityPlacement.builder().allocationId("allocation-1").assetType(RoadmapActivityAttachment.AssetType.QUIZ).assetId("quiz-1").build()))
+                .thenReturn(List.of(ClassActivityPlacement.builder().allocationId("allocation-2").assetType(RoadmapActivityAttachment.AssetType.QUIZ).assetId("quiz-2").build()));
 
         var first = service.listForLearner("class-1", "allocation-1", "student-1");
         var second = service.listForLearner("class-2", "allocation-2", "student-2");

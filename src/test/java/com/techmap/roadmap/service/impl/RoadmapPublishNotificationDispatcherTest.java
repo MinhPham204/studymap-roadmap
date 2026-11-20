@@ -96,7 +96,8 @@ class RoadmapPublishNotificationDispatcherTest {
 
         verify(publisher).publish(argThat(message -> "ROADMAP_UPDATED".equals(message.getTemplateKey())
                 && "student-1".equals(message.getReceiverUserId())
-                && "roadmap-1".equals(message.getReferenceId())
+                && "CLASS_ALLOCATION".equals(message.getReferenceType())
+                && message.getReferenceId().contains("\"allocationId\":\"allocation-1\"")
                 && message.getMetadata().get("eventId").equals("outbox-1:allocation-1:student-1")
                 && message.getMetadata().get("changeSummary").contains("learning topic was updated")));
         verify(mongo).updateFirst(any(Query.class), any(Update.class), eq(RoadmapPublishEvent.class));
@@ -108,6 +109,7 @@ class RoadmapPublishNotificationDispatcherTest {
         MongoTemplate mongo = mock(MongoTemplate.class);
         NotificationStreamPublisher publisher = mock(NotificationStreamPublisher.class);
         RoadmapPublishNotificationDispatcher dispatcher = new RoadmapPublishNotificationDispatcher(mongo, publisher);
+        stubRedoAudience(mongo);
         var requirement = com.techmap.learning.entity.LearningRedoRequirement.builder().id("redo-1")
                 .allocationId("allocation-1").roadmapId("roadmap-1").studentId("student-1")
                 .reason("Updated instructions").notificationStatus("PENDING").build();
@@ -132,6 +134,7 @@ class RoadmapPublishNotificationDispatcherTest {
         NotificationStreamPublisher publisher = mock(NotificationStreamPublisher.class);
         doThrow(new IllegalStateException("broker unavailable")).when(publisher).publish(any());
         RoadmapPublishNotificationDispatcher dispatcher = new RoadmapPublishNotificationDispatcher(mongo, publisher);
+        stubRedoAudience(mongo);
         var requirement = com.techmap.learning.entity.LearningRedoRequirement.builder().id("redo-1")
                 .allocationId("allocation-1").roadmapId("roadmap-1").studentId("student-1")
                 .notificationStatus("PENDING").build();
@@ -143,5 +146,13 @@ class RoadmapPublishNotificationDispatcherTest {
         dispatcher.dispatchPending();
 
         verify(mongo, never()).updateFirst(any(Query.class), any(Update.class), eq(com.techmap.learning.entity.LearningRedoRequirement.class));
+    }
+
+    private void stubRedoAudience(MongoTemplate mongo) {
+        when(mongo.findById("allocation-1", ClassRoadmapAllocation.class)).thenReturn(
+                ClassRoadmapAllocation.builder().id("allocation-1").classId("class-1").roadmapId("roadmap-1").build());
+        Classroom classroom = new Classroom(); classroom.setId("class-1");
+        classroom.setStudents(List.of(new Classroom.Student("student-1", "Student", java.time.Instant.now())));
+        when(mongo.findById("class-1", Classroom.class)).thenReturn(classroom);
     }
 }

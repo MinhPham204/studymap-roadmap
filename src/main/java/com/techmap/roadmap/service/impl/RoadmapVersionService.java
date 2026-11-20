@@ -6,6 +6,7 @@ import com.techmap.roadmap.dto.response.roadmap.RoadmapPublishedResponse;
 import com.techmap.roadmap.entity.RoadmapDraftCheckpoint;
 import com.techmap.roadmap.entity.RoadmapDraft;
 import com.techmap.roadmap.entity.RoadmapPublishedVersion;
+import com.techmap.roadmap.entity.LegacyClassPublishedSnapshot;
 import com.techmap.roadmap.entity.RoadmapPublishedCurrent;
 import com.techmap.roadmap.entity.RoadmapPublishEvent;
 import com.techmap.roadmap.entity.RoadmapActivityAttachment;
@@ -116,6 +117,7 @@ public class RoadmapVersionService {
         }
         changes = new java.util.ArrayList<>(diffAttachments(changes, previous == null ? List.of() : previous.getAttachments(),
                 staged.getAttachments()));
+        appendNewResources(changes, previous == null ? previouslyPublishedNodes(roadmapId) : previous.getNodes(), staged.getNodes());
         for (var resolution : placementResolutions) {
             if (!java.util.Objects.equals(eventId, resolution.getPublishEventId())) continue;
             changes.add(RoadmapPublishEvent.Change.builder()
@@ -515,6 +517,37 @@ public class RoadmapVersionService {
         pending.forEach(this::ensureOutboxEvents);
     }
 
+    /** Metadata projection with the same current-first/legacy-fallback contract as getCurrent. */
+    public Map<String, RoadmapPublishedResponse> getCurrentSummaries(List<String> roadmapIds) {
+        if (roadmapIds.isEmpty()) return Map.of();
+        Query currentQuery = Query.query(Criteria.where("_id").in(roadmapIds));
+        currentQuery.fields().include("name").include("description").include("category");
+        Map<String, RoadmapPublishedResponse> summaries = new java.util.LinkedHashMap<>();
+        mongoTemplate.find(currentQuery, RoadmapPublishedCurrent.class).forEach(value ->
+                summaries.put(value.getRoadmapId(), toCurrentResponse(value)));
+        List<String> missing = roadmapIds.stream().filter(id -> !summaries.containsKey(id)).toList();
+        if (!missing.isEmpty()) {
+            Query legacyQuery = Query.query(Criteria.where("roadmapId").in(missing))
+                    .with(Sort.by(Sort.Direction.DESC, "versionNumber"));
+            legacyQuery.fields().include("roadmapId").include("name").include("description").include("category");
+            mongoTemplate.find(legacyQuery, RoadmapPublishedVersion.class).forEach(value ->
+                    summaries.putIfAbsent(value.getRoadmapId(), RoadmapPublishedResponse.builder()
+                            .roadmapId(value.getRoadmapId()).name(value.getName()).description(value.getDescription())
+                            .category(value.getCategory()).build()));
+        }
+        List<String> classLegacyIds = roadmapIds.stream().filter(id -> !summaries.containsKey(id)).toList();
+        if (!classLegacyIds.isEmpty()) {
+            Query query = legacyClassPublishedQuery(classLegacyIds);
+            query.fields().include("roadmapId").include("ownerId").include("name").include("description").include("publishedAt");
+            Map<String, List<LegacyClassPublishedSnapshot>> candidates = mongoTemplate.find(query, LegacyClassPublishedSnapshot.class)
+                    .stream().collect(java.util.stream.Collectors.groupingBy(LegacyClassPublishedSnapshot::getRoadmapId));
+            candidates.forEach((id, snapshots) -> {
+                if (snapshots.size() == 1) summaries.put(id, legacyClassPublishedResponse(snapshots.getFirst()));
+            });
+        }
+        return summaries;
+    }
+
     public RoadmapPublishedResponse getCurrent(String roadmapId) {
         RoadmapPublishedCurrent current = mongoTemplate.findById(roadmapId, RoadmapPublishedCurrent.class);
         if (current != null) return toCurrentResponse(current);
@@ -523,7 +556,12 @@ public class RoadmapVersionService {
         RoadmapPublishedVersion legacy = mongoTemplate.findOne(
                 Query.query(Criteria.where("roadmapId").is(roadmapId))
                         .with(Sort.by(Sort.Direction.DESC, "versionNumber")), RoadmapPublishedVersion.class);
-        if (legacy == null) throw new AppException(ErrorCode.ROADMAP_VERSION_NOT_FOUND);
+        if (legacy == null) {
+            List<LegacyClassPublishedSnapshot> snapshots = mongoTemplate.find(legacyClassPublishedQuery(List.of(roadmapId)).limit(2),
+                    LegacyClassPublishedSnapshot.class);
+            if (snapshots.size() != 1) throw new AppException(ErrorCode.ROADMAP_VERSION_NOT_FOUND);
+            return legacyClassPublishedResponse(snapshots.getFirst());
+        }
         return RoadmapPublishedResponse.builder().roadmapId(roadmapId)
                 .publishEventId(null).checkpointId(legacy.getCheckpointId())
                 .checkpointSequence(legacy.getCheckpointSequence()).name(legacy.getName())
@@ -531,6 +569,31 @@ public class RoadmapVersionService {
                 .category(legacy.getCategory()).publishedBy(legacy.getPublishedBy())
                 .attachments(List.of())
                 .publishedAt(legacy.getPublishedAt()).build();
+    }
+
+    public List<com.techmap.learning.entity.FlashcardSet> getLegacyClassFlashcards(String roadmapId) {
+        if (mongoTemplate.findById(roadmapId, RoadmapPublishedCurrent.class) != null
+                || mongoTemplate.exists(Query.query(Criteria.where("roadmapId").is(roadmapId)), RoadmapPublishedVersion.class)) {
+            return List.of();
+        }
+        var snapshots = mongoTemplate.find(legacyClassPublishedQuery(List.of(roadmapId)).limit(2), LegacyClassPublishedSnapshot.class);
+        return snapshots.size() == 1 && snapshots.getFirst().getFlashcards() != null
+                ? snapshots.getFirst().getFlashcards() : List.of();
+    }
+
+    private Query legacyClassPublishedQuery(List<String> roadmapIds) {
+        return Query.query(Criteria.where("roadmapId").in(roadmapIds)
+                .and("_class").is("com.techmap.classes.PublishedVersion")
+                .and("publishedAt").ne(null));
+    }
+
+    private RoadmapPublishedResponse legacyClassPublishedResponse(LegacyClassPublishedSnapshot snapshot) {
+        // Never turn a mutable RoadMap/Draft into Published or fabricate publication/result identities.
+        return RoadmapPublishedResponse.builder().roadmapId(snapshot.getRoadmapId())
+                .name(snapshot.getName()).description(snapshot.getDescription())
+                .nodes(snapshot.getNodes() == null ? List.of() : snapshot.getNodes())
+                .edges(snapshot.getEdges() == null ? List.of() : snapshot.getEdges())
+                .attachments(List.of()).publishedBy(snapshot.getOwnerId()).publishedAt(snapshot.getPublishedAt()).build();
     }
 
     private RoadmapPublishedResponse toCurrentResponse(RoadmapPublishedCurrent current) {
@@ -543,6 +606,35 @@ public class RoadmapVersionService {
                 .lastPublishChanges(current.getLastPublishChanges() == null ? List.of() : current.getLastPublishChanges())
                 .placementResolutions(current.getPlacementResolutions() == null ? List.of() : current.getPlacementResolutions())
                 .publishedAt(current.getPublishedAt()).build();
+    }
+
+    private List<com.techmap.roadmap.entity.Node> previouslyPublishedNodes(String roadmapId) {
+        try {
+            return getCurrent(roadmapId).nodes();
+        } catch (AppException exception) {
+            if (exception.getErrorCode() == ErrorCode.ROADMAP_VERSION_NOT_FOUND) return List.of();
+            throw exception;
+        }
+    }
+
+    static void appendNewResources(List<RoadmapPublishEvent.Change> changes,
+                                   List<com.techmap.roadmap.entity.Node> oldNodes,
+                                   List<com.techmap.roadmap.entity.Node> newNodes) {
+        var seen = new java.util.HashSet<String>();
+        if (oldNodes != null) for (var node : oldNodes) {
+            if (node.getResources() == null) continue;
+            for (var resource : node.getResources()) seen.add(resource.getResourceId());
+        }
+        if (newNodes == null) return;
+        for (var node : newNodes) {
+            if (node.getResources() == null || node.getNodeId() == null) continue;
+            for (var resource : node.getResources()) {
+                String id = resource.getResourceId();
+                if (id == null || id.isBlank() || !seen.add(id)) continue;
+                changes.add(RoadmapPublishEvent.Change.builder().type("RESOURCE_PUBLISHED")
+                        .logicalId(node.getNodeId()).assetIdAfter(id).build());
+            }
+        }
     }
 
     private List<RoadmapPublishEvent.Change> diff(List<com.techmap.roadmap.entity.Node> oldNodes,

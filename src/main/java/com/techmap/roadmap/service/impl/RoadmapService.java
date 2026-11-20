@@ -80,6 +80,7 @@ public class RoadmapService implements IRoadMapService {
         PaymentRestClient paymentRestClient;
         MongoTemplate mongoTemplate;
         RoadmapCatalogEnricher roadmapCatalogEnricher;
+        com.techmap.classes.ClassRoadmapAllocationService classRoadmapAllocationService;
 
         public CreateRoadMapResponse create(CreateRoadMapRequest roadmapRequest) {
                 RoadMap roadMap = roadmapMapper.toRoadMap(roadmapRequest);
@@ -520,6 +521,10 @@ public class RoadmapService implements IRoadMapService {
                 CatalogSort catalogSort = parseCatalogSort(sort);
                 Pageable pageable = PageRequest.of(page - 1, size);
                 boolean hasSearch = StringUtils.hasText(search);
+                List<RoadmapResponse> assigned = classRoadmapAllocationService.listSharedRoadmaps(userId, search, categoryId);
+                if (!assigned.isEmpty()) {
+                        return sharedCatalogWithAllocations(page, size, search, categoryId, catalogSort, userId, assigned);
+                }
                 Page<RoadMap> pageRoadMapData;
                 if (StringUtils.hasText(categoryId) || catalogSort != null) {
                         Criteria base = Criteria.where("permissions")
@@ -545,6 +550,32 @@ public class RoadmapService implements IRoadMapService {
                                 .totalElements(pageRoadMapData.getTotalElements())
                                 .data(listRoadMapResponse)
                                 .build();
+        }
+
+        private PageResponse<RoadmapResponse> sharedCatalogWithAllocations(int page, int size, String search,
+                        String categoryId, CatalogSort sort, String userId, List<RoadmapResponse> assigned) {
+                Page<RoadMap> direct = StringUtils.hasText(search)
+                        ? roadMapRepository.findSharedRoadmapsByName(userId, buildNameRegex(search), Pageable.unpaged())
+                        : roadMapRepository.findSharedRoadmaps(userId, Pageable.unpaged());
+                var combined = new ArrayList<>(toRoadmapResponses(direct.getContent(), true, true,
+                        RoadmapCatalogEnricher.Source.BY_PERMISSION, userId));
+                if (StringUtils.hasText(categoryId)) combined.removeIf(item -> item.getCategory() == null
+                        || !categoryId.trim().equals(item.getCategory().getId()));
+                combined.addAll(assigned);
+                Comparator<RoadmapResponse> tie = Comparator.comparing(RoadmapResponse::getId,
+                        Comparator.nullsLast(Comparator.naturalOrder())).thenComparing(RoadmapResponse::getAllocationId,
+                        Comparator.nullsFirst(Comparator.naturalOrder()));
+                Comparator<RoadmapResponse> order = sort == CatalogSort.NAME
+                        ? Comparator.comparing(RoadmapResponse::getName, Comparator.nullsLast(String.CASE_INSENSITIVE_ORDER)).thenComparing(tie)
+                        : sort == CatalogSort.UPDATED
+                        ? Comparator.comparing(RoadmapResponse::getUpdatedAt, Comparator.nullsLast(Comparator.<java.time.Instant>reverseOrder())).thenComparing(tie)
+                        : tie;
+                combined.sort(order);
+                int from = (int) Math.min((long) (page - 1) * size, combined.size());
+                int to = Math.min(from + size, combined.size());
+                return PageResponse.<RoadmapResponse>builder().currentPage(page).pageSize(size)
+                        .totalPages((combined.size() + size - 1) / size).totalElements(combined.size())
+                        .data(List.copyOf(combined.subList(from, to))).build();
         }
 
         @Override

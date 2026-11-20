@@ -96,22 +96,31 @@ public class AssignmentSubmissionServiceImpl implements IAssignmentSubmissionSer
                 String studentId = AuthenticationUtil.getUserIdFromToken();
                 com.techmap.classes.ClassRoadmapAllocation allocation = null;
                 String targetAllocationId = assignment.getAllocationId() != null ? assignment.getAllocationId() : request.getAllocationId();
+                if (assignment.getAllocationId() != null && request.getAllocationId() != null && !Objects.equals(assignment.getAllocationId(), request.getAllocationId()))
+                        throw new AppException(ErrorCode.FORBIDDEN);
+                boolean legacy = assignment.getAllocationId() != null && assignment.getRoadmapVersionId() != null;
+                var access = targetAllocationId == null || legacy ? null : allocations.requireLearnerActivity(targetAllocationId, request.getLogicalActivityId(),
+                        RoadmapActivityAttachment.AssetType.ASSIGNMENT, assignmentId, studentId);
                 if (targetAllocationId == null) ensureRoadmapAccess(assignment.getRoadmapId());
-                else allocation = allocations.requireLearnerAllocationForRoadmap(targetAllocationId, assignment.getRoadmapId(), studentId);
-                if (!assignment.isVisible()) {
+                else allocation = legacy ? allocations.requireLearnerAllocationForRoadmap(targetAllocationId, assignment.getRoadmapId(), studentId) : access.allocation();
+                String targetRoadmapId = allocation == null ? assignment.getRoadmapId() : allocation.getRoadmapId();
+                if ((allocation == null || legacy) && !assignment.isVisible()) {
                         throw new AppException(ErrorCode.ASSIGNMENT_NOT_FOUND);
                 }
-                ActivityIdentity activityIdentity = resolveActivityIdentity(assignment);
+                ActivityIdentity activityIdentity = access == null ? resolveActivityIdentity(assignment)
+                        : new ActivityIdentity(access.logicalActivityId(), access.placementId());
                 var redo = targetAllocationId == null ? null : redoRequirements.pending(
                                 targetAllocationId, activityIdentity.logicalActivityId(), assignmentId, studentId);
                 List<AssignmentSubmission> previousSubmissions = assignmentSubmissionRepository
-                                .findByAssignmentIdAndStudentIdOrderBySubmissionRoundDescSubmittedAtDesc(assignmentId, studentId);
+                                .findByAssignmentIdAndStudentIdOrderBySubmissionRoundDescSubmittedAtDesc(assignmentId, studentId).stream()
+                                .filter(item -> Objects.equals(targetAllocationId, item.getAllocationId())
+                                        && (legacy || access == null || Objects.equals(access.logicalActivityId(), item.getLogicalActivityId()))).toList();
                 AssignmentSubmission latestSubmission = previousSubmissions.isEmpty() ? null : previousSubmissions.get(0);
                 boolean startingRedo = redo != null;
                 AssignmentSubmission submission = startingRedo
                                 ? AssignmentSubmission.builder()
                                                 .assignmentId(assignmentId)
-                                                .roadmapId(assignment.getRoadmapId())
+                                                .roadmapId(targetRoadmapId)
                                                 .allocationId(targetAllocationId)
                                                 .roadmapVersionId(assignment.getRoadmapVersionId() != null ? assignment.getRoadmapVersionId()
                                                         : allocation == null ? null : allocation.getRoadmapVersionId())
@@ -131,7 +140,7 @@ public class AssignmentSubmissionServiceImpl implements IAssignmentSubmissionSer
                                 : latestSubmission != null
                                 ? latestSubmission : AssignmentSubmission.builder()
                                                 .assignmentId(assignmentId)
-                                                .roadmapId(assignment.getRoadmapId())
+                                                .roadmapId(targetRoadmapId)
                                                 .allocationId(targetAllocationId)
                                                 .roadmapVersionId(assignment.getRoadmapVersionId() != null ? assignment.getRoadmapVersionId()
                                                         : allocation == null ? null : allocation.getRoadmapVersionId())
@@ -161,12 +170,12 @@ public class AssignmentSubmissionServiceImpl implements IAssignmentSubmissionSer
                 if (!startingRedo && (submission.getSubmittedAt() != null || submission.getStatus() == ESubmissionStatus.GRADED)) {
                         throw new AppException(ErrorCode.ASSIGNMENT_SUBMISSION_NOT_FOUND);
                 }
-                ensureSubmissionWindowOpen(assignment);
+                if (allocation == null || legacy) ensureSubmissionWindowOpen(assignment);
 
                 List<String> submittedFileIds = normalizeFileIds(request.getFileIds());
                 validateSubmissionPayload(assignment, request, submittedFileIds, studentId);
 
-                submission.setRoadmapId(assignment.getRoadmapId());
+                submission.setRoadmapId(targetRoadmapId);
                 submission.setAllocationId(targetAllocationId);
                 submission.setRoadmapVersionId(assignment.getRoadmapVersionId() != null ? assignment.getRoadmapVersionId()
                         : allocation == null ? null : allocation.getRoadmapVersionId());
@@ -178,6 +187,11 @@ public class AssignmentSubmissionServiceImpl implements IAssignmentSubmissionSer
                 submission.setGrade(null);
                 submission.setFeedback(null);
                 submission.setSubmittedAt(new Date());
+                if (allocation != null && !legacy) {
+                        var schedule = allocations.effectiveSchedule(allocation, access.nodeId(), access.logicalActivityId());
+                        submission.setEffectiveDeadlineAt(schedule.deadlineAt());
+                        submission.setLate(schedule.deadlineAt() != null && submission.getSubmittedAt().toInstant().isAfter(schedule.deadlineAt()));
+                }
 
                 AssignmentSubmission saved = assignmentSubmissionRepository.save(submission);
                 redoRequirements.complete(saved.getRedoRequirementId(), saved.getId());
@@ -241,17 +255,31 @@ public class AssignmentSubmissionServiceImpl implements IAssignmentSubmissionSer
         @Override
         @Transactional(readOnly = true)
         public PageResponse<AssignmentSubmissionResponse> getSubmissions(String assignmentId, int page, int size) {
+                return getSubmissions(assignmentId, page, size, null, null);
+        }
+
+        @Override
+        @Transactional(readOnly = true)
+        public PageResponse<AssignmentSubmissionResponse> getSubmissions(String assignmentId, int page, int size, String allocationId, String logicalActivityId) {
                 Assignment assignment = assignmentRepository.findByIdAndIsDeletedFalse(assignmentId)
                                 .orElseThrow(() -> new AppException(ErrorCode.ASSIGNMENT_NOT_FOUND));
 
                 String currentUserId = AuthenticationUtil.getUserIdFromToken();
-                if (!Objects.equals(assignment.getTeacherId(), currentUserId)) {
+                String targetAllocation = allocationId != null ? allocationId : assignment.getAllocationId();
+                if (targetAllocation != null) allocations.requireTeacherAllocation(targetAllocation, currentUserId);
+                else if (!Objects.equals(assignment.getTeacherId(), currentUserId)) {
                         throw new AppException(ErrorCode.FORBIDDEN);
                 }
 
                 Pageable pageable = PageRequest.of(page - 1, size, Sort.by(Sort.Direction.DESC, "submittedAt"));
-                Page<AssignmentSubmission> submissionsPage = assignmentSubmissionRepository
-                                .findByAssignmentIdAndIsDeletedFalse(assignmentId, pageable);
+                Page<AssignmentSubmission> submissionsPage;
+                if (targetAllocation == null) submissionsPage = assignmentSubmissionRepository.findByAssignmentIdAndIsDeletedFalse(assignmentId, pageable);
+                else {
+                        Query query = Query.query(Criteria.where("assignmentId").is(assignmentId).and("allocationId").is(targetAllocation)
+                                .and("logicalActivityId").is(logicalActivityId).and("isDeleted").is(false));
+                        long total = mongoTemplate.count(query, AssignmentSubmission.class);
+                        submissionsPage = new org.springframework.data.domain.PageImpl<>(mongoTemplate.find(query.with(pageable), AssignmentSubmission.class), pageable, total);
+                }
 
                 Map<String, AssignmentSubmissionFileResponse> filesById = getFilesById(
                                 submissionsPage.getContent().stream()
@@ -283,10 +311,6 @@ public class AssignmentSubmissionServiceImpl implements IAssignmentSubmissionSer
                                 .orElseThrow(() -> new AppException(ErrorCode.ASSIGNMENT_NOT_FOUND));
 
                 String currentUserId = AuthenticationUtil.getUserIdFromToken();
-                if (!Objects.equals(assignment.getTeacherId(), currentUserId)) {
-                        throw new AppException(ErrorCode.FORBIDDEN);
-                }
-
                 AssignmentSubmission submission = assignmentSubmissionRepository.findById(subId)
                                 .orElseThrow(() -> new AppException(ErrorCode.ASSIGNMENT_SUBMISSION_NOT_FOUND));
 
@@ -295,7 +319,10 @@ public class AssignmentSubmissionServiceImpl implements IAssignmentSubmissionSer
                         throw new AppException(ErrorCode.ASSIGNMENT_SUBMISSION_NOT_FOUND);
                 }
 
-                ensureGradingWindowOpen(assignment);
+                if (submission.getAllocationId() != null) allocations.requireTeacherAllocation(submission.getAllocationId(), currentUserId);
+                else if (!Objects.equals(assignment.getTeacherId(), currentUserId)) throw new AppException(ErrorCode.FORBIDDEN);
+
+                if (submission.getAllocationId() == null) ensureGradingWindowOpen(assignment);
 
                 submission.setGrade(request.grade());
                 submission.setFeedback(request.feedback());
@@ -313,20 +340,35 @@ public class AssignmentSubmissionServiceImpl implements IAssignmentSubmissionSer
         @Override
         @Transactional(readOnly = true)
         public AssignmentSubmissionResponse getMySubmission(String assignmentId, String requestedAllocationId) {
+                return getMySubmission(assignmentId, requestedAllocationId, null);
+        }
+
+        @Override
+        @Transactional(readOnly = true)
+        public AssignmentSubmissionResponse getMySubmission(String assignmentId, String requestedAllocationId, String logicalActivityId) {
                 Assignment assignment = assignmentRepository.findByIdAndIsDeletedFalse(assignmentId)
                                 .orElseThrow(() -> new AppException(ErrorCode.ASSIGNMENT_NOT_FOUND));
 
                 String studentId = AuthenticationUtil.getUserIdFromToken();
                 String targetAllocationId = assignment.getAllocationId() != null ? assignment.getAllocationId() : requestedAllocationId;
+                if (assignment.getAllocationId() != null && requestedAllocationId != null && !Objects.equals(assignment.getAllocationId(), requestedAllocationId))
+                        throw new AppException(ErrorCode.FORBIDDEN);
                 if (targetAllocationId == null) ensureRoadmapAccess(assignment.getRoadmapId());
-                else allocations.requireLearnerAllocationForRoadmap(targetAllocationId, assignment.getRoadmapId(), studentId);
+                else allocations.requireLearnerAllocation(targetAllocationId, studentId);
+
+                String resolvedLogicalId = logicalActivityId;
+                if (targetAllocationId != null && logicalActivityId == null && assignment.getAllocationId() == null)
+                        resolvedLogicalId = allocations.requireLearnerActivity(targetAllocationId, null, RoadmapActivityAttachment.AssetType.ASSIGNMENT, assignmentId, studentId).logicalActivityId();
+                String resultLogicalId = resolvedLogicalId;
+                boolean legacyScope = assignment.getAllocationId() != null && assignment.getRoadmapVersionId() != null;
 
                 AssignmentSubmission submission = assignmentSubmissionRepository
                                 .findByAssignmentIdAndStudentIdOrderBySubmissionRoundDescSubmittedAtDesc(assignmentId, studentId).stream()
-                                .filter(item -> targetAllocationId == null || Objects.equals(targetAllocationId, item.getAllocationId()))
+                                .filter(item -> Objects.equals(targetAllocationId, item.getAllocationId())
+                                        && (targetAllocationId == null || legacyScope || Objects.equals(resultLogicalId, item.getLogicalActivityId())))
                                 .findFirst().orElseThrow(() -> new AppException(ErrorCode.ASSIGNMENT_SUBMISSION_NOT_FOUND));
                 if (targetAllocationId != null) {
-                        allocations.requireHistoricalLearnerVersion(targetAllocationId, assignment.getRoadmapId(),
+                        allocations.requireHistoricalLearnerVersion(targetAllocationId, submission.getRoadmapId(),
                                         submission.getRoadmapVersionId(), studentId);
                 }
 

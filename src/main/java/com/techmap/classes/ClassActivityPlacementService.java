@@ -59,6 +59,8 @@ public class ClassActivityPlacementService {
             throw new AppException(ErrorCode.METHOD_ARGUMENT_NOT_VALID);
         }
         assertOwnedSupportedAsset(request.assetType(), request.assetId(), teacherId);
+        if (requestFingerprint == null && !ClassActivityPublication.isPublished(mongo, published, request.assetType(), request.assetId()))
+            throw new AppException(ErrorCode.CANNOT_ACCESS_RESOURCE);
         ClassActivityPlacement placement = ClassActivityPlacement.builder().id(placementId).allocationId(allocationId)
                 .creationRequestId(request.requestId())
                 .creationRequestFingerprint(requestFingerprint)
@@ -176,8 +178,11 @@ public class ClassActivityPlacementService {
     public List<ClassActivityPlacement> listForLearner(String classId, String allocationId, String studentId) {
         ClassRoadmapAllocation allocation = allocations.requireLearnerAllocation(allocationId, studentId);
         if (!Objects.equals(classId, allocation.getClassId())) throw new AppException(ErrorCode.CANNOT_ACCESS_RESOURCE);
+        var published = versions.getCurrent(allocation.getRoadmapId());
         return applyPublishedResolutions(mongo.find(Query.query(Criteria.where("allocationId").is(allocationId).and("active").is(true)),
-                ClassActivityPlacement.class), allocation.getRoadmapId(), allocationId);
+                ClassActivityPlacement.class), allocation.getRoadmapId(), allocationId).stream()
+                .filter(item -> ClassActivityPublication.isPublished(mongo, published,
+                        item.getAssetType(), item.getAssetId())).toList();
     }
 
     private List<ClassActivityPlacement> applyPublishedResolutions(List<ClassActivityPlacement> placements,

@@ -1,6 +1,6 @@
 # Roadmap Service
 
-MeMap's roadmap and learning backend. Two contexts share this deployable: `com.techmap.roadmap` for roadmap graphs, sharing, progress, notes, interactions, focus/glossary; and `com.techmap.learning` for quizzes, attempts, assignments, submissions, and flashcards.
+StudyMap's roadmap and learning backend. Two contexts share this deployable: `com.techmap.roadmap` for roadmap graphs, sharing, progress, notes, interactions, focus/glossary; and `com.techmap.learning` for quizzes, attempts, assignments, submissions, and flashcards.
 
 HTTP **8083**, servlet context **`/road-map`**; gRPC **9083**. Current stack: Java 21, Spring Boot **3.5.4**, Spring Data MongoDB, Redis, gRPC, OpenFeign/HTTP clients, Apache POI, and SpringDoc. This README was checked against workspace source on 2026-10-22.
 

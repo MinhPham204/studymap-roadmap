@@ -231,18 +231,17 @@ class AssignmentSubmissionServiceImplTest {
         assignment.setId("assignment-1");
         ClassRoadmapAllocation allocation = new ClassRoadmapAllocation();
         allocation.setId("allocation-1"); allocation.setRoadmapId("roadmap-1"); allocation.setRoadmapVersionId("current-v2");
-        ClassActivityPlacement placement = ClassActivityPlacement.builder().id("placement-1")
-                .logicalActivityId("activity-1").allocationId("allocation-1").assetId("assignment-1")
-                .assetType(RoadmapActivityAttachment.AssetType.ASSIGNMENT).active(true).build();
         AssignmentSubmission old = AssignmentSubmission.builder().assignmentId("assignment-1").studentId("student-1")
+                .allocationId("allocation-1").logicalActivityId("activity-1")
                 .submissionRound(1).textContent("Original answer").submittedAt(new java.util.Date())
                 .status(ESubmissionStatus.GRADED).grade(85).feedback("Well done").fileIds(new java.util.ArrayList<>(List.of("file-old"))).build();
         old.setId("submission-old");
         LearningRedoRequirement requirement = LearningRedoRequirement.builder().id("redo-1").build();
         when(assignmentRepository.findByIdAndIsDeletedFalse("assignment-1")).thenReturn(Optional.of(assignment));
-        when(allocations.requireLearnerAllocationForRoadmap("allocation-1", "roadmap-1", "student-1")).thenReturn(allocation);
-        when(mongoTemplate.findOne(any(org.springframework.data.mongodb.core.query.Query.class), org.mockito.ArgumentMatchers.eq(ClassActivityPlacement.class)))
-                .thenReturn(placement);
+        when(allocations.requireLearnerActivity("allocation-1", null, RoadmapActivityAttachment.AssetType.ASSIGNMENT, "assignment-1", "student-1"))
+                .thenReturn(new ClassRoadmapAllocationService.ActivityAccess(allocation, "activity-1", "placement-1", null));
+        when(allocations.effectiveSchedule(allocation, null, "activity-1"))
+                .thenReturn(new com.techmap.classes.ClassRoadmapAllocationDtos.EffectiveSchedule(null, null));
         when(redoRequirements.pending("allocation-1", "activity-1", "assignment-1", "student-1")).thenReturn(requirement);
         when(assignmentSubmissionRepository.findByAssignmentIdAndStudentIdOrderBySubmissionRoundDescSubmittedAtDesc("assignment-1", "student-1"))
                 .thenReturn(List.of(old));
@@ -764,12 +763,14 @@ class AssignmentSubmissionServiceImplTest {
         ClassActivityPlacement placement = ClassActivityPlacement.builder().id("placement-1").logicalActivityId("activity-1")
                 .allocationId("allocation-1").assetId("assignment-1").assetType(RoadmapActivityAttachment.AssetType.ASSIGNMENT).active(true).build();
         AssignmentSubmission old = AssignmentSubmission.builder().assignmentId("assignment-1").studentId("student-1")
+                .allocationId("allocation-1").logicalActivityId("activity-1")
                 .submissionRound(1).textContent("<p onclick=\"x()\">Original answer</p>").submittedAt(new java.util.Date()).build();
         old.setId("submission-old");
         stubFreshSubmitFlow(assignment);
-        when(allocations.requireLearnerAllocationForRoadmap("allocation-1", "roadmap-1", "student-1")).thenReturn(allocation);
-        when(mongoTemplate.findOne(any(org.springframework.data.mongodb.core.query.Query.class), org.mockito.ArgumentMatchers.eq(ClassActivityPlacement.class)))
-                .thenReturn(placement);
+        when(allocations.requireLearnerActivity("allocation-1", null, RoadmapActivityAttachment.AssetType.ASSIGNMENT, "assignment-1", "student-1"))
+                .thenReturn(new ClassRoadmapAllocationService.ActivityAccess(allocation, "activity-1", "placement-1", null));
+        when(allocations.effectiveSchedule(allocation, null, "activity-1"))
+                .thenReturn(new com.techmap.classes.ClassRoadmapAllocationDtos.EffectiveSchedule(null, null));
         when(redoRequirements.pending("allocation-1", "activity-1", "assignment-1", "student-1"))
                 .thenReturn(LearningRedoRequirement.builder().id("redo-1").build());
         when(assignmentSubmissionRepository.findByAssignmentIdAndStudentIdOrderBySubmissionRoundDescSubmittedAtDesc("assignment-1", "student-1"))

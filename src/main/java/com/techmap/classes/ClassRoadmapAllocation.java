@@ -18,10 +18,31 @@ public class ClassRoadmapAllocation {
     @Id private String id;
     private String classId;
     private String roadmapId;
+    private String groupId;
+    private List<ClassRoadmapAllocationDtos.ActivityRequirement> requirements;
+    private Instant startAt;
+    private Instant deadlineAt;
+    private java.util.Map<String, Instant> nodeDeadlines;
+    private java.util.Map<String, Instant> activityDeadlines;
     private String migrationId;
     private String roadmapVersionId;
     private List<ClassRoadmapVersionHistoryEntry> versionHistory;
     private String assignedBy;
     private Instant createdAt;
     private Instant updatedAt;
+    private List<ChangeEvent> events;
+
+    @Data @Builder @NoArgsConstructor @AllArgsConstructor
+    public static class ChangeEvent {
+        private String id;
+        private String type;
+        private String deliveryStatus;
+        private Instant createdAt;
+        private boolean scheduleSnapshot;
+        private boolean deadlineChanged;
+        private Instant startAt;
+        private Instant deadlineAt;
+        private java.util.Map<String, Instant> nodeDeadlines;
+        private java.util.Map<String, Instant> activityDeadlines;
+    }
 }

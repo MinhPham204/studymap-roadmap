@@ -19,6 +19,8 @@ public class AssignmentSubmissionResponse {
   String assignmentId;
   String roadmapId;
   String allocationId;
+  java.time.Instant effectiveDeadlineAt;
+  Boolean late;
   String roadmapVersionId;
   String logicalActivityId;
   String placementId;

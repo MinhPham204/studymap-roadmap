@@ -58,6 +58,7 @@ class RoadmapServiceCatalogQueryTest {
     @Mock StorageRestClient storageRestClient;
     @Mock PaymentRestClient paymentRestClient;
     @Mock MongoTemplate mongoTemplate;
+    @Mock com.techmap.classes.ClassRoadmapAllocationService classRoadmapAllocationService;
     @Mock RoadmapCatalogEnricher roadmapCatalogEnricher;
 
     @InjectMocks
@@ -105,6 +106,33 @@ class RoadmapServiceCatalogQueryTest {
     }
 
     // ---- compatibility: no new parameters keeps the old repository path ----
+
+    @Test
+    void classAllocationsAreSortedAndPaginatedTogetherWithDirectShares() {
+        var assigned = List.of(
+                com.techmap.roadmap.dto.response.roadmap.RoadmapResponse.builder().id("same").allocationId("b").name("Beta").build(),
+                com.techmap.roadmap.dto.response.roadmap.RoadmapResponse.builder().id("same").allocationId("a").name("Alpha").build());
+        when(classRoadmapAllocationService.listSharedRoadmaps("user-1", null, null)).thenReturn(assigned);
+        when(roadMapRepository.findSharedRoadmaps(eq("user-1"), any(Pageable.class)))
+                .thenReturn(new PageImpl<>(List.of(roadmap("direct"))));
+        var result = roadmapService.getAccessibleRoadmaps(2, 1, null, null, "name");
+        assertThat(result.getTotalElements()).isEqualTo(3);
+        assertThat(result.getTotalPages()).isEqualTo(3);
+        assertThat(result.getData()).extracting(com.techmap.roadmap.dto.response.roadmap.RoadmapResponse::getAllocationId)
+                .containsExactly("b");
+        verify(roadMapRepository).findSharedRoadmaps("user-1", Pageable.unpaged());
+    }
+
+    @Test
+    void pageAfterLastClassAllocationIsEmptyButRetainsCombinedTotal() {
+        when(classRoadmapAllocationService.listSharedRoadmaps("user-1", null, null)).thenReturn(List.of(
+                com.techmap.roadmap.dto.response.roadmap.RoadmapResponse.builder().id("roadmap").allocationId("a").build()));
+        when(roadMapRepository.findSharedRoadmaps(eq("user-1"), any(Pageable.class))).thenReturn(Page.empty());
+        var result = roadmapService.getAccessibleRoadmaps(3, 10, null, null, null);
+        assertThat(result.getTotalElements()).isEqualTo(1);
+        assertThat(result.getTotalPages()).isEqualTo(1);
+        assertThat(result.getData()).isEmpty();
+    }
 
     @Test
     void withoutNewParametersTheExistingRepositoryQueriesAreUsedForAllThreeLists() {

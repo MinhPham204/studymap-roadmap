@@ -112,8 +112,10 @@ class RoadmapGrpcFileAccessTest {
                 ClassRoadmapAllocation.builder().id("a1").classId("c1").roadmapId("r1").build(),
                 ClassRoadmapAllocation.builder().id("a2").classId("c2").roadmapId("r1").build()));
         Classroom classroom = new Classroom();
+        classroom.setId("c1");
         classroom.setStudents(List.of(new Classroom.Student("learner", "Learner", null)));
         Classroom secondClass = new Classroom();
+        secondClass.setId("c2");
         secondClass.setStudents(List.of(new Classroom.Student("learner-2", "Learner 2", null)));
         when(mongo.findById("c1", Classroom.class)).thenReturn(classroom);
         when(mongo.findById("c2", Classroom.class)).thenReturn(secondClass);
