@@ -54,6 +54,24 @@ class KnowledgeCheckAiTransportTest {
         server.verify();
     }
 
+    @Test void outOfCreditIsReportedAsSuchWhileOtherServerErrorsStayUnavailable() {
+        var server = MockRestServiceServer.bindTo(rest).build();
+        server.expect(anything()).andRespond(withStatus(HttpStatus.PAYMENT_REQUIRED).body("private billing detail"));
+        assertThatThrownBy(() -> transport().generate(source, Set.of(Type.SHORT_ANSWER), Difficulty.EASY))
+                .isInstanceOfSatisfying(DraftException.class, e -> assertThat(e.reason()).isEqualTo(Reason.INSUFFICIENT_CREDITS));
+        server.verify(); server.reset();
+        // The AI service answers 503 when payment-service is down; that is a temporary outage, not missing credit.
+        server.expect(anything()).andRespond(withStatus(HttpStatus.SERVICE_UNAVAILABLE));
+        assertThatThrownBy(() -> transport().generate(source, Set.of(Type.SHORT_ANSWER), Difficulty.EASY))
+                .isInstanceOfSatisfying(DraftException.class, e -> assertThat(e.reason()).isEqualTo(Reason.AI_UNAVAILABLE));
+        server.verify(); server.reset();
+        // A reused idempotency key is not a credit problem either.
+        server.expect(anything()).andRespond(withStatus(HttpStatus.CONFLICT));
+        assertThatThrownBy(() -> transport().generate(source, Set.of(Type.SHORT_ANSWER), Difficulty.EASY))
+                .isInstanceOfSatisfying(DraftException.class, e -> assertThat(e.reason()).isEqualTo(Reason.AI_UNAVAILABLE));
+        server.verify();
+    }
+
     @Test void authorizationFailureRemainsForbiddenRatherThanUnavailable() {
         var server = MockRestServiceServer.bindTo(rest).build();
         for (var status : java.util.List.of(HttpStatus.UNAUTHORIZED, HttpStatus.FORBIDDEN)) {

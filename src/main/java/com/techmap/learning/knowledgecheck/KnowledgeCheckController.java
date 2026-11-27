@@ -98,6 +98,7 @@ public class KnowledgeCheckController {
             case FORBIDDEN -> 403;
             case NOT_FOUND -> 404;
             case SOURCE_CHANGED, CONFLICT, DRAFT_REPLACED -> 409;
+            case INSUFFICIENT_CREDITS -> 402;
             case AI_TIMEOUT -> 504;
             case AI_UNAVAILABLE, SOURCE_UNAVAILABLE -> 503;
             case STORE_FAILED -> 500;
