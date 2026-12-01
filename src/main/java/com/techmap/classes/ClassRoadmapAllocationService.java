@@ -62,6 +62,13 @@ public class ClassRoadmapAllocationService {
         var pattern = search == null || search.isBlank() ? null
                 : java.util.regex.Pattern.compile(java.util.regex.Pattern.quote(search.trim()),
                     java.util.regex.Pattern.CASE_INSENSITIVE | java.util.regex.Pattern.UNICODE_CASE);
+        var groupIds = assignments.stream().map(ClassRoadmapAllocation::getGroupId).filter(Objects::nonNull).distinct().toList();
+        var groupNames = new java.util.HashMap<String, String>();
+        if (!groupIds.isEmpty()) {
+            for (var group : mongo.find(Query.query(Criteria.where("_id").in(groupIds)), ClassGroup.class)) {
+                groupNames.put(group.getId(), group.getName());
+            }
+        }
         var responses = new java.util.ArrayList<com.techmap.roadmap.dto.response.roadmap.RoadmapResponse>();
         for (var assignment : assignments) {
             var source = sources.get(assignment.getRoadmapId());
@@ -75,6 +82,14 @@ public class ClassRoadmapAllocationService {
             var done = mongo.find(Query.query(Criteria.where("userId").is(userId).and("roadmapId").is(assignment.getRoadmapId())
                     .and("allocationId").is(assignment.getId()).and("roadmapVersionId").is(assignment.getRoadmapVersionId())
                     .and("trackingStatus").is(com.techmap.roadmap.enums.ENodeStatus.DONE)), com.techmap.roadmap.entity.NodeProgressTracking.class);
+            var progress = content == null ? null : com.techmap.roadmap.service.impl.RoadmapCatalogEnricher.toProgress(nodes,
+                    done.stream().map(com.techmap.roadmap.entity.NodeProgressTracking::getNodeId).toList());
+            var context = com.techmap.roadmap.dto.response.roadmap.RoadmapSourceResponse.builder()
+                    .kind(com.techmap.roadmap.dto.response.roadmap.RoadmapSourceResponse.Kind.CLASS)
+                    .classId(assignment.getClassId()).className(classrooms.get(assignment.getClassId()).getName())
+                    .groupId(assignment.getGroupId()).groupName(groupNames.get(assignment.getGroupId()))
+                    .allocationId(assignment.getId()).publishedAvailable(content != null).progress(progress)
+                    .startAt(assignment.getStartAt()).deadlineAt(assignment.getDeadlineAt()).build();
             responses.add(com.techmap.roadmap.dto.response.roadmap.RoadmapResponse.builder()
                     .id(assignment.getRoadmapId()).name(name).description(content == null
                             ? "Published content is unavailable. Ask your teacher to publish this roadmap." : content.description())
@@ -85,8 +100,7 @@ public class ClassRoadmapAllocationService {
                     .allocationId(assignment.getId()).hasPublished(content != null).publishedAvailable(content != null)
                     .updatedAt(content == null ? assignment.getUpdatedAt() : content.publishedAt())
                     .preview(com.techmap.roadmap.service.impl.RoadmapCatalogEnricher.toPreview(nodes, content == null ? List.of() : content.edges()))
-                    .progress(content == null ? null : com.techmap.roadmap.service.impl.RoadmapCatalogEnricher.toProgress(nodes,
-                            done.stream().map(com.techmap.roadmap.entity.NodeProgressTracking::getNodeId).toList())).build());
+                    .progress(progress).sources(List.of(context)).build());
         }
         return responses;
     }
