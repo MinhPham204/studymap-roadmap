@@ -43,6 +43,11 @@ class ClassSharedRoadmapsTest {
         assertThat(rows).allSatisfy(row -> { assertThat(row.getName()).isEqualTo("Published Python"); assertThat(row.getPermission().name()).isEqualTo("VIEW"); });
         verify(versions, times(1)).getCurrent("roadmap");
     }
+    @Test void allocationOfAClassTeacherWhoDoesNotOwnTheRoadmapStaysListed() {
+        first.setOwnerId("co-editor"); second.setOwnerId("teacher");
+        assertThat(service.listSharedRoadmaps("student", null, null)).extracting(RoadmapResponse::getAllocationId)
+                .containsExactly("a", "b");
+    }
     @Test void doesNotGrantAGroupAllocationToANonMemberOrToAnOldEnrollment() {
         a.setGroupId("group"); var group = new ClassGroup(); group.setId("group"); group.setClassId("class-1");
         group.setMembers(List.of(new Classroom.Student("student", "Old enrollment", learner.joinedAt())));

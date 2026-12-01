@@ -4,7 +4,6 @@ import com.techmap.learning.entity.AssignmentSubmission;
 import com.techmap.learning.entity.QuizAttempt;
 import com.techmap.roadmap.dto.response.roadmap.RoadmapPublishedResponse;
 import com.techmap.roadmap.entity.RoadMap;
-import com.techmap.roadmap.entity.RoadMapAccessPermission;
 import com.techmap.roadmap.enums.ERoadMapPermission;
 import com.techmap.roadmap.repository.impl.RoadMapRepository;
 import com.techmap.roadmap.service.impl.RoadmapVersionService;
@@ -20,7 +19,6 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
-import java.util.function.Predicate;
 
 import static com.techmap.classes.ClassRoadmapAllocationDtos.*;
 
@@ -107,7 +105,7 @@ public class ClassRoadmapAllocationService {
     public AllocationResponse create(String classId, CreateRequest request, String userId) {
         requireOwner(classId, userId);
         String roadmapId = request.roadmapId();
-        RoadMap roadmap = requireEditableRoadmap(roadmapId, userId);
+        RoadMap roadmap = requireOwnedRoadmap(roadmapId, userId);
         if (request.groupId() != null) {
             ClassGroup group = mongo.findById(request.groupId(), ClassGroup.class);
             if (group == null || !Objects.equals(classId, group.getClassId()))
@@ -269,14 +267,11 @@ public class ClassRoadmapAllocationService {
         if (!Objects.equals(classroom.getOwnerId(), userId)) throw new AppException(ErrorCode.FORBIDDEN);
     }
 
-    private RoadMap requireEditableRoadmap(String roadmapId, String userId) {
+    /** Only the roadmap owner may assign it; shared EDIT permission stays limited to the Draft. */
+    private RoadMap requireOwnedRoadmap(String roadmapId, String userId) {
         RoadMap roadmap = roadmaps.findByIdAndIsDeletedFalse(roadmapId)
                 .orElseThrow(() -> new AppException(ErrorCode.ROADMAP_NOT_EXISTED));
-        Predicate<ERoadMapPermission> canEdit = permission -> permission == ERoadMapPermission.EDIT || permission == ERoadMapPermission.OWNER;
-        boolean permitted = Objects.equals(roadmap.getOwnerId(), userId) || roadmap.getPermissions() != null
-                && roadmap.getPermissions().stream().filter(p -> Objects.equals(p.getUserId(), userId))
-                .map(RoadMapAccessPermission::getPermission).anyMatch(canEdit);
-        if (!permitted) throw new AppException(ErrorCode.CANNOT_ACCESS_RESOURCE);
+        if (!Objects.equals(roadmap.getOwnerId(), userId)) throw new AppException(ErrorCode.CANNOT_ACCESS_RESOURCE);
         return roadmap;
     }
 
