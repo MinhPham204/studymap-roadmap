@@ -2,6 +2,13 @@ package com.techmap.roadmap;
 
 import com.techmap.roadmap.controller.RoadmapNodeChatSourceController;
 import com.techmap.roadmap.entity.*;
+import com.techmap.roadmap.dto.response.roadmap.RoadmapPublishedResponse;
+import com.techmap.roadmap.service.NodeContentSourceResolver;
+import com.techmap.roadmap.service.impl.RoadmapDraftService;
+import com.techmap.roadmap.service.impl.RoadmapVersionService;
+import com.techmap.shared.exception.AppException;
+import com.techmap.shared.exception.ErrorCode;
+import org.springframework.data.mongodb.core.MongoTemplate;
 import com.techmap.roadmap.enums.*;
 import com.techmap.roadmap.repository.impl.RoadMapRepository;
 import com.techmap.shared.exception.GlobalExceptionHandler;
@@ -18,23 +25,33 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 class NodeChatSourceTest {
     RoadMapRepository repo = mock(RoadMapRepository.class);
-    RoadmapNodeChatSourceController controller = new RoadmapNodeChatSourceController(repo);
+    MongoTemplate mongo = mock(MongoTemplate.class);
+    RoadmapVersionService versions = mock(RoadmapVersionService.class);
+    NodeContentSourceResolver resolver = new NodeContentSourceResolver(mongo, new RoadmapDraftService(mongo, versions), versions);
+    RoadmapNodeChatSourceController controller = new RoadmapNodeChatSourceController(repo, resolver);
     RoadMap root;
     @BeforeEach void setup() {
         root = RoadMap.builder().ownerId("owner").sourceRevision(2L)
                 .nodes(List.of(Node.builder().nodeId("n").content("<p>HashMap &amp; Java</p><script>hidden()</script>").build())).build();
+        root.setId("r");
+        when(versions.getCurrent("r")).thenThrow(new AppException(ErrorCode.ROADMAP_VERSION_NOT_FOUND));
         when(repo.findByIdAndIsDeletedFalse("r")).thenReturn(Optional.of(root));
     }
     void login(String id) { SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(id, "ignored", List.of())); }
     @AfterEach void cleanup() { SecurityContextHolder.clearContext(); }
-    @Test void ownerGetsCurrentSourceWithoutWritesAndRevisionDetectsABA() {
+    @Test void ownerSeedsFromRootWithoutWritesAndRevisionTracksOnlyNodeContent() {
         login("owner"); var source = controller.source("r", "n").getResult();
         assertThat(source.plainText()).contains("HashMap & Java").doesNotContain("hidden");
         root.setSourceRevision(4L);
+        root.setNodes(List.of(root.getNodes().getFirst(), node("other", "Other", "another lesson")));
+        assertThat(controller.source("r", "n").getResult().revision()).isEqualTo(source.revision());
+        root.setNodes(List.of(node("n", "Updated", "<p>edited</p>")));
         assertThat(controller.source("r", "n").getResult().revision()).isNotEqualTo(source.revision());
+        verify(mongo, never()).insert(any(RoadmapDraft.class));
         verify(repo, never()).save(any()); verify(repo, never()).findById(anyString());
     }
     @Test void explicitReadAndPublicFollowLegacyReaderPermission() {
+        doReturn(published(node("n", "Published node", "published"))).when(versions).getCurrent("r");
         login("learner"); root.setPermissions(List.of(RoadMapAccessPermission.builder().userId("learner").permission(ERoadMapPermission.VIEW).build()));
         assertThat(controller.source("r", "n").getResult().nodeId()).isEqualTo("n");
         root.setPermissions(List.of()); root.setScope(EAccessStatusRoadmap.PUBLIC);
@@ -49,7 +66,7 @@ class NodeChatSourceTest {
         var source = controller.source("r", "n").getResult();
         assertThat(source.roadmapId()).isEqualTo("r"); assertThat(source.nodeId()).isEqualTo("n");
         assertThat(source.plainText()).isEqualTo("HashMap & Java");
-        assertThat(source.revision()).startsWith("current-r2:");
+        assertThat(source.revision()).startsWith("draft-content:");
         assertThat(source.roadmapName()).isEqualTo("Java Backend"); assertThat(source.nodeLabel()).isEqualTo("03. Collections");
         assertThat(source.neighbors()).isEmpty();
     }
@@ -97,10 +114,66 @@ class NodeChatSourceTest {
     @Test void controllerRejectsMissingAuthForeignUserMissingNodeAndDeletedRoot() throws Exception {
         var mvc = MockMvcBuilders.standaloneSetup(controller).setControllerAdvice(new GlobalExceptionHandler()).build();
         mvc.perform(get("/api/roadmap/r/nodes/n/chat-source")).andExpect(status().isUnauthorized());
-        login("outside"); mvc.perform(get("/api/roadmap/r/nodes/n/chat-source")).andExpect(status().isForbidden());
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken("outside", "ignored",
+                List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_TEACHER"))));
+        mvc.perform(get("/api/roadmap/r/nodes/n/chat-source")).andExpect(status().isForbidden());
+        verifyNoInteractions(mongo, versions);
         login("owner"); mvc.perform(get("/api/roadmap/r/nodes/other/chat-source")).andExpect(status().isNotFound());
         when(repo.findByIdAndIsDeletedFalse("r")).thenReturn(Optional.empty());
         mvc.perform(get("/api/roadmap/r/nodes/n/chat-source")).andExpect(status().isNotFound());
         verify(repo, never()).save(any());
+    }
+    @Test void editorAndReaderUseTheirOwnGraphAndDoNotFallBackForMissingNodes() {
+        root.setPermissions(List.of(
+                RoadMapAccessPermission.builder().userId("editor").permission(ERoadMapPermission.EDIT).build(),
+                RoadMapAccessPermission.builder().userId("learner").permission(ERoadMapPermission.VIEW).build()));
+        when(mongo.findById("r", RoadmapDraft.class)).thenReturn(RoadmapDraft.builder().name("Draft")
+                .nodes(List.of(node("n", "Draft label", "<p>draft</p>"), node("added", "New node", "<p>new</p>")))
+                .edges(List.of(edge("e", "n", "added"))).build());
+        doReturn(published(node("n", "Published label", "<p>published</p>"),
+                node("removed", "Old node", "old"))).when(versions).getCurrent("r");
+
+        login("editor");
+        var draft = controller.source("r", "n").getResult();
+        assertThat(draft.roadmapName()).isEqualTo("Draft");
+        assertThat(draft.nodeLabel()).isEqualTo("Draft label");
+        assertThat(draft.revision()).startsWith("draft-content:");
+        assertThat(draft.neighbors()).extracting(RoadmapNodeChatSourceController.Neighbor::nodeId).containsExactly("added");
+        assertSourceMissing("removed");
+        verifyNoInteractions(versions);
+
+        login("learner");
+        var published = controller.source("r", "n").getResult();
+        assertThat(published.roadmapName()).isEqualTo("Published");
+        assertThat(published.plainText()).isEqualTo("published");
+        assertThat(published.revision()).startsWith("published-content:");
+        assertThat(published.neighbors()).isEmpty();
+        assertSourceMissing("added");
+        assertThat(controller.source("r", "removed").getResult().plainText()).isEqualTo("old");
+        verify(mongo, times(2)).findById("r", RoadmapDraft.class);
+        verifyNoMoreInteractions(mongo);
+    }
+
+    @Test void ownerWithoutDraftUsesPublishedSeedAndReaderWithoutPublishedGets404() {
+        doReturn(published(node("n", "Seed", "published seed"))).when(versions).getCurrent("r");
+        login("owner");
+        assertThat(controller.source("r", "n").getResult().plainText()).isEqualTo("published seed");
+        verify(mongo).findById("r", RoadmapDraft.class);
+        verifyNoMoreInteractions(mongo);
+
+        root.setScope(EAccessStatusRoadmap.PUBLIC);
+        doThrow(new AppException(ErrorCode.ROADMAP_VERSION_NOT_FOUND)).when(versions).getCurrent("r");
+        login("learner");
+        assertSourceMissing("n");
+        verifyNoMoreInteractions(mongo);
+    }
+
+    private void assertSourceMissing(String nodeId) {
+        assertThatThrownBy(() -> controller.source("r", nodeId)).isInstanceOfSatisfying(AppException.class,
+                error -> assertThat(error.getErrorCode()).isEqualTo(ErrorCode.CHAT_SOURCE_NOT_FOUND));
+    }
+
+    private RoadmapPublishedResponse published(Node... nodes) {
+        return RoadmapPublishedResponse.builder().publishEventId("publish-event").name("Published").nodes(List.of(nodes)).edges(List.of()).build();
     }
 }

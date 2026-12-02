@@ -21,6 +21,8 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 import org.springframework.http.MediaType;
+import com.techmap.roadmap.entity.RoadmapDraft;
+import com.techmap.roadmap.service.NodeContentSourceResolver;
 
 class KnowledgeCheckPublicationTest {
     final Actor actor = new Actor("teacher", true);
@@ -31,7 +33,8 @@ class KnowledgeCheckPublicationTest {
             new Item("card", Type.FLASHCARD, "Front", "Back", "Hint", List.of())), Instant.EPOCH, Instant.EPOCH);
     final DraftStore store = mock(DraftStore.class);
     final RoadMapRepository sourceRepository = mock(RoadMapRepository.class);
-    final StoredNodeKnowledgeCheckSource sources = new StoredNodeKnowledgeCheckSource(sourceRepository);
+    final NodeContentSourceResolver resolver = mock(NodeContentSourceResolver.class);
+    final StoredNodeKnowledgeCheckSource sources = new StoredNodeKnowledgeCheckSource(sourceRepository, null, null, resolver);
     final SourcePort sourcePort = mock(SourcePort.class);
     final KnowledgeCheckDraftService drafts = new KnowledgeCheckDraftService(sourcePort, mock(GenerationPort.class), store);
     final KnowledgeCheckSourceTransactions tx = mock(KnowledgeCheckSourceTransactions.class);
@@ -42,6 +45,8 @@ class KnowledgeCheckPublicationTest {
     final KnowledgeCheckPublicationService service = new KnowledgeCheckPublicationService(drafts, sources, tx, mongo);
     KnowledgeCheckPublicationTest() {
         when(sourceRepository.findByIdAndIsDeletedFalse("r")).thenReturn(Optional.of(RoadMap.builder().ownerId(actor.userId()).nodes(List.of(com.techmap.roadmap.entity.Node.builder().nodeId("n").content("Lesson").build())).build()));
+        when(resolver.draft(any(RoadMap.class))).thenAnswer(call ->
+                RoadmapDraft.builder().nodes(((RoadMap) call.getArgument(0)).getNodes()).build());
         when(store.find(draft.id())).thenReturn(Optional.of(draft));
         when(sourcePort.loadForEditing(actor, source)).thenReturn(new SourceSnapshot(source, "Lesson", actor.userId()));
         when(tx.write(anyString(), any(), any())).thenAnswer(i -> ((Supplier<?>) i.getArgument(2)).get());
@@ -145,7 +150,7 @@ class KnowledgeCheckPublicationTest {
                 List.of(), List.of(), 1L, Instant.EPOCH);
         when(mongo.findOne(any(org.springframework.data.mongodb.core.query.Query.class), eq(RoadmapPublishedSource.class)))
                 .thenReturn(v1);
-        return new KnowledgeCheckPublicationService(drafts, new StoredNodeKnowledgeCheckSource(sourceRepository, mongo, tx), tx, mongo);
+        return new KnowledgeCheckPublicationService(drafts, new StoredNodeKnowledgeCheckSource(sourceRepository, mongo, tx, resolver), tx, mongo);
     }
     private org.bson.Document listQuery() {
         var query = org.mockito.ArgumentCaptor.forClass(org.springframework.data.mongodb.core.query.Query.class);

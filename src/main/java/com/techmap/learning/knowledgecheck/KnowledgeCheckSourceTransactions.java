@@ -2,6 +2,8 @@ package com.techmap.learning.knowledgecheck;
 import static com.techmap.learning.knowledgecheck.KnowledgeCheckDraft.*;
 import static com.techmap.learning.knowledgecheck.KnowledgeCheckDraftService.*;
 import com.techmap.roadmap.entity.RoadMap;
+import com.techmap.roadmap.entity.RoadmapDraft;
+import com.mongodb.MongoException;
 import java.util.function.Supplier;
 import org.springframework.stereotype.Component;
 import org.springframework.data.mongodb.MongoDatabaseFactory;
@@ -28,20 +30,34 @@ public class KnowledgeCheckSourceTransactions {
         return transactions.execute(status -> {
             var criteria = Criteria.where("_id").is(source.roadmapId()).and("ownerId").is(owner)
                     .and("is_deleted").is(false);
-            if (source.kind() == SourceKind.DRAFT) {
-                criteria.and("nodes.nodeId").is(source.nodeId());
-                String revision = source.revision().split(":", 3)[0];
-                if (!revision.matches("draft-r(legacy|[0-9]+)")) throw new DraftException(Reason.SOURCE_CHANGED);
-                criteria.and("sourceRevision").is(revision.equals("draft-rlegacy") ? null
-                        : Long.valueOf(revision.substring("draft-r".length())));
-            }
             var updated = mongo.updateFirst(Query.query(criteria), new Update().inc("knowledgeCheckFence", 1L), RoadMap.class);
             if (updated.getMatchedCount() != 1) throw new DraftException(Reason.SOURCE_CHANGED);
+            if (source.kind() == SourceKind.DRAFT) fenceDraft(source);
             T result = work.get();
             if (Boolean.FALSE.equals(result)) status.setRollbackOnly();
             return result;
         });
     }
+    private void fenceDraft(SourceRef source) {
+        var draft = mongo.findById(source.roadmapId(), RoadmapDraft.class);
+        var node = draft == null ? null : StoredNodeKnowledgeCheckSource.findNode(draft, source.nodeId());
+        if (node == null || !StoredNodeKnowledgeCheckSource.draftRevision(node.getContent()).equals(source.revision())) {
+            throw new DraftException(Reason.SOURCE_CHANGED);
+        }
+
+        var sameNode = Criteria.where("nodeId").is(source.nodeId()).and("content").is(node.getContent());
+        var draftQuery = Query.query(Criteria.where("_id").is(source.roadmapId()).and("nodes").elemMatch(sameNode));
+        try {
+            var updated = mongo.updateFirst(draftQuery, new Update().inc("knowledgeCheckFence", 1L), RoadmapDraft.class);
+            if (updated.getMatchedCount() != 1) throw new DraftException(Reason.SOURCE_CHANGED);
+        } catch (org.springframework.dao.DataAccessException failure) {
+            if (failure.getMostSpecificCause() instanceof MongoException mongoFailure && mongoFailure.getCode() == 112) {
+                throw new DraftException(Reason.SOURCE_CHANGED);
+            }
+            throw failure;
+        }
+    }
+
     public DraftStore guard(DraftStore delegate) {
         return new DraftStore() {
             public java.util.Optional<KnowledgeCheckDraft> find(String id) { return delegate.find(id); }

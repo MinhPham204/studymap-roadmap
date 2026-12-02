@@ -409,7 +409,8 @@ public class ResourceStudyService {
         RoadmapPublishedCurrent published = mongo.findById(roadmapId, RoadmapPublishedCurrent.class);
         List<Node> nodes = published == null ? null : published.getNodes();
         if (nodes == null) {
-            RoadmapPublishedVersion legacy = mongo.findOne(Query.query(Criteria.where("roadmapId").is(roadmapId))
+            RoadmapPublishedVersion legacy = mongo.findOne(Query.query(Criteria.where("roadmapId").is(roadmapId)
+                            .and("versionNumber").exists(true))
                     .with(Sort.by(Sort.Direction.DESC, "versionNumber")), RoadmapPublishedVersion.class);
             nodes = legacy == null ? null : legacy.getNodes();
         }
