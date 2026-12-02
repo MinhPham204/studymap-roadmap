@@ -180,6 +180,21 @@ class KnowledgeCheckRuntimeTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.result").isEmpty());
     }
 
+    @Test void httpOutOfCreditAnswers402WithTheReasonAndSavesNothing() throws Exception {
+        roadmap("Text");
+        var store = mock(MongoKnowledgeCheckDraftStore.class);
+        var service = new KnowledgeCheckDraftService(source, (s, t, d) -> { throw new DraftException(Reason.INSUFFICIENT_CREDITS); }, store);
+        var mvc = MockMvcBuilders.standaloneSetup(new KnowledgeCheckController(service, source, store)).build();
+        login(owner.userId(), true);
+        var json = new com.fasterxml.jackson.databind.ObjectMapper().findAndRegisterModules();
+        var request = new KnowledgeCheckController.GenerateRequest(ref(), Set.of(Type.SHORT_ANSWER), Difficulty.EASY);
+
+        mvc.perform(post("/api/v1/knowledge-check/drafts").contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(request)))
+                .andExpect(status().isPaymentRequired())
+                .andExpect(jsonPath("$.message").value("INSUFFICIENT_CREDITS"));
+        verify(store, never()).insert(any());
+    }
+
     @Test void httpLearnerAndOtherTeacherCannotGenerateOrReadDraftById() throws Exception {
         roadmap("Text");
         var store = mock(MongoKnowledgeCheckDraftStore.class);

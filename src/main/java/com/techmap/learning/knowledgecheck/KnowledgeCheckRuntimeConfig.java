@@ -67,7 +67,9 @@ public class KnowledgeCheckRuntimeConfig {
                 throw new DraftException(Reason.AI_UNAVAILABLE);
             } catch (RestClientResponseException failure) {
                 var status = failure.getStatusCode().value();
-                throw new DraftException(status == 504 ? Reason.AI_TIMEOUT
+                // 402 from the AI service means the teacher is out of credit; nothing was generated or saved.
+                throw new DraftException(status == 402 ? Reason.INSUFFICIENT_CREDITS
+                        : status == 504 ? Reason.AI_TIMEOUT
                         : status == 401 || status == 403 ? Reason.FORBIDDEN
                         : status == 422 ? Reason.INVALID_AI_RESPONSE : Reason.AI_UNAVAILABLE);
             } catch (DraftException safe) { throw safe; }
