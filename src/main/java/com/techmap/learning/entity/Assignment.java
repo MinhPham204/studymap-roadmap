@@ -50,6 +50,9 @@ public class Assignment extends BaseDocument {
   @Field("library_listed")
   Boolean libraryListed;
 
+  @Field("class_only")
+  Boolean classOnly;
+
   @Field("start_date")
   Date startDate;
 

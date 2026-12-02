@@ -35,9 +35,9 @@ public class ClassRoadmapAllocationService {
         return listSharedRoadmaps(userId, search, null);
     }
 
-    /** List each currently authorized class allocation without granting permanent roadmap permissions. */
-    public List<com.techmap.roadmap.dto.response.roadmap.RoadmapResponse> listSharedRoadmaps(String userId,
-            String search, String categoryId) {
+    public record LearnerAllocation(ClassRoadmapAllocation allocation, String className) {}
+
+    public List<LearnerAllocation> listLearnerAllocations(String userId) {
         var classes = mongo.find(Query.query(Criteria.where("students.userId").is(userId)), Classroom.class);
         var classrooms = new java.util.LinkedHashMap<String, Classroom>();
         for (var classroom : classes) {
@@ -45,11 +45,18 @@ public class ClassRoadmapAllocationService {
                     .anyMatch(student -> Objects.equals(student.userId(), userId))) classrooms.put(classroom.getId(), classroom);
         }
         if (classrooms.isEmpty()) return List.of();
-        var assignments = mongo.find(Query.query(Criteria.where("classId").in(classrooms.keySet()))
+        return mongo.find(Query.query(Criteria.where("classId").in(classrooms.keySet()))
                 .with(org.springframework.data.domain.Sort.by("id")), ClassRoadmapAllocation.class).stream()
-                .filter(item -> ClassAllocationAudience.includes(mongo, item, classrooms.get(item.getClassId()), userId)).toList();
+                .filter(item -> ClassAllocationAudience.includes(mongo, item, classrooms.get(item.getClassId()), userId))
+                .map(item -> new LearnerAllocation(item, classrooms.get(item.getClassId()).getName())).toList();
+    }
+
+    /** List each currently authorized class allocation without granting permanent roadmap permissions. */
+    public List<com.techmap.roadmap.dto.response.roadmap.RoadmapResponse> listSharedRoadmaps(String userId,
+            String search, String categoryId) {
+        var assignments = listLearnerAllocations(userId);
         if (assignments.isEmpty()) return List.of();
-        var ids = assignments.stream().map(ClassRoadmapAllocation::getRoadmapId).distinct().toList();
+        var ids = assignments.stream().map(item -> item.allocation().getRoadmapId()).distinct().toList();
         var sources = new java.util.HashMap<String, RoadMap>();
         for (var source : mongo.find(Query.query(Criteria.where("_id").in(ids).and("is_deleted").is(false)), RoadMap.class)) {
             sources.put(source.getId(), source);
@@ -65,7 +72,8 @@ public class ClassRoadmapAllocationService {
                 : java.util.regex.Pattern.compile(java.util.regex.Pattern.quote(search.trim()),
                     java.util.regex.Pattern.CASE_INSENSITIVE | java.util.regex.Pattern.UNICODE_CASE);
         var responses = new java.util.ArrayList<com.techmap.roadmap.dto.response.roadmap.RoadmapResponse>();
-        for (var assignment : assignments) {
+        for (var entry : assignments) {
+            var assignment = entry.allocation();
             var source = sources.get(assignment.getRoadmapId());
             if (source == null) continue;
             var content = published.get(assignment.getRoadmapId());
@@ -83,7 +91,7 @@ public class ClassRoadmapAllocationService {
                     .nodes(List.of()).edges(List.of())
                     .ownerId(source.getOwnerId()).imageUrl(source.getImageUrl()).scope(source.getScope())
                     .category(content == null ? null : content.category()).permission(ERoadMapPermission.VIEW)
-                    .classId(assignment.getClassId()).className(classrooms.get(assignment.getClassId()).getName())
+                    .classId(assignment.getClassId()).className(entry.className())
                     .allocationId(assignment.getId()).hasPublished(content != null).publishedAvailable(content != null)
                     .updatedAt(content == null ? assignment.getUpdatedAt() : content.publishedAt())
                     .preview(com.techmap.roadmap.service.impl.RoadmapCatalogEnricher.toPreview(nodes, content == null ? List.of() : content.edges()))

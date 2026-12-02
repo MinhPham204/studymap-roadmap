@@ -5,6 +5,7 @@ import com.techmap.roadmap.repository.BaseRepository;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
+import org.springframework.data.mongodb.repository.Query;
 import org.springframework.stereotype.Repository;
 
 import java.util.List;
@@ -17,6 +18,7 @@ public interface AssignmentRepository extends BaseRepository<Assignment, String>
 
   Page<Assignment> findByRoadmapIdAndVisibleTrueAndIsDeletedFalse(String roadmapId, Pageable pageable);
 
+  @Query("{'teacher_id': ?0, 'is_deleted': false, 'class_only': {$ne: true}}")
   Page<Assignment> findByTeacherIdAndIsDeletedFalse(String teacherId, Pageable pageable);
 
   Page<Assignment> findByTeacherIdAndRoadmapIdAndIsDeletedFalse(String teacherId, String roadmapId, Pageable pageable);

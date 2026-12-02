@@ -525,6 +525,7 @@ public class AssignmentSubmissionServiceImpl implements IAssignmentSubmissionSer
         }
 
         private void ensureRoadmapAccess(String roadmapId) {
+                if (roadmapId == null) throw new AppException(ErrorCode.CANNOT_ACCESS_RESOURCE);
                 RoadMap roadmap = roadMapRepository.findByIdAndIsDeletedFalse(roadmapId)
                                 .orElseThrow(() -> new AppException(ErrorCode.ROADMAP_NOT_EXISTED));
 

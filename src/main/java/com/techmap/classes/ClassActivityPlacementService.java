@@ -60,7 +60,8 @@ public class ClassActivityPlacementService {
         }
         assertOwnedSupportedAsset(request.assetType(), request.assetId(), teacherId);
         if (requestFingerprint == null && !ClassActivityPublication.isPublished(mongo, published, request.assetType(), request.assetId()))
-            throw new AppException(ErrorCode.CANNOT_ACCESS_RESOURCE);
+            throw new AppException(request.assetType() == RoadmapActivityAttachment.AssetType.ASSIGNMENT
+                    ? ErrorCode.CLASS_ASSIGNMENT_NOT_PUBLISHED : ErrorCode.CANNOT_ACCESS_RESOURCE);
         ClassActivityPlacement placement = ClassActivityPlacement.builder().id(placementId).allocationId(allocationId)
                 .creationRequestId(request.requestId())
                 .creationRequestFingerprint(requestFingerprint)
