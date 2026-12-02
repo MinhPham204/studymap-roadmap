@@ -1,7 +1,7 @@
 package com.techmap.roadmap.controller;
 
 import com.techmap.roadmap.config.aop.annotation.CheckRoadmapAccess;
-import com.techmap.roadmap.config.aop.annotation.RequireEditAccess;
+import com.techmap.roadmap.config.aop.annotation.CheckRoadmapOwner;
 import com.techmap.roadmap.dto.request.roadmap.PublishRoadmapRequest;
 import com.techmap.roadmap.dto.response.roadmap.RoadmapVersionResponse;
 import com.techmap.roadmap.dto.response.roadmap.RoadmapPublishedResponse;
@@ -28,7 +28,7 @@ public class RoadmapVersionController {
 
     @PostMapping("/publish")
     @PreAuthorize("hasRole('TEACHER')")
-    @RequireEditAccess(roadmapIdParam = "roadmapId")
+    @CheckRoadmapOwner(roadmapIdParam = "roadmapId")
     public ApiResponse<RoadmapPublishedResponse> publish(
             @PathVariable String roadmapId,
             @Valid @RequestBody PublishRoadmapRequest request) {
@@ -40,7 +40,7 @@ public class RoadmapVersionController {
 
     @GetMapping("/publish-placement-impacts")
     @PreAuthorize("hasRole('TEACHER')")
-    @RequireEditAccess(roadmapIdParam = "roadmapId")
+    @CheckRoadmapOwner(roadmapIdParam = "roadmapId")
     public ApiResponse<List<com.techmap.roadmap.dto.response.roadmap.PlacementImpactResponse>> getPlacementImpacts(
             @PathVariable String roadmapId) {
         return ApiResponse.<List<com.techmap.roadmap.dto.response.roadmap.PlacementImpactResponse>>builder()
@@ -49,7 +49,7 @@ public class RoadmapVersionController {
 
     @PatchMapping("/published/attachments/{logicalActivityId}")
     @PreAuthorize("hasRole('TEACHER')")
-    @RequireEditAccess(roadmapIdParam = "roadmapId")
+    @CheckRoadmapOwner(roadmapIdParam = "roadmapId")
     public ApiResponse<RoadmapPublishedResponse> replacePublishedActivity(
             @PathVariable String roadmapId, @PathVariable String logicalActivityId,
             @Valid @RequestBody com.techmap.roadmap.dto.request.roadmap.ReplacePublishedActivityRequest request) {
@@ -68,7 +68,7 @@ public class RoadmapVersionController {
 
     @GetMapping("/publish-conflicts")
     @PreAuthorize("hasRole('TEACHER')")
-    @RequireEditAccess(roadmapIdParam = "roadmapId")
+    @CheckRoadmapOwner(roadmapIdParam = "roadmapId")
     public ApiResponse<List<com.techmap.roadmap.dto.response.roadmap.RoadmapAttachmentConflictResponse>> getPublishConflicts(
             @PathVariable String roadmapId) {
         return ApiResponse.<List<com.techmap.roadmap.dto.response.roadmap.RoadmapAttachmentConflictResponse>>builder()

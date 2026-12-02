@@ -43,6 +43,7 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
     RoadmapProgressTrackingController.class,
     RoadmapDraftController.class,
     RoadmapVersionController.class,
+    com.techmap.roadmap.controller.VideoQuizGateController.class,
     AssignmentQueryController.class,
     TeacherAssignmentController.class,
     StudentAssignmentController.class

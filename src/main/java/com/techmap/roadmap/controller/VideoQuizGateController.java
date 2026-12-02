@@ -1,5 +1,6 @@
 package com.techmap.roadmap.controller;
 
+import com.techmap.roadmap.config.aop.annotation.CheckRoadmapOwner;
 import com.techmap.roadmap.config.aop.annotation.RequireEditAccess;
 import com.techmap.roadmap.service.impl.VideoQuizGateService;
 import com.techmap.shared.dto.ApiResponse;
@@ -26,7 +27,7 @@ public class VideoQuizGateController {
 
     @PutMapping("/api/roadmap/{roadmapId}/published/attachments/{logicalActivityId}/video-gate")
     @PreAuthorize("hasRole('TEACHER')")
-    @RequireEditAccess(roadmapIdParam = "roadmapId")
+    @CheckRoadmapOwner(roadmapIdParam = "roadmapId")
     public ApiResponse<List<String>> published(@PathVariable String roadmapId, @PathVariable String logicalActivityId,
                                                 @RequestBody ConfigureRequest request) {
         return ok(service.configurePublished(roadmapId, logicalActivityId, request.requiredVideoResourceIds()));

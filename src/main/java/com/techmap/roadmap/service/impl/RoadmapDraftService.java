@@ -149,7 +149,8 @@ public class RoadmapDraftService {
         if (!owned) throw new AppException(com.techmap.shared.exception.ErrorCode.CANNOT_ACCESS_RESOURCE);
     }
 
-    private RoadmapDraft seedFromRoadmap(RoadMap roadmap) {
+    /** Computes the initial Draft without persisting it. */
+    public RoadmapDraft seedFromRoadmap(RoadMap roadmap) {
         RoadMap sourceCopy = roadmap;
         RoadmapCategoryResponse category = null;
         String baselineVersionId = null;

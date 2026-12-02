@@ -4,7 +4,6 @@ import com.techmap.learning.entity.AssignmentSubmission;
 import com.techmap.learning.entity.QuizAttempt;
 import com.techmap.roadmap.dto.response.roadmap.RoadmapPublishedResponse;
 import com.techmap.roadmap.entity.RoadMap;
-import com.techmap.roadmap.entity.RoadMapAccessPermission;
 import com.techmap.roadmap.enums.ERoadMapPermission;
 import com.techmap.roadmap.repository.impl.RoadMapRepository;
 import com.techmap.roadmap.service.impl.RoadmapVersionService;
@@ -20,7 +19,6 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
-import java.util.function.Predicate;
 
 import static com.techmap.classes.ClassRoadmapAllocationDtos.*;
 
@@ -64,6 +62,13 @@ public class ClassRoadmapAllocationService {
         var pattern = search == null || search.isBlank() ? null
                 : java.util.regex.Pattern.compile(java.util.regex.Pattern.quote(search.trim()),
                     java.util.regex.Pattern.CASE_INSENSITIVE | java.util.regex.Pattern.UNICODE_CASE);
+        var groupIds = assignments.stream().map(ClassRoadmapAllocation::getGroupId).filter(Objects::nonNull).distinct().toList();
+        var groupNames = new java.util.HashMap<String, String>();
+        if (!groupIds.isEmpty()) {
+            for (var group : mongo.find(Query.query(Criteria.where("_id").in(groupIds)), ClassGroup.class)) {
+                groupNames.put(group.getId(), group.getName());
+            }
+        }
         var responses = new java.util.ArrayList<com.techmap.roadmap.dto.response.roadmap.RoadmapResponse>();
         for (var assignment : assignments) {
             var source = sources.get(assignment.getRoadmapId());
@@ -77,6 +82,14 @@ public class ClassRoadmapAllocationService {
             var done = mongo.find(Query.query(Criteria.where("userId").is(userId).and("roadmapId").is(assignment.getRoadmapId())
                     .and("allocationId").is(assignment.getId()).and("roadmapVersionId").is(assignment.getRoadmapVersionId())
                     .and("trackingStatus").is(com.techmap.roadmap.enums.ENodeStatus.DONE)), com.techmap.roadmap.entity.NodeProgressTracking.class);
+            var progress = content == null ? null : com.techmap.roadmap.service.impl.RoadmapCatalogEnricher.toProgress(nodes,
+                    done.stream().map(com.techmap.roadmap.entity.NodeProgressTracking::getNodeId).toList());
+            var context = com.techmap.roadmap.dto.response.roadmap.RoadmapSourceResponse.builder()
+                    .kind(com.techmap.roadmap.dto.response.roadmap.RoadmapSourceResponse.Kind.CLASS)
+                    .classId(assignment.getClassId()).className(classrooms.get(assignment.getClassId()).getName())
+                    .groupId(assignment.getGroupId()).groupName(groupNames.get(assignment.getGroupId()))
+                    .allocationId(assignment.getId()).publishedAvailable(content != null).progress(progress)
+                    .startAt(assignment.getStartAt()).deadlineAt(assignment.getDeadlineAt()).build();
             responses.add(com.techmap.roadmap.dto.response.roadmap.RoadmapResponse.builder()
                     .id(assignment.getRoadmapId()).name(name).description(content == null
                             ? "Published content is unavailable. Ask your teacher to publish this roadmap." : content.description())
@@ -87,8 +100,7 @@ public class ClassRoadmapAllocationService {
                     .allocationId(assignment.getId()).hasPublished(content != null).publishedAvailable(content != null)
                     .updatedAt(content == null ? assignment.getUpdatedAt() : content.publishedAt())
                     .preview(com.techmap.roadmap.service.impl.RoadmapCatalogEnricher.toPreview(nodes, content == null ? List.of() : content.edges()))
-                    .progress(content == null ? null : com.techmap.roadmap.service.impl.RoadmapCatalogEnricher.toProgress(nodes,
-                            done.stream().map(com.techmap.roadmap.entity.NodeProgressTracking::getNodeId).toList())).build());
+                    .progress(progress).sources(List.of(context)).build());
         }
         return responses;
     }
@@ -107,7 +119,7 @@ public class ClassRoadmapAllocationService {
     public AllocationResponse create(String classId, CreateRequest request, String userId) {
         requireOwner(classId, userId);
         String roadmapId = request.roadmapId();
-        RoadMap roadmap = requireEditableRoadmap(roadmapId, userId);
+        RoadMap roadmap = requireOwnedRoadmap(roadmapId, userId);
         if (request.groupId() != null) {
             ClassGroup group = mongo.findById(request.groupId(), ClassGroup.class);
             if (group == null || !Objects.equals(classId, group.getClassId()))
@@ -269,14 +281,11 @@ public class ClassRoadmapAllocationService {
         if (!Objects.equals(classroom.getOwnerId(), userId)) throw new AppException(ErrorCode.FORBIDDEN);
     }
 
-    private RoadMap requireEditableRoadmap(String roadmapId, String userId) {
+    /** Only the roadmap owner may assign it; shared EDIT permission stays limited to the Draft. */
+    private RoadMap requireOwnedRoadmap(String roadmapId, String userId) {
         RoadMap roadmap = roadmaps.findByIdAndIsDeletedFalse(roadmapId)
                 .orElseThrow(() -> new AppException(ErrorCode.ROADMAP_NOT_EXISTED));
-        Predicate<ERoadMapPermission> canEdit = permission -> permission == ERoadMapPermission.EDIT || permission == ERoadMapPermission.OWNER;
-        boolean permitted = Objects.equals(roadmap.getOwnerId(), userId) || roadmap.getPermissions() != null
-                && roadmap.getPermissions().stream().filter(p -> Objects.equals(p.getUserId(), userId))
-                .map(RoadMapAccessPermission::getPermission).anyMatch(canEdit);
-        if (!permitted) throw new AppException(ErrorCode.CANNOT_ACCESS_RESOURCE);
+        if (!Objects.equals(roadmap.getOwnerId(), userId)) throw new AppException(ErrorCode.CANNOT_ACCESS_RESOURCE);
         return roadmap;
     }
 

@@ -1,6 +1,8 @@
 package com.techmap.classes;
 
 import com.techmap.roadmap.entity.RoadMap;
+import com.techmap.roadmap.entity.RoadMapAccessPermission;
+import com.techmap.roadmap.enums.ERoadMapPermission;
 import com.techmap.roadmap.repository.impl.RoadMapRepository;
 import com.techmap.roadmap.service.impl.RoadmapVersionService;
 import org.junit.jupiter.api.Test;
@@ -71,6 +73,69 @@ class ClassRoadmapAllocationServiceTest {
         when(roadmaps.findByIdAndIsDeletedFalse("roadmap")).thenReturn(Optional.of(foreign));
         assertThatThrownBy(() -> service.create("class", "roadmap", "teacher")).isInstanceOf(com.techmap.shared.exception.AppException.class);
         verify(mongo, never()).insert(any(ClassRoadmapAllocation.class));
+    }
+
+    @Test void ownerCanAssignToTheWholeClass() {
+        source();
+        var result = service.create("class", "roadmap", "teacher");
+        assertThat(result.roadmapId()).isEqualTo("roadmap");
+        assertThat(result.groupId()).isNull();
+        assertThat(result.assignedBy()).isEqualTo("teacher");
+    }
+
+    @Test void sharedEditOrViewPermissionCannotAssignToOwnClassOrGroup() {
+        source();
+        ClassGroup group = new ClassGroup(); group.setId("group"); group.setClassId("class");
+        when(mongo.findById("group", ClassGroup.class)).thenReturn(group);
+        for (var permission : List.of(ERoadMapPermission.EDIT, ERoadMapPermission.VIEW, ERoadMapPermission.OWNER)) {
+            RoadMap shared = RoadMap.builder().ownerId("other-teacher").permissions(List.of(
+                    RoadMapAccessPermission.builder().userId("teacher").permission(permission).build())).build();
+            when(roadmaps.findByIdAndIsDeletedFalse("roadmap")).thenReturn(Optional.of(shared));
+            for (String groupId : java.util.Arrays.asList(null, "group")) {
+                assertThatThrownBy(() -> service.create("class",
+                        new ClassRoadmapAllocationDtos.CreateRequest("roadmap", groupId, null), "teacher"))
+                        .isInstanceOfSatisfying(com.techmap.shared.exception.AppException.class, error -> assertThat(error.getErrorCode())
+                                .isEqualTo(com.techmap.shared.exception.ErrorCode.CANNOT_ACCESS_RESOURCE));
+            }
+        }
+        verify(mongo, never()).insert(any(ClassRoadmapAllocation.class));
+    }
+
+    @Test void roadmapOwnerCannotAssignToAnotherTeachersClass() {
+        source();
+        var classroom = classroom();
+        classroom.setOwnerId("class-teacher");
+        when(mongo.findById("class", Classroom.class)).thenReturn(classroom);
+        assertThatThrownBy(() -> service.create("class", "roadmap", "teacher"))
+                .isInstanceOfSatisfying(com.techmap.shared.exception.AppException.class, error -> assertThat(error.getErrorCode())
+                        .isEqualTo(com.techmap.shared.exception.ErrorCode.FORBIDDEN));
+        verify(mongo, never()).insert(any(ClassRoadmapAllocation.class));
+    }
+
+    @Test void existingAllocationOfANonOwnerClassTeacherStaysReadableAndManageable() {
+        source();
+        var classroom = classroom();
+        classroom.setStudents(List.of(new Classroom.Student("learner", "Learner", Instant.now())));
+        when(mongo.findById("class", Classroom.class)).thenReturn(classroom);
+        // "teacher" owns the class but not the roadmap: the allocation predates the owner-only rule.
+        RoadMap foreign = RoadMap.builder().ownerId("other-teacher").permissions(List.of()).build();
+        when(roadmaps.findByIdAndIsDeletedFalse("roadmap")).thenReturn(Optional.of(foreign));
+        var allocation = ClassRoadmapAllocation.builder().id("allocation").classId("class").roadmapId("roadmap")
+                .assignedBy("teacher").build();
+        when(mongo.findOne(any(Query.class), eq(ClassRoadmapAllocation.class))).thenReturn(allocation);
+        when(mongo.find(any(Query.class), eq(ClassRoadmapAllocation.class))).thenReturn(List.of(allocation));
+        when(mongo.findById("allocation", ClassRoadmapAllocation.class)).thenReturn(allocation);
+        when(mongo.findAndModify(any(Query.class), any(org.springframework.data.mongodb.core.query.Update.class),
+                any(org.springframework.data.mongodb.core.FindAndModifyOptions.class), eq(ClassRoadmapAllocation.class)))
+                .thenReturn(allocation);
+
+        assertThat(service.getPublished("class", "allocation", "learner").allocation().allocationId()).isEqualTo("allocation");
+        assertThat(service.list("class", "teacher")).hasSize(1);
+        var deadline = Instant.now().plusSeconds(86_400);
+        assertThat(service.setSchedule("class", "allocation",
+                new ClassRoadmapAllocationDtos.ScheduleRequest(null, deadline, null, null), "teacher").allocationId())
+                .isEqualTo("allocation");
+        verify(roadmaps, never()).findByIdAndIsDeletedFalse(any());
     }
 
     @Test void listAndPublishedReadHideGroupAllocationFromOtherClassStudents() {
