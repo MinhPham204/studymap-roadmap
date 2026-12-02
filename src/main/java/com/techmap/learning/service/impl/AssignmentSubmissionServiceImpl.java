@@ -13,6 +13,7 @@ import com.techmap.learning.repository.impl.AssignmentRepository;
 import com.techmap.learning.repository.impl.AssignmentSubmissionRepository;
 import com.memap.grpc.profile.UserProfileData;
 import com.techmap.learning.service.IAssignmentSubmissionService;
+import com.techmap.learning.service.AssignmentReviewNotificationOutbox;
 import com.techmap.learning.service.LearningRedoRequirementService;
 import com.techmap.learning.service.SubmissionTextPolicy;
 import com.techmap.classes.ClassRoadmapAllocationService;
@@ -324,11 +325,19 @@ public class AssignmentSubmissionServiceImpl implements IAssignmentSubmissionSer
 
                 if (submission.getAllocationId() == null) ensureGradingWindowOpen(assignment);
 
+                boolean reviewChanged = submission.getStatus() != ESubmissionStatus.GRADED
+                                || !Objects.equals(submission.getGrade(), request.grade())
+                                || !Objects.equals(submission.getFeedback(), request.feedback());
                 submission.setGrade(request.grade());
                 submission.setFeedback(request.feedback());
                 submission.setStatus(ESubmissionStatus.GRADED);
 
-                return buildSubmissionResponse(assignmentSubmissionRepository.save(submission), true);
+                AssignmentSubmission saved = assignmentSubmissionRepository.save(submission);
+                if (reviewChanged) {
+                        String roadmapId = saved.getRoadmapId() != null ? saved.getRoadmapId() : assignment.getRoadmapId();
+                        mongoTemplate.insert(AssignmentReviewNotificationOutbox.Entry.from(saved, roadmapId));
+                }
+                return buildSubmissionResponse(saved, true);
         }
 
         @Override
