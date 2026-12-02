@@ -54,7 +54,154 @@ class ResourceStudyServiceTest {
     }
 
     @Test
-    void twoThirdsBoundaryAndReplayUseUniqueVideoCoverage() {
+    void pdfPageRuleUsesNineZonesFiveSecondsAndCeilingNinetyPercent() {
+        assertThat(ResourceStudyService.requiredPdfPages(1)).isEqualTo(1);
+        assertThat(ResourceStudyService.requiredPdfPages(10)).isEqualTo(9);
+        assertThat(ResourceStudyService.requiredPdfPages(100)).isEqualTo(90);
+        assertThat(ResourceStudyService.requiredPdfPages(132)).isEqualTo(119);
+        assertThat(ResourceStudyService.isValidPdfPage(0b111111111, 4999)).isFalse();
+        assertThat(ResourceStudyService.isValidPdfPage(0b011111111, 5000)).isFalse();
+        assertThat(ResourceStudyService.isValidPdfPage(0b111111111, 5000)).isTrue();
+    }
+
+    @Test
+    void nodeContentEvidenceIsReadOnlyAndReturnsServerManifest() {
+        var evidence = service.get("roadmap", "node", ResourceStudyService.NODE_CONTENT, null, "student");
+
+        assertThat(evidence.contentManifest()).hasSize(1);
+        assertThat(evidence.contentManifest().getFirst().type()).isEqualTo("paragraph");
+        assertThat(evidence.contentTotalWeightMillis()).isEqualTo(3_000);
+        assertThat(evidence.openedAt()).isNull();
+        assertThat(evidence.sessionId()).isNull();
+        verify(mongo, never()).findAndModify(any(), any(), any(), eq(ResourceStudyState.class));
+        verify(mongo, never()).updateFirst(any(), any(), eq(ResourceStudyState.class));
+        verify(mongo, never()).upsert(any(), any(), eq(ResourceStudyState.class));
+        verify(mongo, never()).insert(any(ResourceStudySession.class));
+        verify(mongo, never()).insert(any(ResourceStudyEvent.class));
+    }
+
+    @Test
+    void confirmingLearningContentPersistsCurrentRevisionAndAllocationIdentity() {
+        var persisted = new ResourceStudyState();
+        persisted.setUserId("student");
+        persisted.setAllocationId("allocation-one");
+        persisted.setRoadmapId("roadmap");
+        persisted.setNodeId("node");
+        persisted.setResourceId(ResourceStudyService.NODE_CONTENT);
+        persisted.setContentRevision(ResourceStudyService.contentRevisionFor(
+                ResourceStudyService.NODE_CONTENT, "CONTENT", "<p>Lesson</p>"));
+        persisted.setCompletedAt(clock.instant());
+        persisted.setCompletionEvidenceType("SELF_CONFIRMED");
+
+        java.util.concurrent.atomic.AtomicInteger stateReads = new java.util.concurrent.atomic.AtomicInteger();
+        when(mongo.findById(anyString(), eq(ResourceStudyState.class))).thenAnswer(invocation ->
+                stateReads.incrementAndGet() == 1 ? null : persisted);
+        when(mongo.updateFirst(any(org.springframework.data.mongodb.core.query.Query.class),
+                any(org.springframework.data.mongodb.core.query.Update.class), eq(ResourceStudyState.class)))
+                .thenReturn(com.mongodb.client.result.UpdateResult.acknowledged(0L, 0L, null));
+        when(mongo.upsert(any(org.springframework.data.mongodb.core.query.Query.class),
+                any(org.springframework.data.mongodb.core.query.Update.class), eq(ResourceStudyState.class)))
+                .thenReturn(com.mongodb.client.result.UpdateResult.acknowledged(1L, 1L, null));
+        when(mongo.insert(any(ResourceStudyEvent.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        when(mongo.find(any(org.springframework.data.mongodb.core.query.Query.class), eq(ResourceStudyEvent.class)))
+                .thenReturn(List.of());
+
+        var evidence = service.confirmComplete("roadmap", "node", ResourceStudyService.NODE_CONTENT,
+                "allocation-one", "ee9c2ed9-7403-4cd5-9c52-751705b61486", "student");
+
+        assertThat(evidence.completedAt()).isEqualTo(clock.instant());
+        assertThat(evidence.contentRevision()).isEqualTo(persisted.getContentRevision());
+        assertThat(evidence.completionEvidenceType()).isEqualTo("SELF_CONFIRMED");
+        verify(allocations).requireLearnerAllocationForRoadmap("allocation-one", "roadmap", "student");
+
+        var stateQuery = org.mockito.ArgumentCaptor.forClass(org.springframework.data.mongodb.core.query.Query.class);
+        var stateUpdate = org.mockito.ArgumentCaptor.forClass(org.springframework.data.mongodb.core.query.Update.class);
+        verify(mongo).upsert(stateQuery.capture(), stateUpdate.capture(), eq(ResourceStudyState.class));
+        var identity = stateQuery.getValue().getQueryObject().get("_id");
+        @SuppressWarnings("unchecked")
+        var insertedFields = (java.util.Map<String, Object>) stateUpdate.getValue().getUpdateObject().get("$setOnInsert");
+        assertThat(insertedFields).containsEntry("userId", "student")
+                .containsEntry("allocationId", "allocation-one")
+                .containsEntry("roadmapId", "roadmap")
+                .containsEntry("nodeId", "node")
+                .containsEntry("resourceId", ResourceStudyService.NODE_CONTENT)
+                .containsEntry("contentRevision", persisted.getContentRevision())
+                .containsEntry("completionEvidenceType", "SELF_CONFIRMED");
+
+        var event = org.mockito.ArgumentCaptor.forClass(ResourceStudyEvent.class);
+        verify(mongo).insert(event.capture());
+        assertThat(event.getValue().getStateId()).isEqualTo(identity);
+        assertThat(event.getValue().getUserId()).isEqualTo("student");
+        assertThat(event.getValue().getKind()).isEqualTo("CONTENT_SELF_CONFIRMED");
+    }
+
+    @Test
+    void confirmingPersonalLearningContentPersistsThePersonalScope() {
+        var persisted = new ResourceStudyState();
+        persisted.setUserId("student");
+        persisted.setRoadmapId("roadmap");
+        persisted.setNodeId("node");
+        persisted.setResourceId(ResourceStudyService.NODE_CONTENT);
+        persisted.setContentRevision(ResourceStudyService.contentRevisionFor(
+                ResourceStudyService.NODE_CONTENT, "CONTENT", "<p>Lesson</p>"));
+        persisted.setCompletedAt(clock.instant());
+        persisted.setCompletionEvidenceType("SELF_CONFIRMED");
+
+        java.util.concurrent.atomic.AtomicInteger stateReads = new java.util.concurrent.atomic.AtomicInteger();
+        when(mongo.findById(anyString(), eq(ResourceStudyState.class))).thenAnswer(invocation ->
+                stateReads.incrementAndGet() == 1 ? null : persisted);
+        when(mongo.updateFirst(any(org.springframework.data.mongodb.core.query.Query.class),
+                any(org.springframework.data.mongodb.core.query.Update.class), eq(ResourceStudyState.class)))
+                .thenReturn(com.mongodb.client.result.UpdateResult.acknowledged(0L, 0L, null));
+        when(mongo.upsert(any(org.springframework.data.mongodb.core.query.Query.class),
+                any(org.springframework.data.mongodb.core.query.Update.class), eq(ResourceStudyState.class)))
+                .thenReturn(com.mongodb.client.result.UpdateResult.acknowledged(1L, 1L, null));
+        when(mongo.insert(any(ResourceStudyEvent.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        when(mongo.find(any(org.springframework.data.mongodb.core.query.Query.class), eq(ResourceStudyEvent.class)))
+                .thenReturn(List.of());
+
+        var evidence = service.confirmComplete("roadmap", "node", ResourceStudyService.NODE_CONTENT,
+                null, "08f8ce4b-e651-42d2-97ad-1f72bab2b6b6", "student");
+
+        assertThat(evidence.completedAt()).isEqualTo(clock.instant());
+        assertThat(evidence.contentRevision()).isEqualTo(persisted.getContentRevision());
+        verify(allocations, never()).requireLearnerAllocationForRoadmap(anyString(), anyString(), anyString());
+
+        var stateQuery = org.mockito.ArgumentCaptor.forClass(org.springframework.data.mongodb.core.query.Query.class);
+        var stateUpdate = org.mockito.ArgumentCaptor.forClass(org.springframework.data.mongodb.core.query.Update.class);
+        verify(mongo).upsert(stateQuery.capture(), stateUpdate.capture(), eq(ResourceStudyState.class));
+        var identity = stateQuery.getValue().getQueryObject().get("_id");
+        @SuppressWarnings("unchecked")
+        var insertedFields = (java.util.Map<String, Object>) stateUpdate.getValue().getUpdateObject().get("$setOnInsert");
+        assertThat(insertedFields).containsEntry("userId", "student")
+                .containsEntry("roadmapId", "roadmap")
+                .containsEntry("nodeId", "node")
+                .containsEntry("resourceId", ResourceStudyService.NODE_CONTENT)
+                .containsEntry("contentRevision", persisted.getContentRevision())
+                .containsEntry("completionEvidenceType", "SELF_CONFIRMED")
+                .containsKey("allocationId");
+        assertThat(insertedFields.get("allocationId")).isNull();
+
+        var event = org.mockito.ArgumentCaptor.forClass(ResourceStudyEvent.class);
+        verify(mongo).insert(event.capture());
+        assertThat(event.getValue().getStateId()).isEqualTo(identity);
+        assertThat(event.getValue().getUserId()).isEqualTo("student");
+        assertThat(event.getValue().getKind()).isEqualTo("CONTENT_SELF_CONFIRMED");
+    }
+
+    @Test
+    void nodeContentOpenWithoutValidFirstReadEvidenceDoesNotCreateSessionOrState() {
+        assertThatThrownBy(() -> service.open("roadmap", "node", ResourceStudyService.NODE_CONTENT, null,
+                "ee9c2ed9-7403-4cd5-9c52-751705b61486", "student"))
+                .isInstanceOf(AppException.class);
+
+        verify(mongo, never()).findAndModify(any(), any(), any(), eq(ResourceStudyState.class));
+        verify(mongo, never()).insert(any(ResourceStudySession.class));
+        verify(mongo, never()).insert(any(ResourceStudyEvent.class));
+    }
+
+    @Test
+    void videoCompletionUsesSequentialEightyPercentFrontier() {
         ResourceStudyEvent first = new ResourceStudyEvent();
         first.setVideoStartMillis(0L); first.setVideoEndMillis(3000L);
         ResourceStudyEvent replay = new ResourceStudyEvent();
@@ -62,9 +209,10 @@ class ResourceStudyServiceTest {
         ResourceStudyEvent later = new ResourceStudyEvent();
         later.setVideoStartMillis(3000L); later.setVideoEndMillis(6000L);
         assertThat(ResourceStudyService.coverage(List.of(first, replay, later))).isEqualTo(6000L);
-        assertThat(ResourceStudyService.meetsVideoThreshold(5999, 9000)).isFalse();
-        assertThat(ResourceStudyService.meetsVideoThreshold(6000, 9000)).isTrue();
-        assertThat(ResourceStudyService.meetsVideoThreshold(6001, 9000)).isTrue();
+        assertThat(ResourceStudyService.meetsVideoThreshold(7199, 9000)).isFalse();
+        assertThat(ResourceStudyService.meetsVideoThreshold(7200, 9000)).isTrue();
+        assertThat(ResourceStudyService.meetsVideoThreshold(7201, 9000)).isTrue();
+        assertThat(ResourceStudyService.meetsVideoThreshold(Long.MAX_VALUE, Long.MAX_VALUE)).isTrue();
     }
 
     @Test

@@ -25,6 +25,7 @@ import static com.techmap.classes.ClassDtos.*;
 @Slf4j
 @RequiredArgsConstructor
 public class ClassService {
+    private static final java.util.Set<String> CLASS_COLORS = java.util.Set.of("blue", "violet", "teal", "amber", "rose", "slate");
     private final MongoTemplate mongo;
     private final IProfileGrpcClient profiles;
 
@@ -36,6 +37,7 @@ public class ClassService {
         classroom.setDescription(description(request));
         classroom.setAcademicTerm(term(request.academicTerm()));
         classroom.setBannerId(request.bannerId());
+        classroom.setClassColor(normalizedClassColor(request.classColor()) == null ? "blue" : normalizedClassColor(request.classColor()));
         classroom.setEnrollmentOpen(true);
         classroom.setSettingsRevision(0L);
         classroom.setOwnerId(userId);
@@ -68,16 +70,17 @@ public class ClassService {
 
     public ClassResponse detail(String classId, String userId) {
         Classroom classroom = accessibleClass(classId, userId);
+        boolean owner = java.util.Objects.equals(classroom.getOwnerId(), userId);
         TeacherProfile teacher = null;
         var studentProfiles = new java.util.HashMap<String, TeacherProfile>();
         try {
             var ids = new java.util.LinkedHashSet<String>();
             ids.add(classroom.getOwnerId());
-            classroom.getStudents().forEach(student -> ids.add(student.userId()));
+            if (owner) classroom.getStudents().forEach(student -> ids.add(student.userId()));
             var directory = profiles.getUserProfiles(List.copyOf(ids));
             var profile = directory == null ? null : directory.get(classroom.getOwnerId());
             if (profile != null) teacher = new TeacherProfile(profile.getDisplayName(), profile.getAvatarUrl());
-            if (directory != null) for (var student : classroom.getStudents()) {
+            if (owner && directory != null) for (var student : classroom.getStudents()) {
                 var studentProfile = directory.get(student.userId());
                 if (studentProfile != null) studentProfiles.put(student.userId(),
                         new TeacherProfile(studentProfile.getDisplayName(), studentProfile.getAvatarUrl()));
@@ -95,10 +98,12 @@ public class ClassService {
 
     public ClassResponse edit(String classId, SaveRequest request, String userId) {
         validate(request);
+        String classColor = normalizedClassColor(request.classColor());
         return settingsMutation(classId, userId, request.requestId(), request.expectedRevision(), "CLASS_DETAILS_UPDATED",
-                ClassMutationIdentity.fingerprint(request.name().trim(), description(request), request.academicTerm()), c -> {
+                ClassMutationIdentity.fingerprint(request.name().trim(), description(request), request.academicTerm(), classColor), c -> {
                     c.setName(request.name().trim()); c.setDescription(description(request));
                     if (request.academicTerm() != null) c.setAcademicTerm(term(request.academicTerm()));
+                    if (classColor != null) c.setClassColor(classColor);
                 });
     }
 
@@ -115,6 +120,13 @@ public class ClassService {
             throw new AppException(ErrorCode.METHOD_ARGUMENT_NOT_VALID);
         return settingsMutation(classId, userId, request.requestId(), request.expectedRevision(), "ENROLLMENT_CHANGED",
                 request.enrollmentOpen().toString(), c -> c.setEnrollmentOpen(request.enrollmentOpen()));
+    }
+
+    public ClassResponse studentLeaderboard(String classId, StudentLeaderboardRequest request, String userId) {
+        if (request == null || request.requestId() == null || request.expectedRevision() == null || request.enabled() == null)
+            throw new AppException(ErrorCode.METHOD_ARGUMENT_NOT_VALID);
+        return settingsMutation(classId, userId, request.requestId(), request.expectedRevision(), "STUDENT_LEADERBOARD_CHANGED",
+                request.enabled().toString(), c -> c.setStudentLeaderboardEnabled(request.enabled()));
     }
 
     private ClassResponse settingsMutation(String classId, String userId, String requestId, Long expectedRevision,
@@ -141,10 +153,14 @@ public class ClassService {
             if (!java.util.Objects.equals(before.name(), c.getName())) fields.add("name");
             if (!java.util.Objects.equals(before.description(), c.getDescription())) fields.add("description");
             if (!java.util.Objects.equals(before.academicTerm(), c.getAcademicTerm())) fields.add("academicTerm");
+            if (!java.util.Objects.equals(before.classColor(), c.getClassColor())) fields.add("classColor");
+            if (before.studentLeaderboardEnabled() != Boolean.TRUE.equals(c.getStudentLeaderboardEnabled())) fields.add("studentLeaderboardEnabled");
             if (!java.util.Objects.equals(before.joinCode(), c.getJoinCode())) fields.add("joinCode");
             if (before.enrollmentOpen() != !Boolean.FALSE.equals(c.getEnrollmentOpen())) fields.add("enrollmentOpen");
             var update = new Update().set("name", c.getName()).set("description", c.getDescription())
                     .set("academicTerm", c.getAcademicTerm()).set("joinCode", c.getJoinCode())
+                    .set("classColor", c.getClassColor())
+                    .set("studentLeaderboardEnabled", Boolean.TRUE.equals(c.getStudentLeaderboardEnabled()))
                     .set("enrollmentOpen", !Boolean.FALSE.equals(c.getEnrollmentOpen()))
                     .set("settingsRevision", revision + 1).set("updatedAt", c.getUpdatedAt())
                     .push("settingsReceipts", new Classroom.SettingsReceipt(identity, hash, snapshot(c)))
@@ -161,11 +177,14 @@ public class ClassService {
 
     private Classroom.SettingsSnapshot snapshot(Classroom c) {
         return new Classroom.SettingsSnapshot(c.getName(), c.getDescription(), c.getAcademicTerm(), !Boolean.FALSE.equals(c.getEnrollmentOpen()),
-                c.getJoinCode(), c.getSettingsRevision() == null ? 0 : c.getSettingsRevision(), c.getUpdatedAt());
+                c.getJoinCode(), c.getSettingsRevision() == null ? 0 : c.getSettingsRevision(), c.getUpdatedAt(), c.getClassColor(),
+                Boolean.TRUE.equals(c.getStudentLeaderboardEnabled()));
     }
     private void restore(Classroom c, Classroom.SettingsSnapshot s) {
         c.setName(s.name()); c.setDescription(s.description()); c.setAcademicTerm(s.academicTerm());
         c.setEnrollmentOpen(s.enrollmentOpen()); c.setJoinCode(s.joinCode()); c.setSettingsRevision(s.revision()); c.setUpdatedAt(s.updatedAt());
+        if (s.classColor() != null) c.setClassColor(s.classColor());
+        c.setStudentLeaderboardEnabled(s.studentLeaderboardEnabled());
     }
 
     public InvitationResponse preview(String code, String userId) {
@@ -249,16 +268,18 @@ public class ClassService {
         boolean owner = c.getOwnerId().equals(userId);
         return new ClassResponse(c.getId(), c.getName(), c.getDescription(), c.getOwnerId(), owner,
                 c.getStudents().size(), owner ? c.getJoinCode() : null, c.getCreatedAt(), c.getUpdatedAt(),
-                detail ? List.copyOf(c.getStudents()) : null, profile, c.getAcademicTerm(), !Boolean.FALSE.equals(c.getEnrollmentOpen()),
+                detail && owner ? List.copyOf(c.getStudents()) : null, profile, c.getAcademicTerm(), !Boolean.FALSE.equals(c.getEnrollmentOpen()),
                 c.getSettingsRevision() == null ? 0 : c.getSettingsRevision(),
                 owner ? null : c.getStudents().stream().filter(s -> s.userId().equals(userId)).map(Classroom.Student::joinedAt)
-                        .filter(java.util.Objects::nonNull).findFirst().orElse(null), c.getBannerId(), studentProfiles);
+                        .filter(java.util.Objects::nonNull).findFirst().orElse(null), c.getBannerId(), owner ? studentProfiles : null, c.getClassColor(),
+                Boolean.TRUE.equals(c.getStudentLeaderboardEnabled()));
     }
 
     private void validate(SaveRequest request) {
         if (request == null || request.name() == null || request.name().isBlank() || request.name().length() > 200
                 || (request.description() != null && request.description().length() > 2000)
                 || (request.academicTerm() != null && request.academicTerm().length() > 100)
+                || (request.classColor() != null && !CLASS_COLORS.contains(normalizedClassColor(request.classColor())))
                 || (request.bannerId() != null && !java.util.Set.of("mathematics", "language-literature",
                     "foreign-languages", "natural-sciences", "history", "geography", "arts-music",
                     "physical-education").contains(request.bannerId()))) {
@@ -270,4 +291,5 @@ public class ClassService {
         return request.description() == null ? "" : request.description().trim();
     }
     private String term(String value) { return value == null || value.isBlank() ? null : value.trim(); }
+    private String normalizedClassColor(String value) { return value == null ? null : value.trim().toLowerCase(Locale.ROOT); }
 }

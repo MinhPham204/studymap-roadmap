@@ -39,6 +39,7 @@ public class QuizDetailResponse {
   LocalDateTime startDate;
   LocalDateTime endDate;
   Integer durationMinutes;
+  Integer passingScore;
   Integer maxAttempts;
   LocalDateTime createdAt;
   LocalDateTime updatedAt;

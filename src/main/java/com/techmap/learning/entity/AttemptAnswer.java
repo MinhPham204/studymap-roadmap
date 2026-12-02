@@ -33,4 +33,16 @@ public class AttemptAnswer extends BaseModel {
   @Field("is_correct")
   @Builder.Default
   Boolean isCorrect = false;
+
+  @Field("max_points")
+  Integer maxPoints;
+
+  @Field("earned_points")
+  java.math.BigDecimal earnedPoints;
+
+  @Field("ai_feedback")
+  String aiFeedback;
+
+  @Field("answer_status")
+  String answerStatus;
 }

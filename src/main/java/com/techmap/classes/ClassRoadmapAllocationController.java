@@ -55,5 +55,11 @@ public class ClassRoadmapAllocationController {
         return success(service.learningItems(classId, allocationId, AuthenticationUtil.getUserIdFromToken()));
     }
 
+    @GetMapping("/{allocationId}/learning-progress")
+    @PreAuthorize("hasRole('STUDENT')")
+    public ApiResponse<LearningProgressResponse> learningProgress(@PathVariable String classId, @PathVariable String allocationId) {
+        return success(service.learningProgress(classId, allocationId, AuthenticationUtil.getUserIdFromToken()));
+    }
+
     private <T> ApiResponse<T> success(T result) { return ApiResponse.<T>builder().result(result).build(); }
 }

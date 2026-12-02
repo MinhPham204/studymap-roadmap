@@ -26,7 +26,7 @@ import java.util.List;
 @RequestMapping({"/api/v1/student/flashcards", "/learning/api/v1/student/flashcards"})
 @RequiredArgsConstructor
 @FieldDefaults(level = AccessLevel.PRIVATE, makeFinal = true)
-@PreAuthorize("hasRole('STUDENT')")
+@PreAuthorize("hasAnyRole('STUDENT', 'TEACHER')")
 public class FlashcardStudentController {
 
   FlashcardService flashcardService;

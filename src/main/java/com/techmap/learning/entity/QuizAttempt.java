@@ -53,6 +53,9 @@ public class QuizAttempt extends BaseModel {
   @Field("placement_id")
   String placementId;
 
+  @Field("active_attempt_scope_key")
+  String activeAttemptScopeKey;
+
   @Field("redo_requirement_id")
   String redoRequirementId;
 
@@ -74,6 +77,18 @@ public class QuizAttempt extends BaseModel {
   @Field("score")
   BigDecimal score;
 
+  @Field("grading_status")
+  String gradingStatus;
+
+  @Field("grading_claimed_at")
+  LocalDateTime gradingClaimedAt;
+
+  @Field("passing_score_snapshot")
+  Integer passingScoreSnapshot;
+
+  @Field("credit_consumed")
+  Boolean creditConsumed;
+
   @Field("completion_time_seconds")
   Integer completionTimeSeconds;
 
@@ -88,6 +103,9 @@ public class QuizAttempt extends BaseModel {
 
   @Field("submitted_at")
   LocalDateTime submittedAt;
+
+  @Field("answers_submitted_at")
+  LocalDateTime answersSubmittedAt;
 
   @Field("saved_answers_json")
   String savedAnswersJson;

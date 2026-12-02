@@ -68,7 +68,7 @@ class ClassesProgressServiceTest {
         verify(versions,never()).getCurrent("hidden");
         when(versions.getCurrent("r2")).thenThrow(new com.techmap.shared.exception.AppException(
                 com.techmap.shared.exception.ErrorCode.ROADMAP_VERSION_NOT_FOUND));
-        assertThat(service.overview("student")).isEmpty();
+        assertThat(service.overview("student").get("class").status()).isEqualTo("UNAVAILABLE");
     }
 
     private RoadmapPublishedResponse published(String... ids) {

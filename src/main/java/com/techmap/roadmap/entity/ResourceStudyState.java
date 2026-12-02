@@ -1,6 +1,7 @@
 package com.techmap.roadmap.entity;
 
 import java.time.Instant;
+import java.util.Map;
 import lombok.Data;
 import org.springframework.data.annotation.Id;
 import org.springframework.data.mongodb.core.index.CompoundIndex;
@@ -24,4 +25,20 @@ public class ResourceStudyState {
     private Instant lastPositionAt;
     private String completionEvidenceType;
     private long activeStudyMillis;
+    private long maxWatchedMillis;
+    private Integer pdfPageCount;
+    private Map<String, PdfPageProgress> pdfPages;
+    private Map<String, Long> contentBlockMillis;
+    private Map<String, ContentSessionCheckpoint> contentSessionCheckpoints;
+    private long contentProgressRevision;
+    private Integer contentBlockCount;
+    private Long contentTotalWeightMillis;
+    private Integer contentBlockIndex;
+    private Double contentBlockOffset;
+    private Double contentScrollOffset;
+
+    public record PdfPageProgress(int viewedZones, int qualifiedMillis) {}
+    public record ContentSessionCheckpoint(long sequence, String eventId, Instant acceptedAt,
+                                          Instant activeStartAt, Instant activeEndAt, long activeMillis,
+                                          Map<String, Long> blockMillis, boolean closed) {}
 }

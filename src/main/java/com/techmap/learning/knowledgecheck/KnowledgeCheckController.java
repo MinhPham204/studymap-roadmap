@@ -74,6 +74,16 @@ public class KnowledgeCheckController {
         if (request == null) throw new DraftException(Reason.INVALID_REQUEST);
         return ok(service.generate(actor(), request.source(), request.types(), request.difficulty(), request.counts()));
     }
+    @PostMapping("/quiz-preview")
+    public ApiResponse<KnowledgeCheckDraft> generateQuizPreview(@RequestBody GenerateRequest request) {
+        if (request == null) throw new DraftException(Reason.INVALID_REQUEST);
+        return ok(service.generateQuizPreview(actor(), request.source(), request.types(), request.difficulty(), request.counts()));
+    }
+    @PostMapping("/flashcard-preview")
+    public ApiResponse<KnowledgeCheckDraft> generateFlashcardPreview(@RequestBody GenerateRequest request) {
+        if (request == null) throw new DraftException(Reason.INVALID_REQUEST);
+        return ok(service.generateFlashcardPreview(actor(), request.source(), request.types(), request.difficulty(), request.counts()));
+    }
     @GetMapping("/drafts/{id}")
     public ApiResponse<KnowledgeCheckDraft> read(@PathVariable String id) { return ok(service.read(actor(), id)); }
     @PutMapping("/drafts/{id}")

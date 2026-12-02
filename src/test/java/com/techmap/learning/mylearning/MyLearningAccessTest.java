@@ -28,6 +28,15 @@ class MyLearningAccessTest {
     @Test void explicitViewAndEditGranted(){for(var permission:List.of(ERoadMapPermission.VIEW,ERoadMapPermission.EDIT)){roadmap.setPermissions(List.of(RoadMapAccessPermission.builder().userId("student").permission(permission).build()));assertEquals("Roadmap",access.load("student","r",null).published().name());}}
     @Test void ownerEntryDoesNotGrantOwnership(){roadmap.setPermissions(List.of(RoadMapAccessPermission.builder().userId("other").permission(ERoadMapPermission.OWNER).build()));denied(()->access.load("other","r",null),ErrorCode.CANNOT_ACCESS_RESOURCE);verifyNoInteractions(versions);}
     @Test void publicAllowed(){roadmap.setScope(EAccessStatusRoadmap.PUBLIC);assertNotNull(access.load("student","r",null));}
+    @Test void publicRevocationBlocksPersonalAccessAndRestorationReusesPublishedSource() {
+        roadmap.setScope(EAccessStatusRoadmap.PUBLIC);
+        assertEquals("event", access.load("student", "r", null).published().publishEventId());
+        roadmap.setScope(EAccessStatusRoadmap.GROUP);
+        denied(() -> access.load("student", "r", null), ErrorCode.CANNOT_ACCESS_RESOURCE);
+        roadmap.setScope(EAccessStatusRoadmap.PUBLIC);
+        assertEquals("event", access.load("student", "r", null).published().publishEventId());
+        verify(versions, times(2)).getCurrent("r");
+    }
     @Test void groupWithoutPermissionDenied(){denied(()->access.load("student","r",null),ErrorCode.CANNOT_ACCESS_RESOURCE);verifyNoInteractions(versions);}
     @Test void allocationAllowsLearnerWithoutDirectPermission(){when(allocations.requireLearnerAllocationForRoadmap("a","r","student")).thenReturn(ClassRoadmapAllocation.builder().classId("class").build());assertEquals("class",access.load("student","r","a").classId());}
     @Test void wrongAllocationDenied(){when(allocations.requireLearnerAllocationForRoadmap("bad","r","student")).thenThrow(new AppException(ErrorCode.CANNOT_ACCESS_RESOURCE));denied(()->access.load("student","r","bad"),ErrorCode.CANNOT_ACCESS_RESOURCE);verifyNoInteractions(versions);}

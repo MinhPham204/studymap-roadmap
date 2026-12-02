@@ -3,7 +3,7 @@ package com.techmap.learning.exception;
 import java.util.List;
 
 public class VideoGateException extends AppException {
-    public record MissingVideo(String resourceId, String title, long coveredMillis, long durationMillis) { }
+    public record MissingVideo(String resourceId, String title, long maxWatchedMillis, long durationMillis) { }
 
     private final List<MissingVideo> missingVideos;
 

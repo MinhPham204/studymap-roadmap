@@ -15,12 +15,14 @@ import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 @RequiredArgsConstructor
-@PreAuthorize("hasRole('STUDENT')")
+@PreAuthorize("hasAnyRole('STUDENT','TEACHER')")
 @RequestMapping("/api/roadmaps/{roadmapId}/nodes/{nodeId}/resources/{resourceId}/study")
 public class ResourceStudyController {
     private final ResourceStudyService service;
 
-    public record EventRequest(String eventId) {}
+    public record EventRequest(String eventId, ResourceStudyService.ContentStartEvidence startEvidence) {
+        public EventRequest(String eventId) { this(eventId, null); }
+    }
 
     @GetMapping("/evidence")
     public ApiResponse<ResourceStudyService.Evidence> evidence(@PathVariable String roadmapId,
@@ -30,14 +32,16 @@ public class ResourceStudyController {
     }
 
     @PostMapping("/sessions")
+    @PreAuthorize("hasRole('STUDENT') or (#resourceId != '__node_content__' and hasRole('TEACHER'))")
     public ApiResponse<ResourceStudyService.Evidence> open(@PathVariable String roadmapId,
             @PathVariable String nodeId, @PathVariable String resourceId,
             @RequestParam(required = false) String allocationId, @RequestBody EventRequest event) {
         return ok(service.open(roadmapId, nodeId, resourceId, allocationId,
-                event == null ? null : event.eventId(), user()));
+                event == null ? null : event.eventId(), event == null ? null : event.startEvidence(), user()));
     }
 
     @PostMapping("/sessions/{sessionId}/activity")
+    @PreAuthorize("hasRole('STUDENT') or (#resourceId != '__node_content__' and hasRole('TEACHER'))")
     public ApiResponse<ResourceStudyService.Evidence> activity(@PathVariable String roadmapId,
             @PathVariable String nodeId, @PathVariable String resourceId, @PathVariable String sessionId,
             @RequestParam(required = false) String allocationId,
@@ -46,6 +50,7 @@ public class ResourceStudyController {
     }
 
     @PostMapping("/sessions/{sessionId}/video-pulse")
+    @PreAuthorize("hasRole('STUDENT') or (hasRole('TEACHER') and (#allocationId == null or #allocationId.isBlank()))")
     public ApiResponse<ResourceStudyService.Evidence> videoPulse(@PathVariable String roadmapId,
             @PathVariable String nodeId, @PathVariable String resourceId, @PathVariable String sessionId,
             @RequestParam(required = false) String allocationId,
@@ -66,6 +71,15 @@ public class ResourceStudyController {
             @PathVariable String nodeId, @PathVariable String resourceId, @PathVariable String sessionId,
             @RequestParam(required = false) String allocationId, @RequestBody EventRequest event) {
         return ok(service.complete(roadmapId, nodeId, resourceId, allocationId, sessionId,
+                event == null ? null : event.eventId(), user()));
+    }
+
+    @PostMapping("/confirm-complete")
+    @PreAuthorize("hasRole('STUDENT') or (hasRole('TEACHER') and (#allocationId == null or #allocationId.isBlank()))")
+    public ApiResponse<ResourceStudyService.Evidence> confirmComplete(@PathVariable String roadmapId,
+            @PathVariable String nodeId, @PathVariable String resourceId,
+            @RequestParam(required = false) String allocationId, @RequestBody EventRequest event) {
+        return ok(service.confirmComplete(roadmapId, nodeId, resourceId, allocationId,
                 event == null ? null : event.eventId(), user()));
     }
 

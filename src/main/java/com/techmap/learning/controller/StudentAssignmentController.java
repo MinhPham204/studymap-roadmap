@@ -28,7 +28,7 @@ import org.springframework.web.bind.annotation.RestController;
 @FieldDefaults(level = AccessLevel.PRIVATE, makeFinal = true)
 @RequestMapping("api/assignment")
 @Tag(name = "Student assignment controller")
-@PreAuthorize("hasRole('STUDENT')")
+@PreAuthorize("hasAnyRole('STUDENT', 'TEACHER')")
 public class StudentAssignmentController {
 
   IAssignmentService assignmentService;

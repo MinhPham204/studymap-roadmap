@@ -1,6 +1,7 @@
 package com.techmap.roadmap.controller;
 
 import com.techmap.roadmap.repository.impl.RoadMapRepository;
+import com.techmap.learning.mylearning.MyLearningAccess;
 import com.techmap.roadmap.service.NodeSourceProjection;
 import com.techmap.roadmap.enums.EAccessStatusRoadmap;
 import com.techmap.roadmap.enums.ERoadMapPermission;
@@ -9,6 +10,7 @@ import com.techmap.shared.exception.*;
 import com.techmap.shared.utils.AuthenticationUtil;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.context.SecurityContextHolder;
 import java.util.*;
 
@@ -18,6 +20,7 @@ import java.util.*;
 @RequiredArgsConstructor
 public class RoadmapNodeChatSourceController {
     private final RoadMapRepository roadmaps;
+    private final MyLearningAccess learningAccess;
     static final int MAX_NEIGHBORS_PER_SIDE = 3;
     static final int MAX_EXCERPT_CHARS = 400;
 
@@ -26,7 +29,20 @@ public class RoadmapNodeChatSourceController {
             String roadmapName, String nodeLabel, List<Neighbor> neighbors) {}
     public record Neighbor(String nodeId, String label, String relation, String excerpt) {}
 
-    @GetMapping("/{roadmapId}/nodes/{nodeId}/chat-source")
+    @GetMapping(path = "/{roadmapId}/nodes/{nodeId}/chat-source", params = "published=true")
+    @PreAuthorize("hasAnyRole('STUDENT','TEACHER')")
+    public ApiResponse<Source> publishedSource(@PathVariable String roadmapId, @PathVariable String nodeId) {
+        String user = AuthenticationUtil.getUserIdFromToken();
+        var published = learningAccess.load(user, roadmapId, null).published();
+        var node = Optional.ofNullable(published.nodes()).orElse(List.of()).stream()
+                .filter(candidate -> candidate != null && nodeId.equals(candidate.getNodeId())).findFirst()
+                .orElseThrow(() -> new AppException(ErrorCode.CHAT_SOURCE_NOT_FOUND));
+        var projection = NodeSourceProjection.project(node.getContent(), published.checkpointSequence());
+        return ApiResponse.<Source>builder().result(new Source(roadmapId, nodeId, projection.revision(), projection.plainText(),
+                published.name(), node.getLabel(), neighbors(published.nodes(), published.edges(), nodeId, published.checkpointSequence()))).build();
+    }
+
+    @GetMapping(path = "/{roadmapId}/nodes/{nodeId}/chat-source", params = "!published")
     public ApiResponse<Source> source(@PathVariable String roadmapId, @PathVariable String nodeId) {
         var auth = SecurityContextHolder.getContext().getAuthentication();
         if (auth == null || !auth.isAuthenticated() || auth instanceof org.springframework.security.authentication.AnonymousAuthenticationToken)
@@ -47,24 +63,29 @@ public class RoadmapNodeChatSourceController {
 
     /** Direct predecessors/successors from the same already-authorized document; dangling edges are ignored. */
     private static List<Neighbor> neighbors(com.techmap.roadmap.entity.RoadMap root, String nodeId) {
+        return neighbors(root.getNodes(), root.getEdges(), nodeId, root.getSourceRevision());
+    }
+
+    private static List<Neighbor> neighbors(List<com.techmap.roadmap.entity.Node> nodes, List<com.techmap.roadmap.entity.Edge> edges,
+            String nodeId, Long revision) {
         var byId = new LinkedHashMap<String, com.techmap.roadmap.entity.Node>();
-        for (var n : Optional.ofNullable(root.getNodes()).orElse(List.of())) if (n != null && n.getNodeId() != null) byId.putIfAbsent(n.getNodeId(), n);
+        for (var n : Optional.ofNullable(nodes).orElse(List.of())) if (n != null && n.getNodeId() != null) byId.putIfAbsent(n.getNodeId(), n);
         var result = new ArrayList<Neighbor>();
-        var edges = Optional.ofNullable(root.getEdges()).orElse(List.<com.techmap.roadmap.entity.Edge>of());
-        addNeighbors(result, edges.stream().filter(e -> e != null && nodeId.equals(e.getTarget())).map(com.techmap.roadmap.entity.Edge::getSource).toList(), byId, "PREVIOUS", nodeId, root);
-        addNeighbors(result, edges.stream().filter(e -> e != null && nodeId.equals(e.getSource())).map(com.techmap.roadmap.entity.Edge::getTarget).toList(), byId, "NEXT", nodeId, root);
+        var safeEdges = Optional.ofNullable(edges).orElse(List.of());
+        addNeighbors(result, safeEdges.stream().filter(e -> e != null && nodeId.equals(e.getTarget())).map(com.techmap.roadmap.entity.Edge::getSource).toList(), byId, "PREVIOUS", nodeId, revision);
+        addNeighbors(result, safeEdges.stream().filter(e -> e != null && nodeId.equals(e.getSource())).map(com.techmap.roadmap.entity.Edge::getTarget).toList(), byId, "NEXT", nodeId, revision);
         return result;
     }
 
     private static void addNeighbors(List<Neighbor> out, List<String> ids, Map<String, com.techmap.roadmap.entity.Node> byId,
-            String relation, String self, com.techmap.roadmap.entity.RoadMap root) {
+            String relation, String self, Long revision) {
         int added = 0;
         var seen = new HashSet<String>();
         for (String id : ids) {
             if (added >= MAX_NEIGHBORS_PER_SIDE) break;
             var other = byId.get(id);
             if (other == null || self.equals(id) || !seen.add(id)) continue;
-            out.add(new Neighbor(id, other.getLabel(), relation, excerpt(other.getContent(), root.getSourceRevision())));
+            out.add(new Neighbor(id, other.getLabel(), relation, excerpt(other.getContent(), revision)));
             added++;
         }
     }

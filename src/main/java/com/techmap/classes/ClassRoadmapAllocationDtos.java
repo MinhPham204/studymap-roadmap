@@ -34,4 +34,12 @@ public final class ClassRoadmapAllocationDtos {
                                      List<ActivityRequirement> requirements, Instant startAt, Instant deadlineAt,
                                      java.util.Map<String, Instant> nodeDeadlines, java.util.Map<String, Instant> activityDeadlines) {}
     public record PublishedAllocationResponse(AllocationResponse allocation, RoadmapPublishedResponse published) {}
+    public record LearningProgressResponse(String roadmapId, String allocationId, String roadmapVersionId,
+            List<NodeProgressItem> nodes, List<ItemProgressItem> items) {}
+    public record NodeProgressItem(String nodeId, String status) {}
+    public record ItemProgressItem(String type, String nodeId, String itemId, String logicalActivityId, String status, Boolean required) {
+        public ItemProgressItem(String type, String nodeId, String itemId, String logicalActivityId, String status) {
+            this(type, nodeId, itemId, logicalActivityId, status, null);
+        }
+    }
 }

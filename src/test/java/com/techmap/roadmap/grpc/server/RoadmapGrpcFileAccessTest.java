@@ -6,6 +6,8 @@ import com.memap.grpc.roadmap.CanAccessQuizAttemptFileRequest;
 import com.memap.grpc.roadmap.FileReferenceRequest;
 import com.memap.grpc.roadmap.FileReferenceResponse;
 import com.techmap.classes.ClassRoadmapAllocation;
+import com.techmap.classes.ClassActivityPlacement;
+import com.techmap.classes.ClassResourcePlacement;
 import com.techmap.classes.Classroom;
 import com.techmap.learning.entity.AssignmentSubmission;
 import com.techmap.learning.entity.Option;
@@ -41,6 +43,32 @@ class RoadmapGrpcFileAccessTest {
     private final MongoTemplate mongo = mock(MongoTemplate.class);
     private final ClassRoadmapAllocationService allocations = mock(ClassRoadmapAllocationService.class);
     private final RoadmapGrpcService service = new RoadmapGrpcService(roadmaps, mongo, allocations, new ObjectMapper());
+
+    @Test
+    void classResourceRequiresMembershipOfItsOwnAllocationEvenForPublicRoadmap() {
+        RoadMap roadmap = new RoadMap();
+        roadmap.setScope(EAccessStatusRoadmap.PUBLIC);
+        when(roadmaps.findByIdAndIsDeletedFalse("r1")).thenReturn(Optional.of(roadmap));
+        when(mongo.find(any(Query.class), eq(ClassResourcePlacement.class))).thenReturn(List.of(
+                ClassResourcePlacement.builder().id("placement-a").allocationId("a1").roadmapId("r1").active(true)
+                        .resource(ResourceNode.builder().fileId("class-file").build()).build()));
+        when(mongo.findById("a1", ClassRoadmapAllocation.class)).thenReturn(
+                ClassRoadmapAllocation.builder().id("a1").classId("c1").roadmapId("r1").build());
+        when(mongo.findById("a2", ClassRoadmapAllocation.class)).thenReturn(
+                ClassRoadmapAllocation.builder().id("a2").classId("c2").roadmapId("r1").build());
+        Classroom classA = new Classroom(); classA.setId("c1"); classA.setOwnerId("teacher-a");
+        classA.setStudents(List.of(new Classroom.Student("student-a", "A", null)));
+        Classroom classB = new Classroom(); classB.setId("c2"); classB.setOwnerId("teacher-b");
+        classB.setStudents(List.of(new Classroom.Student("student-b", "B", null)));
+        when(mongo.findById("c1", Classroom.class)).thenReturn(classA);
+        when(mongo.findById("c2", Classroom.class)).thenReturn(classB);
+        assertThat(check("class-file", "student-a").getAllowed()).isTrue();
+        assertThat(check("class-file", "teacher-a").getAllowed()).isTrue();
+        assertThat(check("class-file", "teacher-b").getAllowed()).isFalse();
+        assertThat(check("class-file", "student-b").getAllowed()).isFalse();
+        assertThat(check("class-file", "").getAllowed()).isFalse();
+        assertThat(check("class-file", "").getScope()).isEqualTo("ALLOCATION");
+    }
 
     @Test
     void anonymousCanAccessFileOnlyWhenItIsInCurrentPublishedPublicSnapshot() {
@@ -173,7 +201,9 @@ class RoadmapGrpcFileAccessTest {
     void classAttemptImageAccessChecksHistoricalAllocationMembership() {
         Quiz snapshot = Quiz.builder().teacherId("teacher").roadmapId("r1").questions(List.of(Question.builder()
                 .options(List.of(Option.builder().imageUrl("/file/history-image/download").build())).build())).build();
-        QuizAttempt attempt = QuizAttempt.builder().studentId("student").allocationId("allocation-1")
+        snapshot.setId("quiz-history");
+        QuizAttempt attempt = QuizAttempt.builder().quizId("quiz-history").assetId("quiz-history").roadmapId("r1")
+                .studentId("student").allocationId("allocation-1")
                 .roadmapVersionId("roadmap-version-1").quiz(snapshot).build();
         when(mongo.findById("attempt-history", QuizAttempt.class)).thenReturn(attempt);
 
@@ -181,6 +211,55 @@ class RoadmapGrpcFileAccessTest {
         assertThat(checkAttempt("attempt-history", "history-image", "other-student").getAllowed()).isFalse();
         org.mockito.Mockito.verify(allocations).requireHistoricalLearnerVersion(
                 "allocation-1", "r1", "roadmap-version-1", "student");
+    }
+
+    @Test
+    void classOnlyQuizImageAccessUsesAttemptLearningContextWhenQuizHasNoRoadmapId() {
+        Quiz classOnlyQuiz = Quiz.builder().teacherId("teacher").roadmapId(null)
+                .questions(List.of(Question.builder().options(List.of(
+                        Option.builder().imageUrl("/file/class-only-image/download").build())).build()))
+                .build();
+        classOnlyQuiz.setId("quiz-class-only");
+        QuizAttempt attempt = QuizAttempt.builder().quizId("quiz-class-only")
+                .assetId("quiz-class-only").studentId("student").allocationId("allocation-1")
+                .roadmapId("r1").roadmapVersionId("roadmap-version-1").logicalActivityId("logical-1")
+                .placementId("placement-1").quiz(classOnlyQuiz).build();
+        attempt.setId("attempt-class-only");
+        when(mongo.findById("attempt-class-only", QuizAttempt.class)).thenReturn(attempt);
+        when(mongo.findById("placement-1", ClassActivityPlacement.class)).thenReturn(ClassActivityPlacement.builder()
+                .id("placement-1").allocationId("allocation-1").roadmapId("r1").logicalActivityId("logical-1")
+                .assetType(com.techmap.roadmap.entity.RoadmapActivityAttachment.AssetType.QUIZ)
+                .assetId("quiz-class-only").active(false).build());
+        when(allocations.requireHistoricalLearnerVersion("allocation-1", "r1", "roadmap-version-1", "student"))
+                .thenReturn(ClassRoadmapAllocation.builder().id("allocation-1").roadmapId("r1").build());
+
+        assertThat(checkAttempt("attempt-class-only", "class-only-image", "student").getAllowed()).isTrue();
+        assertThat(checkAttempt("attempt-class-only", "class-only-image", "other-student").getAllowed()).isFalse();
+        org.mockito.Mockito.verify(allocations).requireHistoricalLearnerVersion(
+                "allocation-1", "r1", "roadmap-version-1", "student");
+    }
+
+    @Test
+    void classOnlyQuizImageAccessRejectsMismatchedAssetOrUnverifiedHistoricalContext() {
+        Quiz classOnlyQuiz = Quiz.builder().roadmapId(null).questions(List.of(
+                Question.builder().imageUrl("/file/class-only-image/download").build())).build();
+        classOnlyQuiz.setId("quiz-class-only");
+        QuizAttempt attempt = QuizAttempt.builder().quizId("quiz-class-only").assetId("different-quiz")
+                .studentId("student").allocationId("allocation-1").roadmapId("r1")
+                .roadmapVersionId("roadmap-version-1").logicalActivityId("logical-1")
+                .placementId("placement-1").quiz(classOnlyQuiz).build();
+        attempt.setId("attempt-class-only");
+        when(mongo.findById("attempt-class-only", QuizAttempt.class)).thenReturn(attempt);
+        when(mongo.findById("placement-1", ClassActivityPlacement.class)).thenReturn(ClassActivityPlacement.builder()
+                .id("placement-1").allocationId("allocation-1").roadmapId("r1").logicalActivityId("logical-1")
+                .assetType(com.techmap.roadmap.entity.RoadmapActivityAttachment.AssetType.QUIZ)
+                .assetId("quiz-class-only").build());
+        assertThat(checkAttempt("attempt-class-only", "class-only-image", "student").getAllowed()).isFalse();
+
+        attempt.setAssetId("quiz-class-only");
+        when(allocations.requireHistoricalLearnerVersion("allocation-1", "r1", "roadmap-version-1", "student"))
+                .thenThrow(new IllegalStateException("not enrolled in historical allocation"));
+        assertThat(checkAttempt("attempt-class-only", "class-only-image", "student").getAllowed()).isFalse();
     }
 
     @Test

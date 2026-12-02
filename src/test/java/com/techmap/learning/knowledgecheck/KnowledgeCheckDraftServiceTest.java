@@ -104,6 +104,38 @@ class KnowledgeCheckDraftServiceTest {
     }
 
     @Test
+    void quizPreviewValidatesAndReturnsQuestionsWithoutPersistingDraft() {
+        var preview = service().generateQuizPreview(owner, source,
+                Set.of(Type.MULTIPLE_CHOICE, Type.SHORT_ANSWER), Difficulty.MEDIUM, null);
+
+        assertThat(preview.ownerId()).isEqualTo(owner.userId());
+        assertThat(preview.source()).isEqualTo(source);
+        assertThat(preview.items()).extracting(Item::type).containsExactlyInAnyOrder(Type.MULTIPLE_CHOICE, Type.SHORT_ANSWER);
+        assertThat(store.data).isEmpty();
+
+        assertReason(() -> service().generateQuizPreview(owner, source, Set.of(Type.FLASHCARD), Difficulty.EASY, null),
+                Reason.INVALID_REQUEST);
+        assertThat(store.data).isEmpty();
+    }
+
+    @Test
+    void quizPreviewStillChecksSourceAndOwnerBeforeAndAfterGeneration() {
+        sources.denied = true;
+        assertReason(() -> service().generateQuizPreview(owner, source, Set.of(Type.SHORT_ANSWER), Difficulty.EASY, null),
+                Reason.FORBIDDEN);
+        assertThat(calls).isZero();
+
+        sources.denied = false;
+        var service = service((s, types, difficulty) -> {
+            sources.current = false;
+            return types.stream().map(this::item).toList();
+        });
+        assertReason(() -> service.generateQuizPreview(owner, source, Set.of(Type.SHORT_ANSWER), Difficulty.EASY, null),
+                Reason.SOURCE_CHANGED);
+        assertThat(store.data).isEmpty();
+    }
+
+    @Test
     void preservesSafeTypedTimeoutFromTheGeneratorAdapter() {
         assertReason(() -> create(service((s, t, d) -> { throw new DraftException(Reason.AI_TIMEOUT); })), Reason.AI_TIMEOUT);
         assertThat(store.data).isEmpty();

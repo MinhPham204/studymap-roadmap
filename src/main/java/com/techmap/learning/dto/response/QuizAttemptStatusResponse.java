@@ -26,6 +26,8 @@ public class QuizAttemptStatusResponse {
   String attemptId;
   Integer attemptNumber;
   String attemptStatus; // "IN_PROGRESS", "SUBMITTED", "EXPIRED"
+  String gradingStatus;
+  Integer passingScore;
   String allocationId;
   String roadmapVersionId;
   String logicalActivityId;

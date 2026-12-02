@@ -42,12 +42,12 @@ class A5VideoGateFlowApiTest {
     void clearSecurityContext() { SecurityContextHolder.clearContext(); }
 
     @ParameterizedTest
-    @ValueSource(longs = {5999, 6000, 6001})
-    void bothStartRoutesEnforceTwoThirdsAtTheHttpBoundary(long coveredMillis) throws Exception {
+    @ValueSource(longs = {7199, 7200, 7201})
+    void bothStartRoutesEnforceEightyPercentAtTheHttpBoundary(long maxWatchedMillis) throws Exception {
         for (String path : START_PATHS) {
-            var fixture = fixture(coveredMillis);
+            var fixture = fixture(maxWatchedMillis);
             var result = fixture.mvc().perform(post(path));
-            if (coveredMillis < 6000) {
+            if (maxWatchedMillis < 7200) {
                 result.andExpect(status().isConflict())
                         .andExpect(jsonPath("$.code").value(3529))
                         .andExpect(jsonPath("$.result[0].resourceId").value("video"));
@@ -61,7 +61,7 @@ class A5VideoGateFlowApiTest {
 
     private record Fixture(MockMvc mvc, QuizAttemptRepository attempts) { }
 
-    private Fixture fixture(long coveredMillis) {
+    private Fixture fixture(long maxWatchedMillis) {
         QuizRepository quizzes = mock(QuizRepository.class);
         QuizAttemptRepository attempts = mock(QuizAttemptRepository.class);
         QuizAttemptMapper mapper = mock(QuizAttemptMapper.class);
@@ -75,8 +75,10 @@ class A5VideoGateFlowApiTest {
         when(gate.requirements("roadmap", "quiz-gated", null)).thenReturn(List.of(
                 new VideoQuizGateService.RequiredVideo("node", "video", "Lesson video", 9000)));
         when(study.get("roadmap", "node", "video", null, "student")).thenReturn(
-                new ResourceStudyService.Evidence("revision", null, null, null, null, null,
-                        0, null, false, null, coveredMillis, 9000, true, 0));
+                new ResourceStudyService.Evidence("revision", null,
+                        maxWatchedMillis >= 7200 ? java.time.Instant.EPOCH : null, null, null,
+                        maxWatchedMillis >= 7200 ? "VIDEO_SEQUENTIAL" : null,
+                        0, null, false, null, maxWatchedMillis, 9000, true, maxWatchedMillis));
         when(attempts.findInProgressAttempt("quiz-gated", "student")).thenReturn(Optional.empty());
         when(attempts.countByQuizIdAndStudentId("quiz-gated", "student")).thenReturn(0);
         when(attempts.save(any())).thenAnswer(invocation -> invocation.getArgument(0));

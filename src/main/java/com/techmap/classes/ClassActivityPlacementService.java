@@ -53,6 +53,20 @@ public class ClassActivityPlacementService {
         String placementId = placementId(allocationId, request.requestId());
         ClassActivityPlacement replay = mongo.findById(placementId, ClassActivityPlacement.class);
         if (replay != null) return requireSameCreateRequest(replay, request, allocationId, teacherId, requestFingerprint);
+        ClassActivityPlacement requestReplay = mongo.findOne(Query.query(Criteria.where("allocationId").is(allocationId)
+                .and("creationRequestId").is(request.requestId())), ClassActivityPlacement.class);
+        if (requestReplay != null) return requireSameCreateRequest(requestReplay, request, allocationId, teacherId, requestFingerprint);
+        ClassActivityPlacement eventReplay = mongo.findOne(Query.query(Criteria.where("allocationId").is(allocationId)
+                .and("events.requestId").is(request.requestId())), ClassActivityPlacement.class);
+        if (eventReplay != null) {
+            if (eventReplay.getAssetType() != request.assetType()
+                    || eventReplay.getScope() != request.scope()
+                    || !Objects.equals(eventReplay.getNodeId(), request.nodeId())
+                    || !Objects.equals(eventReplay.getAssetId(), request.assetId())
+                    || !Objects.equals(eventReplay.getCreatedBy(), teacherId))
+                throw new AppException(ErrorCode.DRAFT_PUBLISHED_CONFLICT);
+            return eventReplay;
+        }
         var published = versions.getCurrent(allocation.getRoadmapId());
         if (nodeScope && (published.nodes() == null || published.nodes().stream()
                 .noneMatch(node -> Objects.equals(node.getNodeId(), request.nodeId())))) {
@@ -61,7 +75,30 @@ public class ClassActivityPlacementService {
         assertOwnedSupportedAsset(request.assetType(), request.assetId(), teacherId);
         if (requestFingerprint == null && !ClassActivityPublication.isPublished(mongo, published, request.assetType(), request.assetId()))
             throw new AppException(ErrorCode.CANNOT_ACCESS_RESOURCE);
-        ClassActivityPlacement placement = ClassActivityPlacement.builder().id(placementId).allocationId(allocationId)
+        Query sameNodeQuiz = nodeScope ? Query.query(Criteria.where("allocationId").is(allocationId)
+                .and("scope").is(RoadmapActivityAttachment.Scope.NODE).and("nodeId").is(request.nodeId())
+                .and("assetType").is(RoadmapActivityAttachment.AssetType.QUIZ).and("assetId").is(request.assetId())
+                .and("overridesSharedActivity").ne(true)) : null;
+        if (nodeScope) {
+            ClassActivityPlacement existing = mongo.findOne(sameNodeQuiz, ClassActivityPlacement.class);
+            if (existing != null) {
+                if (existing.isActive()) return recordDuplicateNodeQuizRequest(existing, request.requestId(), teacherId);
+                Instant now = Instant.now();
+                var event = placementEvent(request.requestId(), "PLACEMENT_RESTORED", existing.getAssetId(),
+                        existing.getAssetId(), teacherId, now, "PENDING");
+                ClassActivityPlacement restored = mongo.findAndModify(Query.query(Criteria.where("_id").is(existing.getId())
+                                .and("allocationId").is(allocationId).and("active").is(false)),
+                        new Update().set("active", true).set("updatedAt", now).push("events", event),
+                        FindAndModifyOptions.options().returnNew(true), ClassActivityPlacement.class);
+                if (restored != null) return restored;
+                ClassActivityPlacement winner = mongo.findById(existing.getId(), ClassActivityPlacement.class);
+                if (winner != null && winner.isActive()) return winner;
+                throw new AppException(ErrorCode.DRAFT_PUBLISHED_CONFLICT);
+            }
+        }
+        String newPlacementId = nodeScope && requestFingerprint == null
+                ? nodeQuizPlacementId(allocationId, request.nodeId(), request.assetId()) : placementId;
+        ClassActivityPlacement placement = ClassActivityPlacement.builder().id(newPlacementId).allocationId(allocationId)
                 .creationRequestId(request.requestId())
                 .creationRequestFingerprint(requestFingerprint)
                 .logicalActivityId(UUID.randomUUID().toString())
@@ -72,10 +109,66 @@ public class ClassActivityPlacementService {
                 .createdAt(Instant.now()).updatedAt(Instant.now()).active(true).events(List.of()).build();
         try { return mongo.insert(placement); }
         catch (org.springframework.dao.DuplicateKeyException replayRace) {
-            ClassActivityPlacement winner = mongo.findById(placementId, ClassActivityPlacement.class);
-            if (winner != null) return requireSameCreateRequest(winner, request, allocationId, teacherId, requestFingerprint);
+            ClassActivityPlacement winner = mongo.findById(newPlacementId, ClassActivityPlacement.class);
+            if (winner != null && Objects.equals(winner.getAllocationId(), allocationId)
+                    && winner.getScope() == request.scope() && winner.getAssetType() == request.assetType()
+                    && Objects.equals(winner.getNodeId(), request.nodeId()) && Objects.equals(winner.getAssetId(), request.assetId())
+                    && Objects.equals(winner.getCreatedBy(), teacherId)) {
+                return nodeScope ? recordDuplicateNodeQuizRequest(winner, request.requestId(), teacherId)
+                        : requireSameCreateRequest(winner, request, allocationId, teacherId, requestFingerprint);
+            }
             throw replayRace;
         }
+    }
+
+    public ClassActivityPlacement removeNodeQuiz(String classId, String allocationId, String placementId, String teacherId) {
+        ClassRoadmapAllocation allocation = allocations.requireTeacherAllocation(allocationId, teacherId);
+        if (!Objects.equals(classId, allocation.getClassId())) throw new AppException(ErrorCode.CANNOT_ACCESS_RESOURCE);
+        Query placementQuery = Query.query(removablePlacement(placementId, allocationId));
+        ClassActivityPlacement current = mongo.findOne(placementQuery, ClassActivityPlacement.class);
+        if (current == null) throw new AppException(ErrorCode.CANNOT_ACCESS_RESOURCE);
+        if (!current.isActive()) return current;
+        Instant now = Instant.now();
+        var event = placementEvent(UUID.randomUUID().toString(), "PLACEMENT_REMOVED", current.getAssetId(),
+                null, teacherId, now, "PENDING");
+        Query activePlacementQuery = Query.query(removablePlacement(placementId, allocationId).and("active").is(true));
+        ClassActivityPlacement saved = mongo.findAndModify(activePlacementQuery,
+                new Update().set("active", false).set("updatedAt", now).push("events", event),
+                FindAndModifyOptions.options().returnNew(true), ClassActivityPlacement.class);
+        if (saved != null) return saved;
+        ClassActivityPlacement raced = mongo.findOne(placementQuery, ClassActivityPlacement.class);
+        if (raced != null && !raced.isActive()) return raced;
+        throw new AppException(ErrorCode.DRAFT_PUBLISHED_CONFLICT);
+    }
+
+    private Criteria removablePlacement(String placementId, String allocationId) {
+        return Criteria.where("_id").is(placementId).and("allocationId").is(allocationId)
+                .and("overridesSharedActivity").ne(true).orOperator(
+                        Criteria.where("scope").is(RoadmapActivityAttachment.Scope.NODE)
+                                .and("assetType").is(RoadmapActivityAttachment.AssetType.QUIZ),
+                        Criteria.where("scope").is(RoadmapActivityAttachment.Scope.ROADMAP)
+                                .and("assetType").in(RoadmapActivityAttachment.AssetType.QUIZ,
+                                        RoadmapActivityAttachment.AssetType.FLASHCARD,
+                                        RoadmapActivityAttachment.AssetType.ASSIGNMENT));
+    }
+
+    private ClassActivityPlacement recordDuplicateNodeQuizRequest(ClassActivityPlacement placement, String requestId, String teacherId) {
+        Instant now = Instant.now();
+        var event = placementEvent(requestId, "PLACEMENT_ASSIGNMENT_NOOP", placement.getAssetId(),
+                placement.getAssetId(), teacherId, now, "NOOP");
+        ClassActivityPlacement saved = mongo.findAndModify(Query.query(Criteria.where("_id").is(placement.getId())
+                        .and("active").is(true)), new Update().set("updatedAt", now).push("events", event),
+                FindAndModifyOptions.options().returnNew(true), ClassActivityPlacement.class);
+        if (saved != null) return saved;
+        ClassActivityPlacement winner = mongo.findById(placement.getId(), ClassActivityPlacement.class);
+        return winner == null ? placement : winner;
+    }
+
+    private ClassActivityPlacement.ChangeEvent placementEvent(String requestId, String eventType, String oldAssetId,
+            String newAssetId, String teacherId, Instant now, String deliveryStatus) {
+        return ClassActivityPlacement.ChangeEvent.builder().requestId(requestId).eventType(eventType)
+                .oldAssetId(oldAssetId).newAssetId(newAssetId).actorId(teacherId).createdAt(now)
+                .deliveryStatus(deliveryStatus).build();
     }
 
     public ClassActivityPlacement replaceAsset(String classId, String allocationId, String placementId,
@@ -178,10 +271,9 @@ public class ClassActivityPlacementService {
     public List<ClassActivityPlacement> listForLearner(String classId, String allocationId, String studentId) {
         ClassRoadmapAllocation allocation = allocations.requireLearnerAllocation(allocationId, studentId);
         if (!Objects.equals(classId, allocation.getClassId())) throw new AppException(ErrorCode.CANNOT_ACCESS_RESOURCE);
-        var published = versions.getCurrent(allocation.getRoadmapId());
         return applyPublishedResolutions(mongo.find(Query.query(Criteria.where("allocationId").is(allocationId).and("active").is(true)),
                 ClassActivityPlacement.class), allocation.getRoadmapId(), allocationId).stream()
-                .filter(item -> ClassActivityPublication.isPublished(mongo, published,
+                .filter(item -> ClassActivityPublication.isUsableInAllocation(mongo,
                         item.getAssetType(), item.getAssetId())).toList();
     }
 
@@ -213,6 +305,11 @@ public class ClassActivityPlacementService {
 
     private String overrideId(String allocationId, String logicalActivityId) {
         return UUID.nameUUIDFromBytes((allocationId + "\u0000" + logicalActivityId)
+                .getBytes(StandardCharsets.UTF_8)).toString();
+    }
+
+    private String nodeQuizPlacementId(String allocationId, String nodeId, String assetId) {
+        return UUID.nameUUIDFromBytes((allocationId + "\u0000node-quiz\u0000" + nodeId + "\u0000" + assetId)
                 .getBytes(StandardCharsets.UTF_8)).toString();
     }
 

@@ -88,6 +88,7 @@ public class QuizServiceImpl implements QuizService {
     Quiz quiz = quizMapper.toEntity(request);
     quiz.setTeacherId(teacherId);
     quiz.setLibraryListed(false);
+    quiz.setMaxAttempts(null);
 
     Quiz savedQuiz = quizRepository.save(quiz);
     log.info("Quiz created with ID: {}", savedQuiz.getId());
@@ -100,13 +101,21 @@ public class QuizServiceImpl implements QuizService {
   @Override
   @Transactional
   public QuizDetailResponse createLibraryQuiz(String title, String description, Integer durationMinutes, Integer maxAttempts, String teacherId) {
+    return createLibraryQuiz(title, description, durationMinutes, maxAttempts, 80, teacherId);
+  }
+
+  @Override
+  @Transactional
+  public QuizDetailResponse createLibraryQuiz(String title, String description, Integer durationMinutes, Integer maxAttempts,
+      Integer passingScore, String teacherId) {
     if (!StringUtils.hasText(title) || title.trim().length() > 255
         || (description != null && description.length() > 2000)) {
       throw new AppException(ErrorCode.METHOD_ARGUMENT_NOT_VALID);
     }
     Quiz quiz = Quiz.builder().title(title.trim()).description(StringUtils.hasText(description) ? description.trim() : null)
         .teacherId(teacherId).roadmapId(null).nodeId(null).visible(false).libraryListed(true)
-        .durationMinutes(durationMinutes == null ? 20 : durationMinutes).maxAttempts(maxAttempts == null ? 1 : maxAttempts).questions(new ArrayList<>()).build();
+        .durationMinutes(durationMinutes == null ? 20 : durationMinutes)
+        .passingScore(passingScore == null ? 80 : passingScore).maxAttempts(null).questions(new ArrayList<>()).build();
     return quizMapper.toDetailResponse(quizRepository.save(quiz));
   }
 
@@ -121,7 +130,8 @@ public class QuizServiceImpl implements QuizService {
         .description(StringUtils.hasText(request.getDescription()) ? request.getDescription().trim() : null)
         .teacherId(teacherId).roadmapId(null).nodeId(null).visible(false).libraryListed(false)
         .durationMinutes(request.getDurationMinutes() == null ? 20 : request.getDurationMinutes())
-        .maxAttempts(request.getMaxAttempts() == null ? 1 : request.getMaxAttempts())
+        .passingScore(request.getPassingScore() == null ? 80 : request.getPassingScore())
+        .maxAttempts(null)
         .startDate(request.getStartDate()).endDate(request.getEndDate()).questions(new ArrayList<>()).build();
     return quizMapper.toDetailResponse(quizRepository.save(quiz));
   }
@@ -136,7 +146,8 @@ public class QuizServiceImpl implements QuizService {
     if (reservation.isReplay()) return quizMapper.toDetailResponse(findQuizByIdAndNotDeleted(reservation.existingAssetId()));
     Quiz copy = Quiz.builder().title(request.title().trim()).description(source.getDescription())
         .teacherId(teacherId).roadmapId(null).nodeId(null).visible(false).libraryListed(false)
-        .durationMinutes(source.getDurationMinutes()).maxAttempts(source.getMaxAttempts())
+        .durationMinutes(source.getDurationMinutes()).passingScore(source.getPassingScore() == null ? 80 : source.getPassingScore())
+        .maxAttempts(null)
         .questions(new ArrayList<>()).build();
     // The question endpoints read the Question collection, so the copy needs real Question records (not only the
     // embedded list). Save the empty copy first to get its id, then create the questions the same way createQuestion

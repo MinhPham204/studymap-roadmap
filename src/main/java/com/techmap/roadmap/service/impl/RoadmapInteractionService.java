@@ -13,6 +13,7 @@ import com.techmap.roadmap.entity.Node;
 import com.techmap.roadmap.entity.Reaction;
 import com.techmap.roadmap.entity.RoadMap;
 import com.techmap.roadmap.entity.RoadMapAccessPermission;
+import com.techmap.roadmap.enums.EAccessStatusRoadmap;
 import com.techmap.roadmap.enums.EReactionContent;
 import com.techmap.roadmap.enums.ERoadMapPermission;
 import com.techmap.shared.exception.AppException;
@@ -50,6 +51,7 @@ public class RoadmapInteractionService implements IRoadmapInteractionService {
   ReactionRepository reactionRepository;
   RoadMapRepository roadMapRepository;
   IProfileGrpcClient profileGrpcClient;
+  RoadmapVersionService roadmapVersionService;
 
   @Override
   public CommentResponse createRoadmapComment(String roadmapId, CreateCommentRequest request) {
@@ -60,7 +62,7 @@ public class RoadmapInteractionService implements IRoadmapInteractionService {
   @Override
   public CommentResponse createNodeComment(String roadmapId, String nodeId, CreateCommentRequest request) {
     RoadMap roadMap = getAccessibleRoadmap(roadmapId);
-    ensureNodeBelongsToRoadmap(roadMap, nodeId);
+    ensureNodeBelongsToRoadmap(roadmapId, roadMap, nodeId);
 
     return createComment(roadmapId, nodeId, request);
   }
@@ -114,7 +116,7 @@ public class RoadmapInteractionService implements IRoadmapInteractionService {
   @Override
   public PageResponse<CommentResponse> getNodeComments(String roadmapId, String nodeId, int page, int size) {
     RoadMap roadMap = getAccessibleRoadmap(roadmapId);
-    ensureNodeBelongsToRoadmap(roadMap, nodeId);
+    ensureNodeBelongsToRoadmap(roadmapId, roadMap, nodeId);
 
     return getPagedCommentThreads(roadmapId, nodeId, page, size);
   }
@@ -250,6 +252,9 @@ public class RoadmapInteractionService implements IRoadmapInteractionService {
     if (Objects.equals(roadMap.getOwnerId(), userId)) {
       return roadMap;
     }
+    if (roadMap.getScope() == EAccessStatusRoadmap.PUBLIC) {
+      return roadMap;
+    }
 
     boolean hasAccess = roadMap.getPermissions() != null && roadMap.getPermissions().stream()
         .filter(permission -> Objects.equals(permission.getUserId(), userId))
@@ -265,12 +270,17 @@ public class RoadmapInteractionService implements IRoadmapInteractionService {
     return roadMap;
   }
 
-  private void ensureNodeBelongsToRoadmap(RoadMap roadMap, String nodeId) {
+  private void ensureNodeBelongsToRoadmap(String roadmapId, RoadMap roadMap, String nodeId) {
     if (!StringUtils.hasText(nodeId)) {
       throw new AppException(ErrorCode.NODE_NOT_EXISTED);
     }
 
-    boolean nodeExists = roadMap.getNodes() != null && roadMap.getNodes().stream()
+    List<Node> learnerNodes = roadMap.getNodes();
+    if (roadMap.getScope() == EAccessStatusRoadmap.PUBLIC) {
+      var published = roadmapVersionService.getCurrent(roadmapId);
+      learnerNodes = published == null ? null : published.nodes();
+    }
+    boolean nodeExists = learnerNodes != null && learnerNodes.stream()
         .map(Node::getNodeId)
         .anyMatch(nodeId::equals);
 

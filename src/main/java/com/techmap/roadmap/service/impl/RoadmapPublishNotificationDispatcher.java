@@ -106,7 +106,12 @@ public class RoadmapPublishNotificationDispatcher {
                             metadata.put("allocationId", placement.getAllocationId());
                             metadata.put("roadmapId", placement.getRoadmapId());
                             metadata.put("roadmapName", roadmapName);
-                            metadata.put("changeSummary", "A class-only learning activity was replaced.");
+                    String changeSummary = switch (event.getEventType() == null ? "" : event.getEventType()) {
+                        case "PLACEMENT_REMOVED" -> "A class-only quiz was removed from a node.";
+                        case "PLACEMENT_RESTORED" -> "A class-only quiz was added back to a node.";
+                        default -> "A class-only learning activity was replaced.";
+                    };
+                    metadata.put("changeSummary", changeSummary);
                             publisher.publish(NotificationEventMessage.builder().templateKey("ROADMAP_UPDATED")
                                     .originService("roadmap-service").receiverUserId(student.userId())
                                     .referenceType("CLASS_ALLOCATION").referenceId(com.techmap.classes.ClassAllocationReference.encode(allocation))

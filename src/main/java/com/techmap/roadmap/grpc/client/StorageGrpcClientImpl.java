@@ -7,6 +7,8 @@ import com.memap.grpc.storage.GetFileInfosResponse;
 import com.memap.grpc.storage.GetFileInfoRequest;
 import com.techmap.learning.dto.response.assignment.AssignmentSubmissionFileResponse;
 import io.grpc.StatusRuntimeException;
+import com.techmap.shared.exception.AppException;
+import com.techmap.shared.exception.ErrorCode;
 import lombok.extern.slf4j.Slf4j;
 import net.devh.boot.grpc.client.inject.GrpcClient;
 import org.springframework.beans.factory.annotation.Value;
@@ -30,16 +32,20 @@ public class StorageGrpcClientImpl implements IStorageGrpcClient {
 
   @Override
   public VideoMetadata getVideoMetadata(String fileId) {
-    if (storageStub == null || fileId == null || fileId.isBlank()) return null;
+    if (fileId == null || fileId.isBlank()) return null;
+    if (storageStub == null) {
+      throw new AppException(ErrorCode.STORAGE_SERVICE_UNAVAILABLE);
+    }
     try {
-      var response = storageStub.withDeadlineAfter(deadlineMs, TimeUnit.MILLISECONDS)
+      var response = storageStub.withWaitForReady().withDeadlineAfter(deadlineMs, TimeUnit.MILLISECONDS)
           .getFileInfo(GetFileInfoRequest.newBuilder().setFileId(fileId).build());
       if (!response.getFound() || !"video/mp4".equalsIgnoreCase(response.getContentType())
           || response.getVideoDurationMillis() <= 0) return null;
       return new VideoMetadata(fileId, response.getContentType(), response.getVideoDurationMillis());
     } catch (StatusRuntimeException unavailable) {
-      log.warn("Video metadata lookup failed for fileId {}: {}", fileId, unavailable.getStatus().getCode());
-      return null;
+      log.warn("Storage gRPC getFileInfo failed for video metadata fileId={}: status={} description={} rootCause={}",
+          fileId, unavailable.getStatus().getCode(), unavailable.getStatus().getDescription(), rootCause(unavailable));
+      throw new AppException(ErrorCode.STORAGE_SERVICE_UNAVAILABLE);
     }
   }
 
@@ -47,7 +53,7 @@ public class StorageGrpcClientImpl implements IStorageGrpcClient {
   public FileInfo getFileInfo(String fileId) {
     if (storageStub == null || fileId == null || fileId.isBlank()) return null;
     try {
-      var response = storageStub.withDeadlineAfter(deadlineMs, TimeUnit.MILLISECONDS)
+      var response = storageStub.withWaitForReady().withDeadlineAfter(deadlineMs, TimeUnit.MILLISECONDS)
           .getFileInfo(GetFileInfoRequest.newBuilder().setFileId(fileId).build());
       return new FileInfo(response.getFound(), response.getOwnerId(), response.getContentType(), response.getSize(),
           response.getVideoDurationMillis());
@@ -55,6 +61,12 @@ public class StorageGrpcClientImpl implements IStorageGrpcClient {
       log.warn("File info lookup failed for fileId {}: {}", fileId, failure.getMessage());
       return null;
     }
+  }
+
+  private String rootCause(Throwable failure) {
+    Throwable root = failure;
+    while (root.getCause() != null && root.getCause() != root) root = root.getCause();
+    return root.getClass().getName() + ": " + root.getMessage();
   }
 
   public StorageGrpcClientImpl(@Value("${grpc.client.storage-service.deadline:5000}") long deadlineMs) {
@@ -91,6 +103,7 @@ public class StorageGrpcClientImpl implements IStorageGrpcClient {
           .build();
 
       GetFileInfosResponse response = storageStub
+          .withWaitForReady()
           .withDeadlineAfter(deadlineMs, TimeUnit.MILLISECONDS)
           .getFileInfos(request);
 

@@ -9,8 +9,12 @@ import lombok.extern.slf4j.Slf4j;
 import org.bson.Document;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
+import org.springframework.data.domain.Sort;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.index.CompoundIndexDefinition;
+import org.springframework.data.mongodb.core.index.Index;
+import org.springframework.data.mongodb.core.index.PartialIndexFilter;
+import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.stereotype.Component;
 
 /**
@@ -93,6 +97,16 @@ public class MongoIndexInitializer implements ApplicationRunner {
         // QuizAttempt — enrich path filters the flat `quiz_id`, base delete flag is `deleted` (BaseModel)
         ensure(QuizAttempt.class, "idx_attempt_quizid_student",
                 new Document("quiz_id", 1).append("student_id", 1).append("deleted", 1));
+        try {
+            mongoTemplate.indexOps(QuizAttempt.class).ensureIndex(new Index()
+                    .on("active_attempt_scope_key", Sort.Direction.ASC).unique()
+                    .partial(PartialIndexFilter.of(Criteria.where("active_attempt_scope_key").type(2)
+                            .and("deleted").is(false)))
+                    .named("uq_attempt_active_scope"));
+            log.info("Ensured index uq_attempt_active_scope on QuizAttempt");
+        } catch (Exception e) {
+            log.warn("Skipped index uq_attempt_active_scope on QuizAttempt: {}", e.getMessage());
+        }
 
         // Quiz — declared on the entity but never applied while auto-index-creation was off
         ensure(Quiz.class, "idx_quiz_teacher",

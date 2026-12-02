@@ -30,6 +30,81 @@ public class MyLearningService {
 
     private String optional(String value) {return value==null||value.isBlank()?null:value.trim();}
     private Query owned(String id,String user) {return Query.query(Criteria.where("id").is(id).and("user_id").is(user));}
+    private String learningRoadmapId(String user, String roadmapId) {
+        return MyLearningItemId.of(user, roadmapId, "", MyLearningTargetType.NODE, null, null);
+    }
+    private String learningRoadmapId(String user, String roadmapId, String allocationId) {
+        return MyLearningItemId.of(user, roadmapId, "", MyLearningTargetType.NODE, null, optional(allocationId));
+    }
+    public boolean hasStartedRoadmap(String user, String roadmapId) {
+        access.load(user, roadmapId, null);
+        return mongo.exists(Query.query(Criteria.where("_id").is(learningRoadmapId(user, roadmapId))
+                .and("userId").is(user)), "PersonalLearningRoadmap");
+    }
+    public void startRoadmap(String user, String roadmapId) {
+        startRoadmap(user, roadmapId, null);
+    }
+    public void startRoadmap(String user, String roadmapId, String allocationId) {
+        allocationId = optional(allocationId);
+        access.load(user, roadmapId, allocationId);
+        String id = learningRoadmapId(user, roadmapId, allocationId);
+        try {
+            mongo.upsert(Query.query(Criteria.where("_id").is(id)),
+                    new Update().setOnInsert("userId", user).setOnInsert("roadmapId", roadmapId)
+                            .setOnInsert("allocationId", allocationId)
+                            .setOnInsert("startedAt", java.time.Instant.now()), "PersonalLearningRoadmap");
+        } catch (org.springframework.dao.DuplicateKeyException race) {
+            if (!mongo.exists(Query.query(Criteria.where("_id").is(id).and("userId").is(user)), "PersonalLearningRoadmap")) throw race;
+        }
+    }
+    public record LearningRoadmap(String id, String roadmapId, String name, String imageUrl, String categoryName,
+                                  boolean available, int completedNodes, int totalNodes) {}
+    public record ClassLearningRoadmap(String roadmapId, String classId, String allocationId, String className,
+                                       String name, String imageUrl, boolean started, int completedNodes, int totalNodes) {}
+    public List<ClassLearningRoadmap> classLearningRoadmaps(String user) {
+        var result = new java.util.ArrayList<ClassLearningRoadmap>();
+        for (var item : access.classRoadmaps(user)) {
+            try {
+                var source = access.load(user, item.getId(), item.getAllocationId());
+                boolean started = mongo.exists(Query.query(Criteria.where("_id")
+                        .is(learningRoadmapId(user, item.getId(), item.getAllocationId())).and("userId").is(user)),
+                        "PersonalLearningRoadmap");
+                var progress = item.getProgress();
+                result.add(new ClassLearningRoadmap(item.getId(), source.classId(), item.getAllocationId(),
+                        item.getClassName(), source.published().name(), source.imageUrl(), started,
+                        progress == null ? 0 : progress.getDone(), progress == null ? 0 : progress.getTotal()));
+            } catch (AppException failure) {
+                if (failure.getErrorCode() != ErrorCode.CANNOT_ACCESS_RESOURCE && failure.getErrorCode() != ErrorCode.FORBIDDEN
+                        && failure.getErrorCode() != ErrorCode.ROADMAP_NOT_EXISTED && failure.getErrorCode() != ErrorCode.ROADMAP_VERSION_NOT_FOUND) throw failure;
+            }
+        }
+        return result;
+    }
+    public List<LearningRoadmap> learningRoadmaps(String user) {
+        var markers = mongo.find(Query.query(Criteria.where("userId").is(user).and("allocationId").is(null)).with(Sort.by(Sort.Direction.DESC, "startedAt")),
+                org.bson.Document.class, "PersonalLearningRoadmap");
+        return markers.stream().map(marker -> {
+            String id = marker.getString("_id"), roadmapId = marker.getString("roadmapId");
+            try {
+                var source = access.load(user, roadmapId, null);
+                var published = source.published();
+                var nodes = published.nodes() == null ? List.<com.techmap.roadmap.entity.Node>of() : published.nodes();
+                var ids = nodes.stream().filter(n -> n.getNodeType() == com.techmap.roadmap.enums.ENodeType.TOPIC_NODE)
+                        .map(com.techmap.roadmap.entity.Node::getNodeId).collect(java.util.stream.Collectors.toSet());
+                var progress = mongo.find(Query.query(Criteria.where("userId").is(user).and("roadmapId").is(roadmapId)
+                        .and("allocationId").is(null).and("trackingStatus").is(com.techmap.roadmap.enums.ENodeStatus.DONE)),
+                        com.techmap.roadmap.entity.NodeProgressTracking.class);
+                int done = (int) progress.stream().map(com.techmap.roadmap.entity.NodeProgressTracking::getNodeId)
+                        .filter(ids::contains).distinct().count();
+                return new LearningRoadmap(id, roadmapId, published.name(), source.imageUrl(),
+                        published.category() == null ? null : published.category().getName(), true, done, ids.size());
+            } catch (AppException failure) {
+                if (failure.getErrorCode() != ErrorCode.CANNOT_ACCESS_RESOURCE && failure.getErrorCode() != ErrorCode.ROADMAP_NOT_EXISTED
+                        && failure.getErrorCode() != ErrorCode.ROADMAP_VERSION_NOT_FOUND) throw failure;
+                return new LearningRoadmap(id, null, null, null, null, false, 0, 0);
+            }
+        }).toList();
+    }
     public ItemView saveState(String user,SaveRequest request) {
         if(user==null||user.isBlank())throw new AppException(ErrorCode.UNAUTHENTICATED);
         if(request.roadmapId()==null||request.roadmapId().isBlank()||request.nodeId()==null||request.nodeId().isBlank()

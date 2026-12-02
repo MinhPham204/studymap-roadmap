@@ -173,6 +173,7 @@ public class RoadmapService implements IRoadMapService {
         }
 
         @Override
+        @Transactional(transactionManager = "mongoTransactionManager")
         public CreateRoadMapResponse createFromAiGenerated(AIGeneratedRoadmapImportRequest roadmapRequest) {
                 validateAiGraph(roadmapRequest);
 
@@ -210,6 +211,47 @@ public class RoadmapService implements IRoadMapService {
                 RoadMap savedRoadMap;
                 try {
                         savedRoadMap = roadMapRepository.save(roadMap);
+                        String initialPublishEventId = new ObjectId().toHexString();
+                        Instant createdAt = Instant.now();
+                        RoadmapCategoryResponse category = roadmapCategory == null ? null
+                                        : RoadmapCategoryResponse.builder()
+                                                        .id(roadmapCategory.getId())
+                                                        .name(roadmapCategory.getName())
+                                                        .description(roadmapCategory.getDescription())
+                                                        .build();
+
+                        mongoTemplate.insert(RoadmapPublishedCurrent.builder()
+                                        .roadmapId(savedRoadMap.getId())
+                                        .publishEventId(initialPublishEventId)
+                                        .name(savedRoadMap.getName())
+                                        .description(savedRoadMap.getDescription())
+                                        .category(category)
+                                        .nodes(new ArrayList<>(savedRoadMap.getNodes()))
+                                        .edges(new ArrayList<>(savedRoadMap.getEdges()))
+                                        .attachments(List.of())
+                                        .publishedBy(ownerId)
+                                        .publishedAt(createdAt)
+                                        .checkpointSequence(0)
+                                        .outboxEntries(List.of(RoadmapPublishedCurrent.OutboxEntry.builder()
+                                                        .eventType("INITIAL_BASELINE")
+                                                        .publishedEventId(initialPublishEventId)
+                                                        .deliveryStatus("SENT")
+                                                        .changes(List.of())
+                                                        .build()))
+                                        .build());
+                        mongoTemplate.insert(RoadmapDraft.builder()
+                                        .id(savedRoadMap.getId())
+                                        .roadmapId(savedRoadMap.getId())
+                                        .name(savedRoadMap.getName())
+                                        .description(savedRoadMap.getDescription())
+                                        .category(category)
+                                        .nodes(new ArrayList<>(savedRoadMap.getNodes()))
+                                        .edges(new ArrayList<>(savedRoadMap.getEdges()))
+                                        .basePublishEventId(initialPublishEventId)
+                                        .checkpointSequence(0)
+                                        .updatedAt(createdAt)
+                                        .build());
+
                         seedNodeTrackingForOwner(savedRoadMap.getId(), ownerId, roadmapRequest.getNodes());
                         if (limits.periodId() != null && !limits.periodId().isBlank()) {
                                 paymentRestClient.commitRoadmapCreation(ownerId, limits.periodId(), quotaOperationId);
@@ -661,22 +703,6 @@ public class RoadmapService implements IRoadMapService {
                 RoadMap roadMap = RoadmapContext.getRoadmap();
 
                 String userId = AuthenticationUtil.getUserIdFromToken();
-                boolean hasVisited = nodeStatusRepo.existsNodeProgressTrackingByUserIdAndRoadmapIdAndAllocationIdIsNull(
-                                userId,
-                                roadMap.getId());
-                if (!hasVisited) {
-                        List<NodeProgressTracking> initStatuses = roadMap.getNodes().stream()
-                                        .map(node -> NodeProgressTracking.builder()
-                                                        .nodeId(node.getNodeId())
-                                                        .roadmapId(roadMap.getId())
-                                                        .userId(userId)
-                                                        .trackingStatus(ENodeStatus.PENDING)
-                                                        .build())
-                                        .toList();
-
-                        nodeStatusRepo.saveAll(initStatuses);
-                }
-
                 // Fetch all per-user tracking records and build a nodeId -> status lookup map
                 Map<String, ENodeStatus> trackingMap = nodeStatusRepo
                                 .findAllByUserIdAndRoadmapIdAndAllocationIdIsNull(userId, roadMap.getId())

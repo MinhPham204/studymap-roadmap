@@ -29,6 +29,14 @@ public class MyLearningController {
         return AuthenticationUtil.getUserIdFromToken();
     }
     private <T> ApiResponse<T> ok(T result){return ApiResponse.<T>builder().result(result).build();}
+    @GetMapping("/roadmaps/{roadmapId}/started")
+    public ApiResponse<Boolean> started(@PathVariable String roadmapId) { return ok(service.hasStartedRoadmap(user(), roadmapId)); }
+    @PostMapping("/roadmaps/{roadmapId}/start")
+    public ApiResponse<Boolean> start(@PathVariable String roadmapId, @RequestParam(required=false) String allocationId) { service.startRoadmap(user(), roadmapId, allocationId); return ok(true); }
+    @GetMapping("/roadmaps")
+    public ApiResponse<java.util.List<MyLearningService.LearningRoadmap>> roadmaps() { return ok(service.learningRoadmaps(user())); }
+    @GetMapping("/class-roadmaps")
+    public ApiResponse<java.util.List<MyLearningService.ClassLearningRoadmap>> classRoadmaps() { return ok(service.classLearningRoadmaps(user())); }
     @PutMapping("/items")
     public ApiResponse<?> save(@Valid @RequestBody SaveRequest request){return ok(service.saveState(user(),request));}
     @GetMapping("/items")

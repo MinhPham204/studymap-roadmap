@@ -12,6 +12,7 @@ public enum ErrorCode {
     ROADMAP_WRITE_CONFLICT(1032, "Roadmap changed; reload before saving", HttpStatus.CONFLICT),
     PAYMENT_PLAN_LIMITS_UNAVAILABLE(1033, "Cannot verify plan limits right now. Please try again later.", HttpStatus.SERVICE_UNAVAILABLE),
     CHAT_SOURCE_NOT_FOUND(1034, "Node source not found", HttpStatus.NOT_FOUND),
+    STORAGE_SERVICE_UNAVAILABLE(1035, "Storage service is temporarily unavailable", HttpStatus.SERVICE_UNAVAILABLE),
     UNCATEGORIZED_EXCEPTION(9999, "Uncategorized error", HttpStatus.INTERNAL_SERVER_ERROR),
     ROADMAP_NOT_EXISTED(1001, "Roadmap doesn't existed", HttpStatus.BAD_REQUEST),
     METHOD_ARGUMENT_NOT_VALID(1002, "Argument not valid", HttpStatus.BAD_REQUEST),

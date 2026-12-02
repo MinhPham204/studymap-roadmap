@@ -69,6 +69,8 @@ management:
   endpoint:
     health:
       show-details: always
+      probes:
+        enabled: true
 
 notification:
   stream:
@@ -92,6 +94,12 @@ app:
   payment-service:
     base-url: ${PAYMENT_REST_URL:http://payment-service:8087/payment}
     internal-api-key: ${INTERNAL_API_KEY:}
+  knowledge-check:
+    ai-base-url: ${ROADMAP_AI_SERVICE_URL:http://roadmap-ai-service:8085/ai}
+    internal-api-key: ${KNOWLEDGE_CHECK_INTERNAL_API_KEY:${INTERNAL_API_KEY:}}
+  quiz:
+    ai-grading:
+      credit-per-question: ${QUIZ_AI_CREDIT_PER_QUESTION:1}
   redis:
     stream:
       key: ${REDIS_STREAM_KEY:roadmap-document-updates}

@@ -182,6 +182,207 @@ class ClassesDashboardServiceTest {
                 .containsExactly("draft", "legacy");
     }
 
+    @Test
+    void classSubmissionQueueReturnsHistoricalRoundsAndCalculatedMissingWithoutWritingDocuments() {
+        var classroom = classroom("class-a");
+        classroom.setOwnerId("teacher");
+        var allocation = allocation("a", "class-a");
+        when(mongo.findById("class-a", Classroom.class)).thenReturn(classroom);
+        when(mongo.find(any(Query.class), eq(ClassRoadmapAllocation.class))).thenReturn(List.of(allocation));
+        var round = AssignmentSubmission.builder().allocationId("a").assignmentId("assignment")
+                .logicalActivityId("submitted").studentId("student").studentName("Student")
+                .submissionRound(1).status(com.techmap.learning.enums.ESubmissionStatus.GRADED).grade(85)
+                .submittedAt(new Date()).build();
+        round.setId("round-1");
+        when(mongo.find(any(Query.class), eq(AssignmentSubmission.class))).thenReturn(List.of(round));
+        when(allocations.learningInventory(allocation)).thenReturn(List.of(
+                activity("submitted", Instant.EPOCH), activity("missing", Instant.EPOCH)));
+
+        var rows = service.submissions("class-a", "teacher");
+
+        assertThat(rows).filteredOn(row -> !row.missing()).hasSize(1)
+                .first().satisfies(row -> {
+                    assertThat(row.submissionId()).isEqualTo("round-1");
+                    assertThat(row.status()).isEqualTo("GRADED");
+                    assertThat(row.grade()).isEqualTo(85);
+                });
+        assertThat(rows).filteredOn(ClassesDashboardService.ClassSubmissionRow::missing).singleElement()
+                .satisfies(row -> {
+                    assertThat(row.studentId()).isEqualTo("student");
+                    assertThat(row.status()).isEqualTo("MISSING");
+                    assertThat(row.submissionId()).isNull();
+                });
+        org.mockito.Mockito.verify(mongo, org.mockito.Mockito.never()).insert(any(AssignmentSubmission.class));
+    }
+
+    @Test
+    void classSubmissionQueueDeniesTeacherWhoDoesNotOwnClass() {
+        var classroom = classroom("class-a");
+        classroom.setOwnerId("other-teacher");
+        when(mongo.findById("class-a", Classroom.class)).thenReturn(classroom);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.submissions("class-a", "teacher"))
+                .isInstanceOf(com.techmap.shared.exception.AppException.class);
+    }
+
+    @Test
+    void teacherLeaderboardUsesCurrentRequiredNodesAndCompetitionRanks() {
+        var classroom = classroom("class-a");
+        classroom.setOwnerId("teacher");
+        classroom.setStudents(List.of(new Classroom.Student("student", "Student", Instant.EPOCH),
+                new Classroom.Student("student-2", "Student 2", Instant.EPOCH)));
+        var allocation = allocation("a", "class-a");
+        allocation.setRoadmapVersionId("published-version");
+        var published = com.techmap.roadmap.dto.response.roadmap.RoadmapPublishedResponse.builder().name("Published")
+                .nodes(List.of(com.techmap.roadmap.entity.Node.builder().nodeId("node-1")
+                                .nodeType(com.techmap.roadmap.enums.ENodeType.TOPIC_NODE).build(),
+                        com.techmap.roadmap.entity.Node.builder().nodeId("node-2")
+                                .nodeType(com.techmap.roadmap.enums.ENodeType.TOPIC_NODE).build())).build();
+        var completed = com.techmap.roadmap.entity.NodeProgressTracking.builder().allocationId("a")
+                .roadmapVersionId("published-version").userId("student").nodeId("node-1")
+                .trackingStatus(com.techmap.roadmap.enums.ENodeStatus.DONE).build();
+        when(mongo.findById("class-a", Classroom.class)).thenReturn(classroom);
+        when(mongo.find(any(Query.class), eq(ClassRoadmapAllocation.class))).thenReturn(List.of(allocation));
+        when(allocations.learningInventory(allocation)).thenReturn(List.of());
+        when(versions.getCurrent("roadmap")).thenReturn(published);
+        when(mongo.find(any(Query.class), eq(com.techmap.roadmap.entity.NodeProgressTracking.class))).thenReturn(List.of(completed));
+        when(mongo.find(any(Query.class), eq(com.techmap.learning.entity.QuizAttempt.class))).thenReturn(List.of());
+        when(mongo.find(any(Query.class), eq(AssignmentSubmission.class))).thenReturn(List.of());
+
+        var rows = service.leaderboard("class-a", "teacher");
+
+        assertThat(rows).extracting(ClassesDashboardService.LeaderboardEntry::studentId)
+                .containsExactly("student", "student-2");
+        assertThat(rows.get(0).learningProgress()).isEqualByComparingTo("50.00");
+        assertThat(rows.get(0).score()).isEqualByComparingTo("50.00");
+        assertThat(rows.get(0).rank()).isEqualTo(1);
+        assertThat(rows.get(1).learningProgress()).isEqualByComparingTo("0.00");
+        assertThat(rows.get(1).rank()).isEqualTo(2);
+        assertThat(rows).allMatch(row -> !row.provisional());
+    }
+
+    @Test
+    void teacherLeaderboardAppliesCombinedWeightsAndKeepsMissingStudentDataProvisional() {
+        var classroom = classroom("class-a");
+        classroom.setOwnerId("teacher");
+        classroom.setStudents(List.of(new Classroom.Student("student", "Student", Instant.EPOCH),
+                new Classroom.Student("student-2", "Student 2", Instant.EPOCH)));
+        var allocation = allocation("a", "class-a");
+        allocation.setRoadmapVersionId("published-version");
+        Instant due = Instant.now().minusSeconds(3600);
+        var quizActivity = new ClassRoadmapAllocationDtos.AllocationActivity("quiz-logical", null, "node-1",
+                AssetType.QUIZ, "quiz-asset", "Quiz", true, null, due);
+        var assignmentActivity = new ClassRoadmapAllocationDtos.AllocationActivity("assignment-logical", null, "node-2",
+                AssetType.ASSIGNMENT, "assignment-asset", "Assignment", true, null, due);
+        var published = com.techmap.roadmap.dto.response.roadmap.RoadmapPublishedResponse.builder().name("Published")
+                .nodes(List.of(com.techmap.roadmap.entity.Node.builder().nodeId("node-1")
+                                .nodeType(com.techmap.roadmap.enums.ENodeType.TOPIC_NODE).build(),
+                        com.techmap.roadmap.entity.Node.builder().nodeId("node-2")
+                                .nodeType(com.techmap.roadmap.enums.ENodeType.TOPIC_NODE).build())).build();
+        var completed = com.techmap.roadmap.entity.NodeProgressTracking.builder().allocationId("a")
+                .roadmapVersionId("published-version").userId("student").nodeId("node-1")
+                .trackingStatus(com.techmap.roadmap.enums.ENodeStatus.DONE).build();
+        var submittedAt = due.minusSeconds(60);
+        var attempt = com.techmap.learning.entity.QuizAttempt.builder().allocationId("a").logicalActivityId("quiz-logical")
+                .assetId("quiz-asset").studentId("student").gradingStatus("SUBMITTED")
+                .score(java.math.BigDecimal.valueOf(80)).submittedAt(java.time.LocalDateTime.ofInstant(submittedAt, java.time.ZoneOffset.UTC)).build();
+        var submission = AssignmentSubmission.builder().allocationId("a").logicalActivityId("assignment-logical")
+                .assignmentId("assignment-asset").studentId("student").studentName("Student").submissionRound(1)
+                .status(com.techmap.learning.enums.ESubmissionStatus.GRADED).grade(70).effectiveDeadlineAt(due)
+                .submittedAt(java.util.Date.from(submittedAt)).build();
+        submission.setId("submission-1");
+        when(mongo.findById("class-a", Classroom.class)).thenReturn(classroom);
+        when(mongo.find(any(Query.class), eq(ClassRoadmapAllocation.class))).thenReturn(List.of(allocation));
+        when(allocations.learningInventory(allocation)).thenReturn(List.of(quizActivity, assignmentActivity));
+        when(versions.getCurrent("roadmap")).thenReturn(published);
+        when(mongo.find(any(Query.class), eq(com.techmap.roadmap.entity.NodeProgressTracking.class))).thenReturn(List.of(completed));
+        when(mongo.find(any(Query.class), eq(com.techmap.learning.entity.QuizAttempt.class))).thenReturn(List.of(attempt));
+        when(mongo.find(any(Query.class), eq(AssignmentSubmission.class))).thenReturn(List.of(submission));
+
+        var rows = service.leaderboard("class-a", "teacher");
+
+        assertThat(rows.get(0).score()).isEqualByComparingTo("68.00");
+        assertThat(rows.get(0).learningProgress()).isEqualByComparingTo("50.00");
+        assertThat(rows.get(0).quizPerformance()).isEqualByComparingTo("80.00");
+        assertThat(rows.get(0).assignmentPerformance()).isEqualByComparingTo("70.00");
+        assertThat(rows.get(0).onTimeCompletion()).isEqualByComparingTo("100.00");
+        assertThat(rows.get(0).rank()).isEqualTo(1);
+        assertThat(rows.get(1).provisional()).isTrue();
+        assertThat(rows.get(1).rank()).isNull();
+    }
+
+    @Test
+    void classDashboardUsesCurrentPublishedProgressAndRealUpcomingAssignmentDeadlines() {
+        var classroom = classroom("class-a");
+        classroom.setOwnerId("teacher");
+        var allocation = allocation("a", "class-a");
+        allocation.setRoadmapVersionId("published-version");
+        var published = com.techmap.roadmap.dto.response.roadmap.RoadmapPublishedResponse.builder().name("Published")
+                .nodes(List.of(com.techmap.roadmap.entity.Node.builder().nodeId("node-1")
+                                .nodeType(com.techmap.roadmap.enums.ENodeType.TOPIC_NODE).build(),
+                        com.techmap.roadmap.entity.Node.builder().nodeId("node-2")
+                                .nodeType(com.techmap.roadmap.enums.ENodeType.TOPIC_NODE).build())).build();
+        var completed = com.techmap.roadmap.entity.NodeProgressTracking.builder().allocationId("a")
+                .roadmapVersionId("published-version").userId("student").nodeId("node-1")
+                .trackingStatus(com.techmap.roadmap.enums.ENodeStatus.DONE).build();
+        when(mongo.findById("class-a", Classroom.class)).thenReturn(classroom);
+        when(mongo.find(any(Query.class), eq(ClassRoadmapAllocation.class))).thenReturn(List.of(allocation));
+        when(allocations.learningInventory(allocation)).thenReturn(List.of(activity("assignment", Instant.now().plusSeconds(3600))));
+        when(versions.getCurrent("roadmap")).thenReturn(published);
+        when(mongo.find(any(Query.class), eq(com.techmap.roadmap.entity.NodeProgressTracking.class))).thenReturn(List.of(completed));
+        when(mongo.find(any(Query.class), eq(AssignmentSubmission.class))).thenReturn(List.of());
+
+        var result = service.dashboard("class-a", "teacher");
+
+        assertThat(result.studentCount()).isEqualTo(1);
+        assertThat(result.progress()).satisfies(progress -> {
+            assertThat(progress.completed()).isEqualTo(1);
+            assertThat(progress.total()).isEqualTo(2);
+            assertThat(progress.status()).isEqualTo("AVAILABLE");
+        });
+        assertThat(result.roadmaps()).singleElement().satisfies(roadmap -> {
+            assertThat(roadmap.title()).isEqualTo("Published");
+            assertThat(roadmap.completed()).isEqualTo(1);
+            assertThat(roadmap.total()).isEqualTo(2);
+        });
+        assertThat(result.upcomingDeadlines()).singleElement().satisfies(deadline -> {
+            assertThat(deadline.submittedStudents()).isZero();
+            assertThat(deadline.assignedStudents()).isEqualTo(1);
+        });
+    }
+
+    @Test
+    void classDashboardDeniesNonOwner() {
+        var classroom = classroom("class-a");
+        classroom.setOwnerId("other-teacher");
+        when(mongo.findById("class-a", Classroom.class)).thenReturn(classroom);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.dashboard("class-a", "teacher"))
+                .isInstanceOf(com.techmap.shared.exception.AppException.class);
+    }
+
+    @Test
+    void studentDetailReturnsClassScopedEmptyStateForCurrentRosterMember() {
+        var classroom = classroom("class-a");
+        classroom.setOwnerId("teacher");
+        when(mongo.findById("class-a", Classroom.class)).thenReturn(classroom);
+
+        var result = service.studentDetail("class-a", "student", "teacher");
+
+        assertThat(result.studentName()).isEqualTo("Student");
+        assertThat(result.roadmaps()).isEmpty();
+        assertThat(result.submissions()).isEmpty();
+        assertThat(result.activityHistory()).isEmpty();
+    }
+
+    @Test
+    void studentDetailDeniesNonRosterStudent() {
+        var classroom = classroom("class-a");
+        classroom.setOwnerId("teacher");
+        when(mongo.findById("class-a", Classroom.class)).thenReturn(classroom);
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.studentDetail("class-a", "outside-student", "teacher"))
+                .isInstanceOf(com.techmap.shared.exception.AppException.class);
+    }
+
     private static Classroom classroom(String id) {
         var classroom = new Classroom();
         classroom.setId(id);

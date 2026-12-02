@@ -4,6 +4,7 @@ import com.techmap.roadmap.controller.RoadmapNodeChatSourceController;
 import com.techmap.roadmap.entity.*;
 import com.techmap.roadmap.enums.*;
 import com.techmap.roadmap.repository.impl.RoadMapRepository;
+import com.techmap.learning.mylearning.MyLearningAccess;
 import com.techmap.shared.exception.GlobalExceptionHandler;
 import java.util.*;
 import org.junit.jupiter.api.*;
@@ -18,7 +19,8 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 class NodeChatSourceTest {
     RoadMapRepository repo = mock(RoadMapRepository.class);
-    RoadmapNodeChatSourceController controller = new RoadmapNodeChatSourceController(repo);
+    MyLearningAccess learningAccess = mock(MyLearningAccess.class);
+    RoadmapNodeChatSourceController controller = new RoadmapNodeChatSourceController(repo, learningAccess);
     RoadMap root;
     @BeforeEach void setup() {
         root = RoadMap.builder().ownerId("owner").sourceRevision(2L)
@@ -39,6 +41,30 @@ class NodeChatSourceTest {
         assertThat(controller.source("r", "n").getResult().nodeId()).isEqualTo("n");
         root.setPermissions(List.of()); root.setScope(EAccessStatusRoadmap.PUBLIC);
         assertThat(controller.source("r", "n").getResult().roadmapId()).isEqualTo("r");
+    }
+    @Test void publishedChatSourceUsesAuthorizedPublishedGraphAndItsEdges() {
+        login("learner");
+        var previous = node("prev", "Published previous", "<p>Published prerequisite</p>");
+        var current = node("n", "Published node", "<p>Published lesson text</p>");
+        var next = node("next", "Published next", "<p>Published follow-up</p>");
+        var published = com.techmap.roadmap.dto.response.roadmap.RoadmapPublishedResponse.builder()
+                .name("Published roadmap").checkpointSequence(9).nodes(List.of(previous, current, next))
+                .edges(List.of(edge("p", "prev", "n"), edge("n", "n", "next"))).build();
+        when(learningAccess.load("learner", "r", null)).thenReturn(new MyLearningAccess.Source(published, null));
+        var source = controller.publishedSource("r", "n").getResult();
+        assertThat(source.roadmapName()).isEqualTo("Published roadmap");
+        assertThat(source.nodeLabel()).isEqualTo("Published node");
+        assertThat(source.plainText()).isEqualTo("Published lesson text");
+        assertThat(source.revision()).startsWith("current-r9:");
+        assertThat(source.neighbors()).extracting(RoadmapNodeChatSourceController.Neighbor::nodeId).containsExactly("prev", "next");
+        assertThat(source.neighbors()).extracting(RoadmapNodeChatSourceController.Neighbor::excerpt)
+                .containsExactly("Published prerequisite", "Published follow-up");
+        verifyNoInteractions(repo);
+        var mvc = MockMvcBuilders.standaloneSetup(controller).setControllerAdvice(new GlobalExceptionHandler()).build();
+        try {
+            mvc.perform(get("/api/roadmap/r/nodes/n/chat-source").param("published", "true"))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.result.plainText").value("Published lesson text"));
+        } catch (Exception failure) { throw new AssertionError(failure); }
     }
     private static Node node(String id, String label, String html) { return Node.builder().nodeId(id).label(label).content(html).build(); }
     private static Edge edge(String id, String from, String to) { return Edge.builder().edgeId(id).source(from).target(to).build(); }

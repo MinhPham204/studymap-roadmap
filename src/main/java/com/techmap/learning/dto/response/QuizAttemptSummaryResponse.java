@@ -35,6 +35,7 @@ public class QuizAttemptSummaryResponse {
   String completionTime; // Formatted: "8:30"
   Integer attemptNumber;
   Boolean isPassed;
+  String gradingStatus;
   LocalDateTime startedAt;
   LocalDateTime submittedAt;
 }

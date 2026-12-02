@@ -51,7 +51,7 @@ public class QuizAttemptController {
    * @return the created attempt with quiz questions
    */
   @PostMapping("/quizzes/{quizId}/attempts")
-  @PreAuthorize("hasRole('STUDENT')")
+  @PreAuthorize("hasAnyRole('STUDENT', 'TEACHER')")
   @ResponseStatus(HttpStatus.CREATED)
   public ApiResponse<QuizAttemptResponse> startAttempt(
       @PathVariable String quizId) {
@@ -75,7 +75,7 @@ public class QuizAttemptController {
    * @return the submitted attempt with score and feedback
    */
   @PutMapping("/attempts/{attemptId}/submit")
-  @PreAuthorize("hasRole('STUDENT')")
+  @PreAuthorize("hasAnyRole('STUDENT', 'TEACHER')")
   public ApiResponse<QuizAttemptResponse> submitAttempt(
       @PathVariable String attemptId,
       @Valid @RequestBody SubmitQuizRequest request) {
@@ -99,7 +99,7 @@ public class QuizAttemptController {
    * @return the attempt details with answers
    */
   @GetMapping("/attempts/{attemptId}")
-  @PreAuthorize("hasRole('STUDENT')")
+  @PreAuthorize("hasAnyRole('STUDENT', 'TEACHER')")
   public ApiResponse<QuizAttemptResponse> getAttemptById(
       @PathVariable String attemptId) {
     String userId = AuthenticationUtil.getUserIdFromToken();

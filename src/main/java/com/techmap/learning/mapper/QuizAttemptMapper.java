@@ -63,11 +63,15 @@ public class QuizAttemptMapper {
         .completionTimeSeconds(attempt.getCompletionTimeSeconds())
         .attemptNumber(attempt.getAttemptNumber())
         .isPassed(attempt.getIsPassed())
+        .gradingStatus(responseGradingStatus(attempt))
+        .passingScore(attempt.getPassingScoreSnapshot() != null ? attempt.getPassingScoreSnapshot()
+            : attempt.getQuiz() == null || attempt.getQuiz().getPassingScore() == null ? 80 : attempt.getQuiz().getPassingScore())
+        .creditConsumed(attempt.getCreditConsumed())
         .startedAt(attempt.getStartedAt())
         .submittedAt(attempt.getSubmittedAt())
         .createdAt(attempt.getCreatedAt());
 
-    if (includeAnswers && attempt.getAnswers() != null) {
+    if (includeAnswers && attempt.getSubmittedAt() != null && attempt.getAnswers() != null) {
       builder.answers(attempt.getAnswers().stream()
           .map(this::toAnswerResponse)
           .collect(Collectors.toList()));
@@ -110,6 +114,7 @@ public class QuizAttemptMapper {
         .completionTime(formatCompletionTime(attempt.getCompletionTimeSeconds()))
         .attemptNumber(attempt.getAttemptNumber())
         .isPassed(attempt.getIsPassed())
+        .gradingStatus(responseGradingStatus(attempt))
         .startedAt(attempt.getStartedAt())
         .submittedAt(attempt.getSubmittedAt())
         .build();
@@ -131,12 +136,18 @@ public class QuizAttemptMapper {
         .id(answer.getId())
         .questionId(answer.getQuestion() != null ? answer.getQuestion().getId() : null)
         .questionText(answer.getQuestion() != null ? answer.getQuestion().getQuestionText() : null)
+        .questionImageUrl(answer.getQuestion() != null ? answer.getQuestion().getImageUrl() : null)
         .isCorrect(answer.getIsCorrect())
+        .maxPoints(answer.getMaxPoints())
+        .earnedPoints(answer.getEarnedPoints())
+        .aiFeedback(answer.getAiFeedback())
+        .answerStatus(answer.getAnswerStatus())
         .selectedOptionId(answer.getSelectedOption() != null ? answer.getSelectedOption().getId() : null);
 
     // Set user answer (either option text or text answer)
     if (answer.getSelectedOption() != null) {
       builder.userAnswer(answer.getSelectedOption().getOptionText());
+      builder.userAnswerImageUrl(answer.getSelectedOption().getImageUrl());
     } else if (answer.getTextAnswer() != null) {
       builder.userAnswer(answer.getTextAnswer());
     }
@@ -156,11 +167,25 @@ public class QuizAttemptMapper {
       if (correctAnswerText == null) {
         correctAnswerText = answer.getQuestion().getCorrectAnswer();
       }
+      if (answer.getQuestion().getOptions() != null) {
+        builder.correctAnswerImageUrl(answer.getQuestion().getOptions().stream()
+            .filter(opt -> !Boolean.TRUE.equals(opt.getDeleted()) && Boolean.TRUE.equals(opt.getIsCorrect()))
+            .map(Option::getImageUrl)
+            .filter(java.util.Objects::nonNull)
+            .findFirst()
+            .orElse(null));
+      }
       builder.correctAnswer(correctAnswerText);
       builder.explanation(answer.getQuestion().getExplanation());
     }
 
     return builder.build();
+  }
+
+  private String responseGradingStatus(QuizAttempt attempt) {
+    if (attempt.getSubmittedAt() != null) return "SUBMITTED";
+    if ("GRADING_CLAIMED".equals(attempt.getGradingStatus())) return "AI_PENDING";
+    return attempt.getGradingStatus() == null ? "IN_PROGRESS" : attempt.getGradingStatus();
   }
 
   /**
@@ -225,6 +250,7 @@ public class QuizAttemptMapper {
             ? (int) quiz.getQuestions().stream().filter(q -> !Boolean.TRUE.equals(q.getDeleted())).count()
             : 0)
         .durationMinutes(quiz.getDurationMinutes())
+        .passingScore(quiz.getPassingScore() == null ? 80 : quiz.getPassingScore())
         .maxAttempts(quiz.getMaxAttempts())
         .createdAt(quiz.getCreatedAt())
         .updatedAt(quiz.getUpdatedAt())
@@ -261,7 +287,9 @@ public class QuizAttemptMapper {
     return QuizAttemptStatusResponse.builder()
         .attemptId(attempt.getId())
         .attemptNumber(attempt.getAttemptNumber())
-        .attemptStatus(attempt.getSubmittedAt() != null ? "SUBMITTED" : "IN_PROGRESS")
+        .attemptStatus(attempt.getSubmittedAt() != null ? "SUBMITTED"
+            : "AI_PENDING".equals(attempt.getGradingStatus()) || "CREDIT_PENDING".equals(attempt.getGradingStatus())
+                || "GRADING_CLAIMED".equals(attempt.getGradingStatus()) ? "GRADING" : "IN_PROGRESS")
         .allocationId(attempt.getAllocationId())
         .roadmapVersionId(attempt.getRoadmapVersionId())
         .logicalActivityId(attempt.getLogicalActivityId())
@@ -273,6 +301,9 @@ public class QuizAttemptMapper {
         .flaggedQuestionIds(flaggedIds)
         .startTime(attempt.getStartedAt() != null ? attempt.getStartedAt().toString() : null)
         .timeRemaining(timeRemaining)
+        .gradingStatus(attempt.getGradingStatus() == null ? (attempt.getSubmittedAt() == null ? "IN_PROGRESS" : "SUBMITTED") : attempt.getGradingStatus())
+        .passingScore(attempt.getPassingScoreSnapshot() != null ? attempt.getPassingScoreSnapshot()
+            : quiz.getPassingScore() == null ? 80 : quiz.getPassingScore())
         .build();
   }
 

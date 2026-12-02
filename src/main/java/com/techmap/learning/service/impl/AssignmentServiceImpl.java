@@ -129,6 +129,22 @@ public class AssignmentServiceImpl implements IAssignmentService {
   }
 
   @Override
+  public AssignmentResponse createClassAssignment(CreateAssignmentRequest request) {
+    String teacherId = AuthenticationUtil.getUserIdFromToken();
+    if (request == null || request.allocationId() == null || request.allocationId().isBlank())
+      throw new AppException(ErrorCode.METHOD_ARGUMENT_NOT_VALID);
+    ClassRoadmapAllocation allocation = allocations.requireTeacherAllocation(request.allocationId(), teacherId);
+    Assignment assignment = assignmentMapper.toAssignment(request);
+    assignment.setRoadmapId(null);
+    assignment.setAllocationId(allocation.getId());
+    assignment.setRoadmapVersionId(allocation.getRoadmapVersionId());
+    assignment.setTeacherId(teacherId);
+    assignment.setLibraryListed(false);
+    assignment.setVisible(false);
+    return assignmentMapper.toAssignmentResponse(assignmentRepository.save(assignment));
+  }
+
+  @Override
   public AssignmentResponse updateAssignment(String id, UpdateAssignmentRequest request) {
     Assignment assignment = getOwnedAssignment(id);
     if (!assetMutationGuard.isMutable(RoadmapActivityAttachment.AssetType.ASSIGNMENT, id))

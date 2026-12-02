@@ -21,7 +21,11 @@ public class ClassesProgressService {
     private final MongoTemplate mongo;
     private final RoadmapVersionService versions;
 
-    public record Progress(String scope, long completed, long total, Instant calculatedAt) {}
+    public record Progress(String scope, long completed, long total, Instant calculatedAt, String status) {
+        public Progress(String scope, long completed, long total, Instant calculatedAt) {
+            this(scope, completed, total, calculatedAt, "AVAILABLE");
+        }
+    }
     private record EvidenceKey(String allocationId, String roadmapId, String versionId, String studentId) {}
 
     public Map<String, Progress> overview(String userId) {
@@ -65,9 +69,8 @@ public class ClassesProgressService {
                     completed += done.getOrDefault(key, Set.of()).stream().filter(nodeIds.get()::contains).count();
                 }
             }
-            if (!unavailable && total > 0) {
-                result.put(classroom.getId(), new Progress(owner ? "CLASS" : "PERSONAL", completed, total, now));
-            }
+            if (unavailable) result.put(classroom.getId(), new Progress(owner ? "CLASS" : "PERSONAL", 0, 0, now, "UNAVAILABLE"));
+            else if (total > 0) result.put(classroom.getId(), new Progress(owner ? "CLASS" : "PERSONAL", completed, total, now, "AVAILABLE"));
         }
         return result;
     }

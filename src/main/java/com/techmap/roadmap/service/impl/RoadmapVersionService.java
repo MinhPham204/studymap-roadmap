@@ -1,6 +1,7 @@
 package com.techmap.roadmap.service.impl;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.techmap.learning.entity.Quiz;
 import com.techmap.roadmap.dto.response.roadmap.RoadmapVersionResponse;
 import com.techmap.roadmap.dto.response.roadmap.RoadmapPublishedResponse;
 import com.techmap.roadmap.entity.RoadmapDraftCheckpoint;
@@ -148,12 +149,29 @@ public class RoadmapVersionService {
                 .outboxEntries(outboxEntries)
                 .build();
         current = savePublishedCurrent(previous, current);
+        makePublishedQuizAttachmentsVisible(current);
 
         ensureOutboxEvents(current);
         mongoTemplate.updateFirst(Query.query(Criteria.where("_id").is(roadmapId)),
                 new Update().set("basePublishEventId", eventId), RoadmapDraft.class);
         mongoTemplate.remove(Query.query(Criteria.where("_id").is(requestKey)), RoadmapDraftCheckpoint.class);
         return toCurrentResponse(current);
+    }
+
+    /** Quiz assets attached to a published Draft must be visible to learners. */
+    private void makePublishedQuizAttachmentsVisible(RoadmapPublishedCurrent current) {
+        List<String> quizIds = (current.getAttachments() == null ? List.<RoadmapActivityAttachment>of()
+                : current.getAttachments()).stream()
+                .filter(attachment -> attachment.getAssetType() == RoadmapActivityAttachment.AssetType.QUIZ)
+                .map(RoadmapActivityAttachment::getAssetId)
+                .filter(java.util.Objects::nonNull)
+                .distinct()
+                .toList();
+
+        if (!quizIds.isEmpty()) {
+            mongoTemplate.updateMulti(Query.query(Criteria.where("_id").in(quizIds)),
+                    new Update().set("visible", true), Quiz.class);
+        }
     }
 
     /** Replace exactly one asset reference without publishing unrelated Draft changes. */

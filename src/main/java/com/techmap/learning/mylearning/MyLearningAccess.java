@@ -20,7 +20,13 @@ public class MyLearningAccess {
     private final RoadmapVersionService versions;
     private final ClassRoadmapAllocationService allocations;
 
-    public record Source(RoadmapPublishedResponse published, String classId) {}
+    public record Source(RoadmapPublishedResponse published, String classId, String imageUrl) {
+        public Source(RoadmapPublishedResponse published, String classId) { this(published, classId, null); }
+    }
+
+    public java.util.List<com.techmap.roadmap.dto.response.roadmap.RoadmapResponse> classRoadmaps(String userId) {
+        return allocations.listSharedRoadmaps(userId, null);
+    }
 
     public Source load(String userId, String roadmapId, String allocationId) {
         var roadmap = roadmaps.findByIdAndIsDeletedFalse(roadmapId)
@@ -36,7 +42,7 @@ public class MyLearningAccess {
                         (p.getPermission() == ERoadMapPermission.VIEW || p.getPermission() == ERoadMapPermission.EDIT)));
             if (!permitted) throw new AppException(ErrorCode.CANNOT_ACCESS_RESOURCE);
         }
-        return new Source(versions.getCurrent(roadmapId), classId);
+        return new Source(versions.getCurrent(roadmapId), classId, roadmap.getImageUrl());
     }
 
     public Node node(Source source, String nodeId) {

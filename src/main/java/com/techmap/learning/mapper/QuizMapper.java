@@ -39,6 +39,7 @@ public class QuizMapper {
         .startDate(request.getStartDate())
         .endDate(request.getEndDate())
         .durationMinutes(request.getDurationMinutes())
+        .passingScore(request.getPassingScore() != null ? request.getPassingScore() : 80)
         .maxAttempts(request.getMaxAttempts())
         .build();
   }
@@ -63,6 +64,7 @@ public class QuizMapper {
         .startDate(quiz.getStartDate())
         .endDate(quiz.getEndDate())
         .durationMinutes(quiz.getDurationMinutes())
+        .passingScore(effectivePassingScore(quiz))
         .maxAttempts(quiz.getMaxAttempts())
         .questionCount(quiz.getQuestions() != null ? quiz.getQuestions().size() : 0)
         .createdAt(quiz.getCreatedAt())
@@ -87,6 +89,7 @@ public class QuizMapper {
         .startDate(quiz.getStartDate())
         .endDate(quiz.getEndDate())
         .durationMinutes(quiz.getDurationMinutes())
+        .passingScore(effectivePassingScore(quiz))
         .maxAttempts(quiz.getMaxAttempts())
         .questionCount(quiz.getQuestions() != null ? quiz.getQuestions().size() : 0)
         .createdAt(quiz.getCreatedAt())
@@ -143,6 +146,7 @@ public class QuizMapper {
     Optional.ofNullable(request.getStartDate()).ifPresent(quiz::setStartDate);
     Optional.ofNullable(request.getEndDate()).ifPresent(quiz::setEndDate);
     Optional.ofNullable(request.getDurationMinutes()).ifPresent(quiz::setDurationMinutes);
+    Optional.ofNullable(request.getPassingScore()).ifPresent(quiz::setPassingScore);
     Optional.ofNullable(request.getMaxAttempts()).ifPresent(quiz::setMaxAttempts);
   }
 
@@ -171,10 +175,15 @@ public class QuizMapper {
         .endDate(quiz.getEndDate())
         .questionCount(questionCount)
         .durationMinutes(quiz.getDurationMinutes())
+        .passingScore(effectivePassingScore(quiz))
         .maxAttempts(quiz.getMaxAttempts())
         .createdAt(quiz.getCreatedAt())
         .updatedAt(quiz.getUpdatedAt())
         .build();
+  }
+
+  private int effectivePassingScore(Quiz quiz) {
+    return quiz.getPassingScore() == null ? 80 : quiz.getPassingScore();
   }
 
   /**

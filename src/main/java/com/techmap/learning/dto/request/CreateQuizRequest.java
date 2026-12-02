@@ -2,6 +2,7 @@ package com.techmap.learning.dto.request;
 
 import com.techmap.learning.dto.validation.ValidSchedule;
 import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 import lombok.AccessLevel;
@@ -20,6 +21,12 @@ import java.time.LocalDateTime;
 @FieldDefaults(level = AccessLevel.PRIVATE)
 @ValidSchedule
 public class CreateQuizRequest {
+
+  /** Backward-compatible constructor used by existing internal callers. */
+  public CreateQuizRequest(String title, String description, String roadmapId, String nodeId, Boolean visible,
+      LocalDateTime startDate, LocalDateTime endDate, Integer durationMinutes, Integer maxAttempts) {
+    this(title, description, roadmapId, nodeId, visible, startDate, endDate, durationMinutes, null, maxAttempts);
+  }
 
   @NotBlank(message = "Quiz title is required")
   @Size(max = 255, message = "Title must not exceed 255 characters")
@@ -41,6 +48,10 @@ public class CreateQuizRequest {
 
   @Min(value = 1, message = "Duration must be at least 1 minute")
   Integer durationMinutes;
+
+  @Min(value = 0, message = "Passing score must be between 0 and 100")
+  @Max(value = 100, message = "Passing score must be between 0 and 100")
+  Integer passingScore;
 
   @Min(value = 1, message = "Max attempts must be at least 1")
   Integer maxAttempts;

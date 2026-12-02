@@ -49,6 +49,23 @@ class ClassServiceIntegrationTest {
         assertThat(reloaded.joinCode()).isNotEqualTo(created.classId());
         service.edit(created.classId(), new SaveRequest("Java B", null), "teacher-1");
         assertThat(service.detail(created.classId(), "teacher-1").name()).isEqualTo("Java B");
+        var current = service.detail(created.classId(), "teacher-1");
+        service.edit(created.classId(), new SaveRequest("Java B", null, null, UUID.randomUUID().toString(),
+                current.settingsRevision(), null, "violet"), "teacher-1");
+        assertThat(service.detail(created.classId(), "teacher-1").classColor()).isEqualTo("violet");
+    }
+
+    @Test
+    void studentLeaderboardIsPrivateByDefaultAndOnlyOwnerCanEnableIt() {
+        var created = create("teacher-1");
+        assertThat(created.studentLeaderboardEnabled()).isFalse();
+        service.join(created.joinCode(), "student-1", "Student One");
+        var enabled = service.studentLeaderboard(created.classId(),
+                new StudentLeaderboardRequest(UUID.randomUUID().toString(), created.settingsRevision(), true), "teacher-1");
+        assertThat(enabled.studentLeaderboardEnabled()).isTrue();
+        assertThat(service.detail(created.classId(), "student-1").studentLeaderboardEnabled()).isTrue();
+        assertForbidden(() -> service.studentLeaderboard(created.classId(),
+                new StudentLeaderboardRequest(UUID.randomUUID().toString(), enabled.settingsRevision(), false), "student-1"));
     }
 
     @Test
@@ -81,6 +98,8 @@ class ClassServiceIntegrationTest {
         assertThat(service.list("student-1")).isEmpty();
         var joined = service.join(c.joinCode(), "student-1", "Student One");
         assertThat(joined.joinCode()).isNull();
+        assertThat(joined.students()).isNull();
+        assertThat(joined.studentProfiles()).isNull();
         assertThat(service.list("student-1").getFirst().joinCode()).isNull();
         assertThat(service.preview(c.joinCode(), "student-1").joined()).isTrue();
         assertThat(new com.fasterxml.jackson.databind.ObjectMapper().findAndRegisterModules()

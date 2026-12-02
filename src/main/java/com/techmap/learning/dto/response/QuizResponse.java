@@ -27,6 +27,7 @@ public class QuizResponse {
   LocalDateTime startDate;
   LocalDateTime endDate;
   Integer durationMinutes;
+  Integer passingScore;
   Integer maxAttempts;
   Integer questionCount;
   LocalDateTime createdAt;

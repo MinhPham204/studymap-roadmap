@@ -18,6 +18,8 @@ import static com.techmap.classes.ClassDtos.*;
 @PreAuthorize("hasAnyRole('TEACHER', 'STUDENT')")
 public class ClassController {
     private final ClassService service;
+    private final ClassesDashboardService dashboard;
+    private final StudentClassLeaderboardService studentLeaderboard;
 
     @GetMapping
     public ApiResponse<List<ClassResponse>> list() {
@@ -34,6 +36,31 @@ public class ClassController {
     @GetMapping("/{classId}")
     public ApiResponse<ClassResponse> detail(@PathVariable String classId) {
         return success(service.detail(classId, userId()));
+    }
+
+    @GetMapping("/{classId}/submissions")
+    @PreAuthorize("hasRole('TEACHER')")
+    public ApiResponse<List<ClassesDashboardService.ClassSubmissionRow>> submissions(@PathVariable String classId) {
+        return success(dashboard.submissions(classId, userId()));
+    }
+
+    @GetMapping("/{classId}/students/{studentId}/learning")
+    @PreAuthorize("hasRole('TEACHER')")
+    public ApiResponse<ClassesDashboardService.StudentLearningDetail> studentLearning(
+            @PathVariable String classId, @PathVariable String studentId) {
+        return success(dashboard.studentDetail(classId, studentId, userId()));
+    }
+
+    @GetMapping("/{classId}/leaderboard")
+    @PreAuthorize("hasRole('TEACHER')")
+    public ApiResponse<List<ClassesDashboardService.LeaderboardEntry>> leaderboard(@PathVariable String classId) {
+        return success(dashboard.leaderboard(classId, userId()));
+    }
+
+    @GetMapping("/{classId}/dashboard")
+    @PreAuthorize("hasRole('TEACHER')")
+    public ApiResponse<ClassesDashboardService.ClassDashboard> classDashboard(@PathVariable String classId) {
+        return success(dashboard.dashboard(classId, userId()));
     }
 
     @PutMapping("/{classId}")
@@ -57,6 +84,20 @@ public class ClassController {
     @PreAuthorize("hasRole('TEACHER')")
     public ApiResponse<ClassResponse> enrollment(@PathVariable String classId, @RequestBody EnrollmentRequest request) {
         return success(service.enrollment(classId, request, userId()));
+    }
+
+    @PatchMapping("/{classId}/student-leaderboard")
+    @PreAuthorize("hasRole('TEACHER')")
+    public ApiResponse<ClassResponse> studentLeaderboard(@PathVariable String classId,
+            @RequestBody StudentLeaderboardRequest request) {
+        return success(service.studentLeaderboard(classId, request, userId()));
+    }
+
+    @GetMapping("/{classId}/student-leaderboard")
+    @PreAuthorize("hasRole('STUDENT')")
+    public ApiResponse<StudentClassLeaderboardService.Result> studentLeaderboard(@PathVariable String classId,
+            @RequestParam(defaultValue = "PROGRESS") StudentClassLeaderboardService.Mode mode) {
+        return success(studentLeaderboard.get(classId, userId(), mode));
     }
 
     @PostMapping("/join")

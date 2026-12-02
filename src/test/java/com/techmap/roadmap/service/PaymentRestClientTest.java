@@ -67,6 +67,34 @@ class PaymentRestClientTest {
     }
 
     @Test
+    void checksQuizGradingBalanceThroughTheInternalPaymentEndpoint() {
+        server.expect(requestTo("/api/v1/internal/credits/balance?userId=student"))
+                .andExpect(method(HttpMethod.GET))
+                .andExpect(header("X-Internal-Api-Key", "test-internal-key"))
+                .andRespond(withSuccess("{\"code\":1000,\"data\":{\"balance\":2}}", MediaType.APPLICATION_JSON));
+
+        assertThat(client.hasCreditsForQuizAiGrading("student", 1)).isTrue();
+    }
+
+    @Test
+    void insufficientQuizGradingBalanceIsReturnedWithoutConsumingCredits() {
+        server.expect(requestTo("/api/v1/internal/credits/balance?userId=student"))
+                .andExpect(method(HttpMethod.GET))
+                .andRespond(withSuccess("{\"code\":1000,\"data\":{\"balance\":0}}", MediaType.APPLICATION_JSON));
+
+        assertThat(client.hasCreditsForQuizAiGrading("student", 1)).isFalse();
+    }
+
+    @Test
+    void malformedQuizGradingBalanceFailsClosed() {
+        server.expect(requestTo("/api/v1/internal/credits/balance?userId=student"))
+                .andRespond(withSuccess("{\"code\":1000,\"data\":{\"balance\":\"1\"}}", MediaType.APPLICATION_JSON));
+
+        assertThatThrownBy(() -> client.hasCreditsForQuizAiGrading("student", 1))
+                .isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
     void invalidSchemasAndLimitsFailClosed() {
         for (String json : List.of(
                 "{}",

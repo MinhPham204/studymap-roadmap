@@ -22,11 +22,18 @@ public class AttemptAnswerResponse {
   String id;
   String questionId;
   String questionText; // Denormalized for display
+  String questionImageUrl;
   String userAnswer; // Option text or text answer
+  String userAnswerImageUrl;
   String selectedOptionId; // For multiple-choice questions
   Boolean isCorrect;
   String correctAnswer; // Only included in review mode
+  String correctAnswerImageUrl;
   String explanation; // Question explanation (review mode)
+  Integer maxPoints;
+  java.math.BigDecimal earnedPoints;
+  String aiFeedback;
+  String answerStatus;
 }
 
 

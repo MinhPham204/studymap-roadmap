@@ -32,6 +32,7 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
     ClassAnnouncementController.class,
     com.techmap.classes.ClassAuditController.class,
     com.techmap.classes.ClassRoadmapAllocationController.class,
+    com.techmap.classes.ClassActivityPlacementController.class,
     RoadMapController.class,
     com.techmap.roadmap.controller.RoadmapNodeChatSourceController.class,
     RoadMapAccessPermissionController.class,

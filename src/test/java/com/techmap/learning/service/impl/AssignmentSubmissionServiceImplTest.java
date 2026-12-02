@@ -98,6 +98,24 @@ class AssignmentSubmissionServiceImplTest {
     }
 
     @Test
+    void removedPlacementAllowsOnlyAnExistingUnsubmittedRound() {
+        when(allocations.requireLearnerActivity("allocation", "logical", RoadmapActivityAttachment.AssetType.ASSIGNMENT, "assignment", "student"))
+                .thenThrow(new AppException(ErrorCode.CANNOT_ACCESS_RESOURCE));
+        var allocation = ClassRoadmapAllocation.builder().id("allocation").classId("class").build();
+        when(allocations.requireLearnerAllocation("allocation", "student")).thenReturn(allocation);
+        when(mongoTemplate.findOne(any(org.springframework.data.mongodb.core.query.Query.class), org.mockito.ArgumentMatchers.eq(ClassActivityPlacement.class)))
+                .thenReturn(ClassActivityPlacement.builder().id("placement").active(false).build());
+        var draft = AssignmentSubmission.builder().allocationId("allocation").logicalActivityId("logical")
+                .placementId("placement").status(ESubmissionStatus.PENDING).build();
+        when(assignmentSubmissionRepository.findByAssignmentIdAndStudentIdOrderBySubmissionRoundDescSubmittedAtDesc("assignment", "student"))
+                .thenReturn(List.of(draft));
+        assertThat(assignmentSubmissionService.assignmentAccess("allocation", "logical", "assignment", "student").placementId()).isEqualTo("placement");
+        draft.setSubmittedAt(new java.util.Date());
+        assertThatThrownBy(() -> assignmentSubmissionService.assignmentAccess("allocation", "logical", "assignment", "student"))
+                .isInstanceOf(AppException.class);
+    }
+
+    @Test
     void submit_createsPendingSubmissionForVisibleAssignment() {
         authenticate("student-1", "Student One", "ROLE_STUDENT");
 
@@ -408,31 +426,31 @@ class AssignmentSubmissionServiceImplTest {
     }
 
     @Test
-    void submit_blocksDuplicateStudentSubmission() {
+    void submit_createsANewRoundAfterAPendingSubmissionWithoutMutatingThePreviousRound() {
         authenticate("student-1", "Student One", "ROLE_STUDENT");
-
-        Assignment assignment = Assignment.builder()
-                .roadmapId("roadmap-1")
-                .type(EAssignmentType.TEXT_SUBMISSION)
-                .visible(true)
-                .build();
-        assignment.setId("assignment-1");
-
-        RoadMap roadmap = accessibleRoadmap("teacher-1", "student-1");
-        roadmap.setId("roadmap-1");
-
-        when(assignmentRepository.findByIdAndIsDeletedFalse("assignment-1")).thenReturn(Optional.of(assignment));
-        when(roadMapRepository.findByIdAndIsDeletedFalse("roadmap-1")).thenReturn(Optional.of(roadmap));
+        Assignment assignment = textAssignment();
+        stubFreshSubmitFlow(assignment);
+        AssignmentSubmission previous = AssignmentSubmission.builder()
+                .assignmentId("assignment-1").roadmapId("roadmap-1").studentId("student-1")
+                .submissionRound(1).textContent("First answer").submittedAt(new java.util.Date())
+                .status(ESubmissionStatus.PENDING).build();
+        previous.setId("submission-old");
         when(assignmentSubmissionRepository.findByAssignmentIdAndStudentIdOrderBySubmissionRoundDescSubmittedAtDesc("assignment-1", "student-1"))
-                .thenReturn(List.of(new AssignmentSubmission()));
+                .thenReturn(List.of(previous));
 
-        assertThatThrownBy(() -> assignmentSubmissionService.submit(
+        assignmentSubmissionService.submit(
                 "assignment-1",
-                SubmitAssignmentRequest.builder().textContent("Second try").build()))
-                .isInstanceOfSatisfying(AppException.class,
-                        exception -> assertThat(exception.getErrorCode())
-                                .isEqualTo(ErrorCode.ASSIGNMENT_SUBMISSION_DUPLICATE));
-        verify(assignmentSubmissionRepository, never()).save(any(AssignmentSubmission.class));
+                SubmitAssignmentRequest.builder().textContent("Second try").build());
+
+        ArgumentCaptor<AssignmentSubmission> captor = ArgumentCaptor.forClass(AssignmentSubmission.class);
+        verify(assignmentSubmissionRepository).save(captor.capture());
+        AssignmentSubmission next = captor.getValue();
+        assertThat(next.getSubmissionRound()).isEqualTo(2);
+        assertThat(next.getTextContent()).isEqualTo("Second try");
+        assertThat(next.getStatus()).isEqualTo(ESubmissionStatus.PENDING);
+        assertThat(previous.getSubmissionRound()).isEqualTo(1);
+        assertThat(previous.getTextContent()).isEqualTo("First answer");
+        assertThat(previous.getStatus()).isEqualTo(ESubmissionStatus.PENDING);
     }
 
     @Test
@@ -722,18 +740,16 @@ class AssignmentSubmissionServiceImplTest {
     }
 
     @Test
-    void submit_keepsExistingErrorsAheadOfContentErrors() {
+    void submit_checksAccessAndWindowBeforeInvalidContent() {
         authenticate("student-1", "Student One", "ROLE_STUDENT");
         String onlyActive = "<script>steal()</script>";
         SubmitAssignmentRequest request = SubmitAssignmentRequest.builder().textContent(onlyActive).build();
 
-        // Duplicate submission
+        // Invalid text is reported only after access and window validation.
         Assignment assignment = textAssignment();
         stubFreshSubmitFlow(assignment);
-        when(assignmentSubmissionRepository.findByAssignmentIdAndStudentIdOrderBySubmissionRoundDescSubmittedAtDesc("assignment-1", "student-1"))
-                .thenReturn(List.of(new AssignmentSubmission()));
         assertThatThrownBy(() -> assignmentSubmissionService.submit("assignment-1", request)).isInstanceOfSatisfying(AppException.class,
-                e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.ASSIGNMENT_SUBMISSION_DUPLICATE));
+                e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.METHOD_ARGUMENT_NOT_VALID));
 
         // Submission window closed
         when(assignmentSubmissionRepository.findByAssignmentIdAndStudentIdOrderBySubmissionRoundDescSubmittedAtDesc("assignment-1", "student-1"))

@@ -99,8 +99,7 @@ public class AssignmentSubmissionServiceImpl implements IAssignmentSubmissionSer
                 if (assignment.getAllocationId() != null && request.getAllocationId() != null && !Objects.equals(assignment.getAllocationId(), request.getAllocationId()))
                         throw new AppException(ErrorCode.FORBIDDEN);
                 boolean legacy = assignment.getAllocationId() != null && assignment.getRoadmapVersionId() != null;
-                var access = targetAllocationId == null || legacy ? null : allocations.requireLearnerActivity(targetAllocationId, request.getLogicalActivityId(),
-                        RoadmapActivityAttachment.AssetType.ASSIGNMENT, assignmentId, studentId);
+                var access = targetAllocationId == null || legacy ? null : assignmentAccess(targetAllocationId, request.getLogicalActivityId(), assignmentId, studentId);
                 if (targetAllocationId == null) ensureRoadmapAccess(assignment.getRoadmapId());
                 else allocation = legacy ? allocations.requireLearnerAllocationForRoadmap(targetAllocationId, assignment.getRoadmapId(), studentId) : access.allocation();
                 String targetRoadmapId = allocation == null ? assignment.getRoadmapId() : allocation.getRoadmapId();
@@ -117,7 +116,9 @@ public class AssignmentSubmissionServiceImpl implements IAssignmentSubmissionSer
                                         && (legacy || access == null || Objects.equals(access.logicalActivityId(), item.getLogicalActivityId()))).toList();
                 AssignmentSubmission latestSubmission = previousSubmissions.isEmpty() ? null : previousSubmissions.get(0);
                 boolean startingRedo = redo != null;
-                AssignmentSubmission submission = startingRedo
+                boolean newRound = startingRedo || latestSubmission == null || latestSubmission.getSubmittedAt() != null
+                                || latestSubmission.getStatus() == ESubmissionStatus.GRADED;
+                AssignmentSubmission submission = newRound
                                 ? AssignmentSubmission.builder()
                                                 .assignmentId(assignmentId)
                                                 .roadmapId(targetRoadmapId)
@@ -135,7 +136,7 @@ public class AssignmentSubmissionServiceImpl implements IAssignmentSubmissionSer
                                                 .studentName(AuthenticationUtil.getUserNameFromToken())
                                                 .submissionRound(previousSubmissions.stream().map(AssignmentSubmission::getSubmissionRound)
                                                         .filter(Objects::nonNull).mapToInt(Integer::intValue).max().orElse(0) + 1)
-                                                .redoRequirementId(redo.getId())
+                                                .redoRequirementId(redo == null ? null : redo.getId())
                                                 .build()
                                 : latestSubmission != null
                                 ? latestSubmission : AssignmentSubmission.builder()
@@ -155,10 +156,6 @@ public class AssignmentSubmissionServiceImpl implements IAssignmentSubmissionSer
                                                 .studentName(AuthenticationUtil.getUserNameFromToken())
                                                 .build();
 
-                if (latestSubmission != null && !startingRedo && submission.getId() == null) {
-                        throw new AppException(ErrorCode.ASSIGNMENT_SUBMISSION_DUPLICATE);
-                }
-
                 if (allocation != null && assignment.getRoadmapVersionId() != null
                         && !Objects.equals(allocation.getRoadmapVersionId(), assignment.getRoadmapVersionId())) {
                         allocations.requireHistoricalLearnerVersion(assignment.getAllocationId(), assignment.getRoadmapId(),
@@ -167,7 +164,7 @@ public class AssignmentSubmissionServiceImpl implements IAssignmentSubmissionSer
                                 throw new AppException(ErrorCode.CANNOT_ACCESS_RESOURCE);
                         }
                 }
-                if (!startingRedo && (submission.getSubmittedAt() != null || submission.getStatus() == ESubmissionStatus.GRADED)) {
+                if (!newRound && (submission.getSubmittedAt() != null || submission.getStatus() == ESubmissionStatus.GRADED)) {
                         throw new AppException(ErrorCode.ASSIGNMENT_SUBMISSION_NOT_FOUND);
                 }
                 if (allocation == null || legacy) ensureSubmissionWindowOpen(assignment);
@@ -196,6 +193,28 @@ public class AssignmentSubmissionServiceImpl implements IAssignmentSubmissionSer
                 AssignmentSubmission saved = assignmentSubmissionRepository.save(submission);
                 redoRequirements.complete(saved.getRedoRequirementId(), saved.getId());
                 return buildSubmissionResponse(saved, false);
+        }
+
+        /** Allow an existing unsubmitted round to finish after its class-only placement is removed. */
+        ClassRoadmapAllocationService.ActivityAccess assignmentAccess(String allocationId, String logicalId, String assignmentId, String studentId) {
+                try {
+                        return allocations.requireLearnerActivity(allocationId, logicalId, RoadmapActivityAttachment.AssetType.ASSIGNMENT, assignmentId, studentId);
+                } catch (AppException denied) {
+                        if (logicalId == null || logicalId.isBlank()) throw denied;
+                        var allocation = allocations.requireLearnerAllocation(allocationId, studentId);
+                        var placement = mongoTemplate.findOne(Query.query(Criteria.where("allocationId").is(allocationId)
+                                .and("logicalActivityId").is(logicalId).and("assetType").is(RoadmapActivityAttachment.AssetType.ASSIGNMENT)
+                                .and("assetId").is(assignmentId).and("scope").is(RoadmapActivityAttachment.Scope.ROADMAP)
+                                .and("active").is(false).and("overridesSharedActivity").ne(true)), ClassActivityPlacement.class);
+                        if (placement == null) throw denied;
+                        var latest = assignmentSubmissionRepository.findByAssignmentIdAndStudentIdOrderBySubmissionRoundDescSubmittedAtDesc(assignmentId, studentId)
+                                .stream().filter(submission -> Objects.equals(allocationId, submission.getAllocationId())
+                                        && Objects.equals(logicalId, submission.getLogicalActivityId())
+                                        && Objects.equals(placement.getId(), submission.getPlacementId()) && !Boolean.TRUE.equals(submission.getIsDeleted()))
+                                .findFirst().orElse(null);
+                        if (latest == null || latest.getSubmittedAt() != null || latest.getStatus() != ESubmissionStatus.PENDING) throw denied;
+                        return new ClassRoadmapAllocationService.ActivityAccess(allocation, logicalId, placement.getId(), null);
+                }
         }
 
         private ActivityIdentity resolveActivityIdentity(Assignment assignment) {
