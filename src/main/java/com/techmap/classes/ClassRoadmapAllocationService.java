@@ -69,7 +69,7 @@ public class ClassRoadmapAllocationService {
         var pattern = search == null || search.isBlank() ? null
                 : java.util.regex.Pattern.compile(java.util.regex.Pattern.quote(search.trim()),
                     java.util.regex.Pattern.CASE_INSENSITIVE | java.util.regex.Pattern.UNICODE_CASE);
-        var groupIds = assignments.stream().map(ClassRoadmapAllocation::getGroupId).filter(Objects::nonNull).distinct().toList();
+        var groupIds = assignments.stream().map(item -> item.allocation().getGroupId()).filter(Objects::nonNull).distinct().toList();
         var groupNames = new java.util.HashMap<String, String>();
         if (!groupIds.isEmpty()) {
             for (var group : mongo.find(Query.query(Criteria.where("_id").in(groupIds)), ClassGroup.class)) {
@@ -94,7 +94,7 @@ public class ClassRoadmapAllocationService {
                     done.stream().map(com.techmap.roadmap.entity.NodeProgressTracking::getNodeId).toList());
             var context = com.techmap.roadmap.dto.response.roadmap.RoadmapSourceResponse.builder()
                     .kind(com.techmap.roadmap.dto.response.roadmap.RoadmapSourceResponse.Kind.CLASS)
-                    .classId(assignment.getClassId()).className(classrooms.get(assignment.getClassId()).getName())
+                    .classId(assignment.getClassId()).className(entry.className())
                     .groupId(assignment.getGroupId()).groupName(groupNames.get(assignment.getGroupId()))
                     .allocationId(assignment.getId()).publishedAvailable(content != null).progress(progress)
                     .startAt(assignment.getStartAt()).deadlineAt(assignment.getDeadlineAt()).build();
