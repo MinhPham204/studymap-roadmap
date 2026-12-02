@@ -74,7 +74,8 @@ public class ClassActivityPlacementService {
         }
         assertOwnedSupportedAsset(request.assetType(), request.assetId(), teacherId);
         if (requestFingerprint == null && !ClassActivityPublication.isPublished(mongo, published, request.assetType(), request.assetId()))
-            throw new AppException(ErrorCode.CANNOT_ACCESS_RESOURCE);
+            throw new AppException(request.assetType() == RoadmapActivityAttachment.AssetType.ASSIGNMENT
+                    ? ErrorCode.CLASS_ASSIGNMENT_NOT_PUBLISHED : ErrorCode.CANNOT_ACCESS_RESOURCE);
         Query sameNodeQuiz = nodeScope ? Query.query(Criteria.where("allocationId").is(allocationId)
                 .and("scope").is(RoadmapActivityAttachment.Scope.NODE).and("nodeId").is(request.nodeId())
                 .and("assetType").is(RoadmapActivityAttachment.AssetType.QUIZ).and("assetId").is(request.assetId())

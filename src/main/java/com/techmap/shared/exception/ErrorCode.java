@@ -57,6 +57,7 @@ public enum ErrorCode {
     CLASS_ANNOUNCEMENT_CONFLICT(1061, "The announcement changed. Reload before saving again.", HttpStatus.CONFLICT),
     CLASS_SETTINGS_CONFLICT(1062, "The class settings changed. Reload before saving again.", HttpStatus.CONFLICT),
     CLASS_ENROLLMENT_CLOSED(1063, "This class is not accepting new students.", HttpStatus.CONFLICT),
+    CLASS_ASSIGNMENT_NOT_PUBLISHED(1064, "Publish this assignment before assigning it to a class.", HttpStatus.CONFLICT),
     BULK_COMPLETION_RETIRED(1047, "Bulk completion is no longer supported. Completion requires learning evidence.", HttpStatus.GONE),
     COMPLETION_EVIDENCE_REQUIRED(1048, "Completion is calculated from learning requirements and cannot be set manually.", HttpStatus.FORBIDDEN),
     DRAFT_CHECKPOINT_NOT_CONFIRMED(1038, "Draft checkpoint was not confirmed as persisted. Publish was not created.", HttpStatus.CONFLICT),

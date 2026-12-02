@@ -52,6 +52,8 @@ import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -589,6 +591,7 @@ class AssignmentSubmissionServiceImplTest {
 
         AssignmentSubmission submission = AssignmentSubmission.builder()
                 .assignmentId("assignment-1")
+                .studentId("student-1")
                 .status(ESubmissionStatus.PENDING)
                 .build();
         submission.setId("submission-1");
@@ -615,12 +618,18 @@ class AssignmentSubmissionServiceImplTest {
 
         ArgumentCaptor<AssignmentSubmission> captor = ArgumentCaptor.forClass(AssignmentSubmission.class);
         verify(assignmentSubmissionRepository).save(captor.capture());
-        verifyNoInteractions(mongoTemplate);
-
         assertThat(captor.getValue().getGrade()).isEqualTo(95);
         assertThat(captor.getValue().getFeedback()).isEqualTo("Great job");
         assertThat(captor.getValue().getStatus()).isEqualTo(ESubmissionStatus.GRADED);
         assertThat(result.getStatus()).isEqualTo(ESubmissionStatus.GRADED);
+
+        var notification = ArgumentCaptor.forClass(com.techmap.learning.service.AssignmentReviewNotificationOutbox.Entry.class);
+        verify(mongoTemplate).insert(notification.capture());
+        assertThat(notification.getValue().studentId()).isEqualTo("student-1");
+        assertThat(notification.getValue().reference().assignmentId()).isEqualTo("assignment-1");
+
+        assignmentSubmissionService.gradeSubmission("assignment-1", "submission-1", new GradeSubmissionRequest(95, "Great job"));
+        verifyNoMoreInteractions(mongoTemplate);
     }
 
     private RoadMap accessibleRoadmap(String ownerId, String userId) {

@@ -17,6 +17,8 @@ import com.techmap.roadmap.enums.ERoadMapPermission;
 import com.techmap.roadmap.repository.impl.RoadMapRepository;
 import com.techmap.classes.ClassRoadmapAllocation;
 import com.techmap.classes.ClassRoadmapAllocationService;
+import com.techmap.classes.ClassRoadmapAllocationDtos.AllocationActivity;
+import com.techmap.roadmap.entity.RoadmapActivityAttachment.AssetType;
 import com.techmap.learning.service.RoadmapAssetMutationGuard;
 import com.techmap.learning.service.AssetDuplicateRequestService;
 import com.techmap.shared.exception.AppException;
@@ -36,6 +38,7 @@ import org.springframework.security.oauth2.jwt.Jwt;
 
 import java.util.List;
 import java.util.Optional;
+import java.time.Instant;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -71,6 +74,9 @@ class AssignmentServiceImplTest {
 
   @Mock
   private ClassRoadmapAllocationService allocations;
+
+  @Mock
+  private com.techmap.roadmap.service.impl.RoadmapVersionService roadmapVersionService;
 
   @Mock
   private RoadmapAssetMutationGuard assetMutationGuard;
@@ -175,6 +181,76 @@ class AssignmentServiceImplTest {
     assertThat(copy.getEndDate()).isNull();
     assertThat(copy.isVisible()).isFalse();
     assertThat(copy.getFileUrl()).isEqualTo("file-id");
+  }
+
+  @Test
+  void teacherWorkspaceDifferentiatesPublishedPlacementAndLegacyAssignments() {
+    authenticate("teacher-1", "Teacher One", "ROLE_TEACHER");
+    var allocation = ClassRoadmapAllocation.builder().id("allocation-1").classId("class-1")
+        .roadmapId("roadmap-1").roadmapVersionId("legacy-version").build();
+    var shared = Assignment.builder().title("Shared").visible(false).build(); shared.setId("shared");
+    var assigned = Assignment.builder().title("Assigned").visible(true).build(); assigned.setId("assigned");
+    var legacy = Assignment.builder().title("Legacy").build(); legacy.setId("legacy");
+    when(allocations.requireTeacherAllocation("allocation-1", "teacher-1")).thenReturn(allocation);
+    when(roadmapVersionService.getCurrent("roadmap-1")).thenReturn(
+        com.techmap.roadmap.dto.response.roadmap.RoadmapPublishedResponse.builder().name("Java").build());
+    when(allocations.learningItems("class-1", "allocation-1", "teacher-1")).thenReturn(List.of(
+        new AllocationActivity("shared-id", null, null, AssetType.ASSIGNMENT, "shared", "Shared", false, null, null),
+        new AllocationActivity("assigned-id", "placement", null, AssetType.ASSIGNMENT, "assigned", "Assigned", false, null, null)));
+    when(assignmentRepository.findByTeacherIdAndAllocationIdAndIsDeletedFalse(
+        org.mockito.ArgumentMatchers.eq("teacher-1"), org.mockito.ArgumentMatchers.eq("allocation-1"), any()))
+        .thenReturn(new org.springframework.data.domain.PageImpl<>(List.of(legacy)));
+    when(assignmentRepository.findByIdAndIsDeletedFalse("shared")).thenReturn(Optional.of(shared));
+    when(assignmentRepository.findByIdAndIsDeletedFalse("assigned")).thenReturn(Optional.of(assigned));
+    when(assignmentMapper.toAssignmentResponse(any(Assignment.class))).thenAnswer(call -> {
+      Assignment item = call.getArgument(0);
+      return AssignmentResponse.builder().id(item.getId()).visible(item.isVisible()).build();
+    });
+
+    var results = assignmentService.getMyAssignments("roadmap-1", 1, 20, "allocation-1").getData();
+    assertThat(results).extracting(AssignmentResponse::getAssignmentSource)
+        .containsExactly("PUBLISHED_ROADMAP", "CLASS_PLACEMENT", "LEGACY");
+    assertThat(results.getFirst().isVisible()).isFalse();
+  }
+
+  @Test
+  void overviewKeepsTheSameAssignmentAndSubmissionSeparateAcrossClasses() {
+    authenticate("student-1", "Student One", "ROLE_STUDENT");
+    var first = new ClassRoadmapAllocation();
+    first.setId("allocation-1");
+    first.setClassId("class-1");
+    first.setRoadmapId("roadmap-1");
+    var second = new ClassRoadmapAllocation();
+    second.setId("allocation-2");
+    second.setClassId("class-2");
+    second.setRoadmapId("roadmap-1");
+    var roadmap = RoadMap.builder().name("Java").build();
+    roadmap.setId("roadmap-1");
+    var assignment = Assignment.builder().title("Reflection").build();
+    assignment.setId("assignment-1");
+    var submission = AssignmentSubmission.builder().allocationId("allocation-1")
+        .logicalActivityId("activity").submittedAt(java.util.Date.from(Instant.EPOCH)).build();
+    submission.setId("submission-1");
+    when(allocations.listLearnerAllocations("student-1")).thenReturn(List.of(
+        new ClassRoadmapAllocationService.LearnerAllocation(first, "Class A"),
+        new ClassRoadmapAllocationService.LearnerAllocation(second, "Class B")));
+    when(roadMapRepository.findAllById(List.of("roadmap-1"))).thenReturn(List.of(roadmap));
+    when(allocations.learningItems("class-1", "allocation-1", "student-1")).thenReturn(List.of(
+        new AllocationActivity("activity", null, "node-1", AssetType.ASSIGNMENT, "assignment-1", "Reflection", true, null, Instant.EPOCH)));
+    when(allocations.learningItems("class-2", "allocation-2", "student-1")).thenReturn(List.of(
+        new AllocationActivity("activity", null, "node-1", AssetType.ASSIGNMENT, "assignment-1", "Reflection", true, null, Instant.EPOCH.plusSeconds(60))));
+    when(assignmentRepository.findByIdAndIsDeletedFalse("assignment-1")).thenReturn(Optional.of(assignment));
+    when(assignmentMapper.toAssignmentResponse(assignment)).thenAnswer(call -> AssignmentResponse.builder().id("assignment-1").build());
+    when(assignmentSubmissionRepository.findByAssignmentIdAndStudentIdOrderBySubmissionRoundDescSubmittedAtDesc(
+        "assignment-1", "student-1")).thenReturn(List.of(submission));
+
+    var result = assignmentService.getStudentWorkspace(null, 1, 20);
+
+    assertThat(result.getTotalElements()).isEqualTo(2);
+    assertThat(result.getData()).extracting(AssignmentResponse::getClassName).containsExactly("Class A", "Class B");
+    assertThat(result.getData()).extracting(AssignmentResponse::getAllocationId).containsExactly("allocation-1", "allocation-2");
+    assertThat(result.getData()).extracting(AssignmentResponse::getSubmissionId).containsExactly("submission-1", null);
+    assertThat(result.getData()).extracting(AssignmentResponse::getWorkspaceStatus).containsExactly("SUBMITTED", "OVERDUE");
   }
 
   @Test
