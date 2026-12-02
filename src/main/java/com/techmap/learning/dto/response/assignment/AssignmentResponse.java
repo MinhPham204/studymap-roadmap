@@ -15,6 +15,8 @@ public class AssignmentResponse {
     String id;
     String roadmapId;
     String allocationId;
+    String classId;
+    String className;
     String logicalActivityId;
     java.time.Instant effectiveStartAt;
     java.time.Instant effectiveDeadlineAt;
@@ -31,6 +33,7 @@ public class AssignmentResponse {
     Date updatedDate;
     String roadmapName;
     String workspaceStatus;
+    String assignmentSource;
     Boolean canSubmit;
     Boolean canEditSubmission;
     Boolean canGrade;
