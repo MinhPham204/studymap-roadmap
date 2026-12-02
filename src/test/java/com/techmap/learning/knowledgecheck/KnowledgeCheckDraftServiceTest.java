@@ -212,6 +212,19 @@ class KnowledgeCheckDraftServiceTest {
     }
 
     @Test
+    void outOfCreditKeepsTheExistingDraftAndStoresNothingNew() {
+        var normal = service();
+        var first = create(normal);
+        var poor = service((s, t, d) -> { throw new DraftException(Reason.INSUFFICIENT_CREDITS); });
+
+        assertReason(() -> poor.regenerate(owner, first.id(), source, Set.of(Type.FLASHCARD), Difficulty.EASY), Reason.INSUFFICIENT_CREDITS);
+        assertReason(() -> poor.generate(owner, source, Set.of(Type.FLASHCARD), Difficulty.EASY), Reason.INSUFFICIENT_CREDITS);
+
+        assertThat(store.data).containsOnly(entry(first.id(), first));
+        assertThat(normal.read(owner, first.id())).isEqualTo(first);
+    }
+
+    @Test
     void failedGenerationOrAtomicSaveLeavesOldRecordActiveAndUnchanged() {
         var normal = service();
         var first = create(normal);
