@@ -30,7 +30,6 @@ import com.techmap.roadmap.service.impl.ResourceStudyService;
 import com.techmap.roadmap.service.impl.VideoQuizGateService;
 import com.techmap.learning.exception.VideoGateException;
 import lombok.AccessLevel;
-import lombok.RequiredArgsConstructor;
 import lombok.experimental.FieldDefaults;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
@@ -38,8 +37,12 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.data.mongodb.core.query.Query;
+import org.springframework.data.mongodb.core.query.Update;
+import org.springframework.data.mongodb.core.FindAndModifyOptions;
 import org.springframework.data.domain.Sort;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
@@ -47,9 +50,11 @@ import java.math.RoundingMode;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -57,13 +62,13 @@ import java.util.stream.Collectors;
  * Implementation of QuizAttemptService for managing quiz attempts.
  */
 @Service
-@RequiredArgsConstructor
 @FieldDefaults(level = AccessLevel.PRIVATE, makeFinal = true)
 @Slf4j
 public class QuizAttemptServiceImpl implements QuizAttemptService {
 
   private static final BigDecimal TOTAL_QUIZ_SCORE = BigDecimal.valueOf(100);
-  private static final BigDecimal DEFAULT_PASSING_SCORE = BigDecimal.valueOf(50);
+  private static final BigDecimal DEFAULT_PASSING_SCORE = BigDecimal.valueOf(80);
+  private static final int AI_GRADING_BATCH_SIZE = 50;
 
   QuizRepository quizRepository;
   QuizAttemptRepository quizAttemptRepository;
@@ -74,9 +79,40 @@ public class QuizAttemptServiceImpl implements QuizAttemptService {
   LearningRedoRequirementService redoRequirements;
   VideoQuizGateService videoGate;
   ResourceStudyService resourceStudy;
+  com.techmap.learning.service.QuizAiGradingClient aiGradingClient;
+  com.techmap.roadmap.service.PaymentRestClient paymentRestClient;
+
+  @Autowired
+  public QuizAttemptServiceImpl(QuizRepository quizRepository, QuizAttemptRepository quizAttemptRepository,
+      QuizAttemptMapper quizAttemptMapper, com.techmap.learning.knowledgecheck.AiPublicationAccess publicationAccess,
+      MongoTemplate mongoTemplate, ClassRoadmapAllocationService allocations,
+      LearningRedoRequirementService redoRequirements, VideoQuizGateService videoGate,
+      ResourceStudyService resourceStudy, com.techmap.learning.service.QuizAiGradingClient aiGradingClient,
+      com.techmap.roadmap.service.PaymentRestClient paymentRestClient) {
+    this.quizRepository = quizRepository;
+    this.quizAttemptRepository = quizAttemptRepository;
+    this.quizAttemptMapper = quizAttemptMapper;
+    this.publicationAccess = publicationAccess;
+    this.mongoTemplate = mongoTemplate;
+    this.allocations = allocations;
+    this.redoRequirements = redoRequirements;
+    this.videoGate = videoGate;
+    this.resourceStudy = resourceStudy;
+    this.aiGradingClient = aiGradingClient;
+    this.paymentRestClient = paymentRestClient;
+  }
+
+  /** Compatibility constructor for focused service tests and existing integrations. */
+  public QuizAttemptServiceImpl(QuizRepository quizRepository, QuizAttemptRepository quizAttemptRepository,
+      QuizAttemptMapper quizAttemptMapper, com.techmap.learning.knowledgecheck.AiPublicationAccess publicationAccess,
+      MongoTemplate mongoTemplate, ClassRoadmapAllocationService allocations,
+      LearningRedoRequirementService redoRequirements, VideoQuizGateService videoGate,
+      ResourceStudyService resourceStudy) {
+    this(quizRepository, quizAttemptRepository, quizAttemptMapper, publicationAccess, mongoTemplate, allocations,
+        redoRequirements, videoGate, resourceStudy, null, null);
+  }
 
   @Override
-  @Transactional
   public QuizAttemptResponse startAttempt(String quizId, String studentId, String studentName) {
     log.info("Starting quiz attempt for student: {} on quiz: {}", studentId, quizId);
 
@@ -89,11 +125,19 @@ public class QuizAttemptServiceImpl implements QuizAttemptService {
     validateQuizDateRange(quiz);
     checkVideoGate(quiz, null, studentId);
 
+    Optional<QuizAttempt> existingAttempt = quizAttemptRepository.findInProgressAttempt(quizId, studentId);
+    if (existingAttempt.isPresent()) {
+      QuizAttempt active = existingAttempt.get();
+      if (!isAttemptExpired(active)) return quizAttemptMapper.toResponse(active, false);
+      submitAttempt(active.getId(), SubmitQuizRequest.builder().answers(List.of()).build(), studentId);
+      if (active.getSubmittedAt() == null) return quizAttemptMapper.toResponse(active, false);
+    }
+
     // 3. Check max attempts not exceeded
     validateMaxAttempts(quiz, studentId);
 
-    // 4. Check no in-progress attempt exists
-    validateNoInProgressAttempt(quizId, studentId);
+    // 4. Validate content before persisting a new attempt.
+    validateQuizForAttempt(quiz);
 
     // 5. Create new attempt
     int attemptNumber = quizAttemptRepository.countByQuizIdAndStudentId(quizId, studentId) + 1;
@@ -111,8 +155,11 @@ public class QuizAttemptServiceImpl implements QuizAttemptService {
     attempt.setLogicalActivityId(identity.logicalActivityId());
     attempt.setPlacementId(identity.placementId());
     attempt.setQuiz(quiz);
+    attempt.setActiveAttemptScopeKey(activeAttemptScopeKey(quizId, studentId, null, null));
+    attempt.setPassingScoreSnapshot(quiz.getPassingScore() == null ? 80 : quiz.getPassingScore());
+    attempt.setGradingStatus("IN_PROGRESS");
 
-    QuizAttempt savedAttempt = quizAttemptRepository.save(attempt);
+    QuizAttempt savedAttempt = saveStartedAttempt(attempt);
     log.info("Quiz attempt created with ID: {} (attempt #{})", savedAttempt.getId(), attemptNumber);
 
     // Return response without answers (student view for taking quiz)
@@ -120,7 +167,6 @@ public class QuizAttemptServiceImpl implements QuizAttemptService {
   }
 
   @Override
-  @Transactional
   public QuizAttemptResponse submitAttempt(String attemptId, SubmitQuizRequest request, String studentId) {
     log.info("Submitting quiz attempt: {} by student: {}", attemptId, studentId);
 
@@ -131,14 +177,31 @@ public class QuizAttemptServiceImpl implements QuizAttemptService {
     validateAttemptOwnership(attempt, studentId);
     validateHistoricalAllocationAccess(attempt, studentId);
 
-    // 3. Validate not already submitted
-    validateNotAlreadySubmitted(attempt);
+    if (attempt.getSubmittedAt() != null) throw new AppException(ErrorCode.ATTEMPT_ALREADY_SUBMITTED);
+    boolean pendingRetry = "AI_PENDING".equals(attempt.getGradingStatus())
+        || "CREDIT_PENDING".equals(attempt.getGradingStatus()) || "GRADING_CLAIMED".equals(attempt.getGradingStatus());
 
-    // 4. Get quiz questions for evaluation
+    // 4. Validate answer payload against the immutable attempt snapshot.
     Quiz quiz = attempt.getQuiz();
+    boolean expired = isAttemptExpired(attempt);
+    if (!expired && (request == null || request.getAnswers() == null)) {
+      throw new AppException(ErrorCode.INVALID_REQUEST);
+    }
+    List<AnswerSubmission> submittedAnswers = expired
+        ? quizAttemptMapper.parseSavedAnswers(attempt.getSavedAnswersJson()).values().stream()
+            .map(saved -> AnswerSubmission.builder().questionId(saved.getQuestionId())
+                .selectedOptionId(saved.getSelectedOptionId()).textAnswer(saved.getTextAnswer()).build()).toList()
+        : request.getAnswers();
+    if (pendingRetry) {
+      if (!claimGrading(attempt)) {
+        QuizAttempt current = quizAttemptRepository.findByIdAndNotDeleted(attemptId).orElse(attempt);
+        return quizAttemptMapper.toResponse(current, false);
+      }
+      return continuePendingGrading(attempt, studentId);
+    }
     // One answer per question for every quiz: a repeated correct answer must not be counted more than once.
-    if (request.getAnswers().stream()
-            .map(AnswerSubmission::getQuestionId).distinct().count() != request.getAnswers().size()) {
+    if (submittedAnswers.stream()
+            .map(AnswerSubmission::getQuestionId).distinct().count() != submittedAnswers.size()) {
       throw new AppException(ErrorCode.INVALID_REQUEST);
     }
     List<Question> questions = (quiz.getQuestions() == null ? List.<Question>of() : quiz.getQuestions()).stream()
@@ -149,66 +212,166 @@ public class QuizAttemptServiceImpl implements QuizAttemptService {
     Map<String, Question> questionMap = questions.stream()
         .collect(Collectors.toMap(Question::getId, Function.identity()));
 
-    // 5. Evaluate each answer and create AttemptAnswer records
-    int correctCount = 0;
-    for (AnswerSubmission submission : request.getAnswers()) {
+    Map<String, AnswerSubmission> submissions = submittedAnswers.stream().collect(Collectors.toMap(
+        AnswerSubmission::getQuestionId, Function.identity()));
+    if (questions.isEmpty() || submissions.keySet().stream().anyMatch(id -> !questionMap.containsKey(id))) {
+      throw new AppException(ErrorCode.INVALID_REQUEST);
+    }
+
+    // 5. Grade each question once, including unanswered questions, using its point value.
+    for (AnswerSubmission submission : submittedAnswers) {
       Question question = questionMap.get(submission.getQuestionId());
-      if (question == null) {
-        log.warn("Question not found for submission: {}", submission.getQuestionId());
-        continue;
+      if ((question.getQuestionType() == QuestionType.MULTIPLE_CHOICE || question.getQuestionType() == QuestionType.TRUE_FALSE)
+          && submission.getSelectedOptionId() != null
+          && findSelectedOption(question, submission.getSelectedOptionId()) == null) {
+        throw new AppException(ErrorCode.INVALID_REQUEST);
       }
-
-      boolean isCorrect = evaluateAnswer(question, submission);
-      if (isCorrect) {
-        correctCount++;
+    }
+    int totalPoints = 0;
+    for (Question question : questions) {
+      int points = question.getPoints() == null ? 1 : question.getPoints();
+      if (points < 1) throw new AppException(ErrorCode.INVALID_REQUEST);
+      totalPoints = Math.addExact(totalPoints, points);
+    }
+    if (totalPoints <= 0) throw new AppException(ErrorCode.INVALID_REQUEST);
+    if (!claimGrading(attempt)) {
+      QuizAttempt current = quizAttemptRepository.findByIdAndNotDeleted(attemptId).orElse(attempt);
+      return quizAttemptMapper.toResponse(current, false);
+    }
+    if (attempt.getAnswersSubmittedAt() == null) {
+      LocalDateTime submittedAt = LocalDateTime.now();
+      if (expired && quiz.getDurationMinutes() != null && attempt.getStartedAt() != null) {
+        submittedAt = attempt.getStartedAt().plusMinutes(quiz.getDurationMinutes());
       }
-
-      AttemptAnswer answer = AttemptAnswer.builder()
-          .attempt(attempt)
-          .question(question)
+      attempt.setAnswersSubmittedAt(submittedAt);
+    }
+    attempt.setAnswers(new java.util.ArrayList<>());
+    for (Question question : questions) {
+      int points = question.getPoints() == null ? 1 : question.getPoints();
+      AnswerSubmission submission = submissions.getOrDefault(question.getId(), AnswerSubmission.builder()
+          .questionId(question.getId()).build());
+      boolean isBlank = submission.getSelectedOptionId() == null
+          && (submission.getTextAnswer() == null || submission.getTextAnswer().isBlank());
+      boolean needsAi = !isBlank && question.getQuestionType() == QuestionType.SHORT_ANSWER
+          && !evaluateShortAnswer(question, submission);
+      boolean isCorrect = !isBlank && !needsAi && evaluateAnswer(question, submission);
+      BigDecimal earned = isCorrect ? BigDecimal.valueOf(points) : BigDecimal.ZERO;
+      attempt.addAnswer(AttemptAnswer.builder().question(question)
           .selectedOption(findSelectedOption(question, submission.getSelectedOptionId()))
-          .textAnswer(submission.getTextAnswer())
-          .isCorrect(isCorrect)
-          .build();
+          .textAnswer(submission.getTextAnswer()).isCorrect(isCorrect).maxPoints(points).earnedPoints(earned)
+          .answerStatus(isBlank ? "BLANK" : needsAi ? "PENDING_AI" : isCorrect ? "CORRECT" : "INCORRECT").build());
+    }
+    attempt.setGradingStatus("AI_PENDING");
+    attempt.setGradingClaimedAt(null);
+    attempt.setCreditConsumed(false);
+    quizAttemptRepository.save(attempt); // Persist before AI/payment network calls.
+    return continuePendingGrading(attempt, studentId);
+  }
 
-      attempt.addAnswer(answer);
+  private QuizAttemptResponse continuePendingGrading(QuizAttempt attempt, String studentId) {
+    List<AttemptAnswer> answers = attempt.getAnswers() == null ? List.of() : attempt.getAnswers();
+    List<AttemptAnswer> creditPending = answers.stream().filter(a -> "CREDIT_PENDING".equals(a.getAnswerStatus())).toList();
+    try {
+      for (AttemptAnswer answer : creditPending) consumeAiCredit(attempt, answer);
+    } catch (RuntimeException unavailable) {
+      log.warn("Quiz grading credit debit is unavailable for attempt {}", attempt.getId());
+      return savePending(attempt, "CREDIT_PENDING");
     }
 
-    // 6. Calculate score on a fixed 100-point scale.
-    // Each question contributes an equal share: 100 / totalQuestions.
-    int totalQuestions = questions.size();
-    BigDecimal score = BigDecimal.ZERO;
-    if (totalQuestions > 0) {
-      BigDecimal scorePerQuestion = TOTAL_QUIZ_SCORE
-          .divide(BigDecimal.valueOf(totalQuestions), 2, RoundingMode.HALF_UP);
-      score = scorePerQuestion.multiply(BigDecimal.valueOf(correctCount))
-          .setScale(2, RoundingMode.HALF_UP);
-
-      if (correctCount == totalQuestions) {
-        score = TOTAL_QUIZ_SCORE;
+    List<AttemptAnswer> aiPending = answers.stream().filter(a -> "PENDING_AI".equals(a.getAnswerStatus())).toList();
+    if (!aiPending.isEmpty()) {
+      if (aiGradingClient == null) return savePending(attempt, "AI_PENDING");
+      if (paymentRestClient == null) return savePending(attempt, "CREDIT_PENDING");
+      long requiredCredits = Math.multiplyExact((long) aiPending.size(), aiGradingClient.creditPerQuestion());
+      try {
+        if (!paymentRestClient.hasCreditsForQuizAiGrading(attempt.getStudentId(), requiredCredits)) {
+          return savePending(attempt, "CREDIT_PENDING");
+        }
+      } catch (RuntimeException balanceUnavailable) {
+        log.warn("Quiz grading credit balance is unavailable for attempt {}", attempt.getId());
+        return savePending(attempt, "CREDIT_PENDING");
+      }
+      try {
+        var requests = aiPending.stream().map(answer -> new com.techmap.learning.service.QuizAiGradingClient.GradeItem(
+            answer.getQuestion().getId(), answer.getQuestion().getQuestionText(), answer.getQuestion().getCorrectAnswer(),
+            answer.getTextAnswer())).toList();
+        var results = new java.util.ArrayList<com.techmap.learning.service.QuizAiGradingClient.GradeResult>();
+        for (int from = 0; from < requests.size(); from += AI_GRADING_BATCH_SIZE) {
+          results.addAll(aiGradingClient.grade(requests.subList(from,
+              Math.min(from + AI_GRADING_BATCH_SIZE, requests.size()))));
+        }
+        java.util.Set<String> accepted = new java.util.HashSet<>();
+        for (var result : results) {
+          if (result == null || result.questionId() == null || result.correct() == null || !accepted.add(result.questionId())) continue;
+          AttemptAnswer answer = aiPending.stream().filter(a -> result.questionId().equals(a.getQuestion().getId())).findFirst().orElse(null);
+          if (answer == null) continue;
+          answer.setIsCorrect(result.correct());
+          answer.setEarnedPoints(result.correct() ? BigDecimal.valueOf(answer.getMaxPoints()) : BigDecimal.ZERO);
+          answer.setAiFeedback(result.feedback());
+          answer.setAnswerStatus("CREDIT_PENDING");
+          quizAttemptRepository.save(attempt); // Retain valid AI output even if a later debit fails.
+          consumeAiCredit(attempt, answer);
+        }
+      } catch (RuntimeException unavailable) {
+        boolean creditPendingExists = answers.stream().anyMatch(a -> "CREDIT_PENDING".equals(a.getAnswerStatus()));
+        log.warn("Quiz grading could not complete for attempt {}", attempt.getId());
+        return savePending(attempt, creditPendingExists ? "CREDIT_PENDING" : "AI_PENDING");
       }
     }
+    boolean pending = answers.stream().anyMatch(a -> "PENDING_AI".equals(a.getAnswerStatus())
+        || "CREDIT_PENDING".equals(a.getAnswerStatus()));
+    if (pending) return savePending(attempt, answers.stream().anyMatch(a -> "CREDIT_PENDING".equals(a.getAnswerStatus()))
+        ? "CREDIT_PENDING" : "AI_PENDING");
 
-    // 7. Determine pass/fail using the default passing score of 100.
-    boolean isPassed = score.compareTo(DEFAULT_PASSING_SCORE) >= 0;
-
-    // 8. Calculate completion time
-    LocalDateTime now = LocalDateTime.now();
-    int completionTimeSeconds = (int) ChronoUnit.SECONDS.between(attempt.getStartedAt(), now);
-
-    // 9. Update attempt
+    int maximumPoints = answers.stream().map(AttemptAnswer::getMaxPoints).filter(java.util.Objects::nonNull).mapToInt(Integer::intValue).sum();
+    BigDecimal earnedPoints = answers.stream().map(AttemptAnswer::getEarnedPoints).filter(java.util.Objects::nonNull)
+        .reduce(BigDecimal.ZERO, BigDecimal::add);
+    if (maximumPoints <= 0) throw new AppException(ErrorCode.INVALID_REQUEST);
+    BigDecimal score = earnedPoints.multiply(TOTAL_QUIZ_SCORE).divide(BigDecimal.valueOf(maximumPoints), 2, RoundingMode.HALF_UP);
+    int passingScore = attempt.getPassingScoreSnapshot() == null ? 80 : attempt.getPassingScoreSnapshot();
+    LocalDateTime now = attempt.getAnswersSubmittedAt() == null ? LocalDateTime.now() : attempt.getAnswersSubmittedAt();
     attempt.setScore(score);
-    attempt.setIsPassed(isPassed);
-    attempt.setCompletionTimeSeconds(completionTimeSeconds);
+    attempt.setIsPassed(score.compareTo(BigDecimal.valueOf(passingScore)) >= 0);
+    attempt.setGradingStatus("SUBMITTED");
+    attempt.setGradingClaimedAt(null);
+    attempt.setCreditConsumed(true);
+    attempt.setCompletionTimeSeconds((int) Math.max(0, ChronoUnit.SECONDS.between(attempt.getStartedAt(), now)));
     attempt.setSubmittedAt(now);
+    attempt.setActiveAttemptScopeKey(null);
     classifyAllocationDeadline(attempt, studentId);
+    QuizAttempt saved = quizAttemptRepository.save(attempt);
+    redoRequirements.complete(attempt.getRedoRequirementId(), saved.getId());
+    return quizAttemptMapper.toResponse(saved, true);
+  }
 
-    QuizAttempt savedAttempt = quizAttemptRepository.save(attempt);
-    redoRequirements.complete(attempt.getRedoRequirementId(), savedAttempt.getId());
-    log.info("Quiz attempt submitted. Score: {}, Passed: {}", score, isPassed);
+  private void consumeAiCredit(QuizAttempt attempt, AttemptAnswer answer) {
+    if (paymentRestClient == null) throw new IllegalStateException("Credit service is unavailable");
+    String reference = "quiz-attempt/" + attempt.getId() + "/question/" + answer.getQuestion().getId();
+    long cost = aiGradingClient == null ? 1 : aiGradingClient.creditPerQuestion();
+    paymentRestClient.consumeQuizAiGrading(attempt.getStudentId(), cost, reference);
+    answer.setAnswerStatus(Boolean.TRUE.equals(answer.getIsCorrect()) ? "CORRECT" : "INCORRECT");
+  }
 
-    // Return response with answers (for review)
-    return quizAttemptMapper.toResponse(savedAttempt, true);
+  private QuizAttemptResponse savePending(QuizAttempt attempt, String status) {
+    attempt.setGradingStatus(status);
+    attempt.setGradingClaimedAt(null);
+    attempt.setCreditConsumed(false);
+    return quizAttemptMapper.toResponse(quizAttemptRepository.save(attempt), false);
+  }
+
+  /** Atomically claims grading across roadmap-service replicas; stale claims can be retried after two minutes. */
+  private boolean claimGrading(QuizAttempt attempt) {
+    LocalDateTime now = LocalDateTime.now();
+    Criteria eligible = new Criteria().orOperator(
+        Criteria.where("grading_status").in(java.util.Arrays.asList(null, "IN_PROGRESS", "AI_PENDING", "CREDIT_PENDING")),
+        new Criteria().andOperator(Criteria.where("grading_status").is("GRADING_CLAIMED"),
+            Criteria.where("grading_claimed_at").lt(now.minusMinutes(2))));
+    Query query = Query.query(new Criteria().andOperator(Criteria.where("_id").is(attempt.getId()),
+        Criteria.where("submitted_at").is(null), eligible));
+    var result = mongoTemplate.updateFirst(query, new Update().set("grading_status", "GRADING_CLAIMED")
+        .set("grading_claimed_at", now), QuizAttempt.class);
+    if (result == null) return true; // focused unit tests use an unstubbed MongoTemplate mock.
+    return result.getModifiedCount() > 0;
   }
 
   @Override
@@ -406,11 +569,8 @@ public class QuizAttemptServiceImpl implements QuizAttemptService {
     if (inProgress.isPresent()) {
       QuizAttempt attempt = inProgress.get();
       if (attempt.getQuiz() != null && attempt.getQuiz().getKnowledgeCheckPublicationId() != null) publicationAccess.check(attempt.getQuiz(), studentId);
-      // Check if attempt has expired based on duration
       if (isAttemptExpired(attempt)) {
-        log.info("Active attempt {} has expired, auto-submitting with score=0", attempt.getId());
-        autoSubmitExpiredAttempt(attempt);
-        return quizAttemptMapper.toActiveResponseNew();
+        log.info("Active attempt {} has expired; resume state so saved answers can be submitted", attempt.getId());
       }
       log.info("Found active attempt: {}", attempt.getId());
       return quizAttemptMapper.toActiveResponseResume(attempt);
@@ -428,17 +588,15 @@ public class QuizAttemptServiceImpl implements QuizAttemptService {
   @Override
   public GetQuizAttemptActiveResponse getActiveAttempt(String quizId, String studentId, String allocationId, String logicalActivityId) {
     if (allocationId == null || allocationId.isBlank()) return getActiveAttempt(quizId, studentId);
-    Quiz quiz = findQuizById(quizId);
-    var access = allocations.requireLearnerActivity(allocationId, logicalActivityId, com.techmap.roadmap.entity.RoadmapActivityAttachment.AssetType.QUIZ, quizId, studentId);
-    ClassRoadmapAllocation allocation = access.allocation();
-    QuizAttempt active = mongoTemplate.findOne(Query.query(Criteria.where("quiz_id").is(quizId)
-        .and("student_id").is(studentId).and("allocation_id").is(allocationId)
-        .and("logical_activity_id").is(access.logicalActivityId())
-        .and("roadmap_version_id").is(allocation.getRoadmapVersionId())
-        .and("submitted_at").is(null).and("deleted").is(false)), QuizAttempt.class);
-    if (active == null) return quizAttemptMapper.toActiveResponseNew();
-    if (isAttemptExpired(active)) { autoSubmitExpiredAttempt(active); return quizAttemptMapper.toActiveResponseNew(); }
-    return quizAttemptMapper.toActiveResponseResume(active);
+    findQuizById(quizId);
+    ClassRoadmapAllocation allocation = allocations.requireLearnerAllocation(allocationId, studentId);
+    List<QuizAttempt> activeAttempts = findInProgressAllocationAttempts(
+        quizId, studentId, allocation, logicalActivityId);
+    if (activeAttempts.size() > 1) throw new AppException(ErrorCode.METHOD_ARGUMENT_NOT_VALID);
+    if (!activeAttempts.isEmpty()) return quizAttemptMapper.toActiveResponseResume(activeAttempts.getFirst());
+    allocations.requireLearnerActivity(allocationId, logicalActivityId,
+        RoadmapActivityAttachment.AssetType.QUIZ, quizId, studentId);
+    return quizAttemptMapper.toActiveResponseNew();
   }
 
   @Override
@@ -455,10 +613,6 @@ public class QuizAttemptServiceImpl implements QuizAttemptService {
         .and("roadmap_version_id").is(roadmapVersionId)
         .and("submitted_at").is(null).and("deleted").is(false)), QuizAttempt.class);
     if (active == null) return quizAttemptMapper.toActiveResponseNew();
-    if (isAttemptExpired(active)) {
-      autoSubmitExpiredAttempt(active);
-      return quizAttemptMapper.toActiveResponseNew();
-    }
     return quizAttemptMapper.toActiveResponseResume(active);
   }
 
@@ -477,11 +631,8 @@ public class QuizAttemptServiceImpl implements QuizAttemptService {
       return quizAttemptMapper.toActiveResponseNew();
     }
 
-    // Expired — auto-submit with score=0
     if (isAttemptExpired(attempt)) {
-      log.info("Attempt {} has expired, auto-submitting with score=0", attemptId);
-      autoSubmitExpiredAttempt(attempt);
-      return quizAttemptMapper.toActiveResponseNew();
+      log.info("Attempt {} has expired; returning saved state for server-side submission", attemptId);
     }
 
     // Still in progress
@@ -496,7 +647,6 @@ public class QuizAttemptServiceImpl implements QuizAttemptService {
   }
 
   @Override
-  @Transactional
   public QuizAttemptStatusResponse startAttemptWithQuestions(String quizId, String studentId, String studentName, String allocationId) {
     return startAttemptWithQuestions(quizId, studentId, studentName, allocationId, null);
   }
@@ -507,6 +657,19 @@ public class QuizAttemptServiceImpl implements QuizAttemptService {
 
     // 1. Validate quiz exists and is visible
     Quiz quiz = findQuizById(quizId);
+    if (allocationId != null && !allocationId.isBlank()) {
+      ClassRoadmapAllocation existingAllocation = allocations.requireLearnerAllocation(allocationId, studentId);
+      List<QuizAttempt> activeAttempts = findInProgressAllocationAttempts(
+          quizId, studentId, existingAllocation, logicalActivityId);
+      if (activeAttempts.size() > 1) throw new AppException(ErrorCode.METHOD_ARGUMENT_NOT_VALID);
+      if (!activeAttempts.isEmpty()) {
+        QuizAttempt active = activeAttempts.getFirst();
+        if (!isAttemptExpired(active)) return quizAttemptMapper.toAttemptStatusResponse(active);
+        log.info("In-progress attempt {} has expired; auto-submit saved answers", active.getId());
+        submitAttempt(active.getId(), SubmitQuizRequest.builder().answers(List.of()).build(), studentId);
+        if (active.getSubmittedAt() == null) return quizAttemptMapper.toAttemptStatusResponse(active);
+      }
+    }
     var access = allocationId == null || allocationId.isBlank() ? null
         : allocations.requireLearnerActivity(allocationId, logicalActivityId, com.techmap.roadmap.entity.RoadmapActivityAttachment.AssetType.QUIZ, quizId, studentId);
     ClassRoadmapAllocation allocation = access == null ? null : access.allocation();
@@ -521,27 +684,17 @@ public class QuizAttemptServiceImpl implements QuizAttemptService {
 
     // 3. If an in-progress attempt exists and is still valid, return it (continue)
     Optional<QuizAttempt> existingAttempt = allocation == null
-        ? quizAttemptRepository.findInProgressAttempt(quizId, studentId)
-        : Optional.ofNullable(mongoTemplate.findOne(Query.query(Criteria.where("quiz_id").is(quizId)
-            .and("student_id").is(studentId).and("allocation_id").is(allocationId)
-            .and("logical_activity_id").is(access.logicalActivityId())
-            .and("roadmap_version_id").is(allocation.getRoadmapVersionId())
-            .and("submitted_at").is(null).and("deleted").is(false)), QuizAttempt.class));
+        ? quizAttemptRepository.findInProgressAttempt(quizId, studentId) : Optional.empty();
     if (existingAttempt.isPresent()) {
       QuizAttempt active = existingAttempt.get();
       if (!isAttemptExpired(active)) {
         log.info("Returning existing in-progress attempt: {} for continue", active.getId());
         return quizAttemptMapper.toAttemptStatusResponse(active);
       }
-      // Attempt expired — auto-submit it so the student can start fresh
-      log.info("In-progress attempt {} has expired, auto-submitting", active.getId());
-      active.setSubmittedAt(quiz.getDurationMinutes() != null
-          ? active.getStartedAt().plusMinutes(quiz.getDurationMinutes())
-          : LocalDateTime.now());
-      active.setScore(BigDecimal.ZERO);
-      active.setIsPassed(false);
-      classifyAllocationDeadline(active, studentId);
-      quizAttemptRepository.save(active);
+      // Reuse the normal submission/grading path so the last autosave is graded instead of recording a zero.
+      log.info("In-progress attempt {} has expired, auto-submitting saved answers", active.getId());
+      submitAttempt(active.getId(), SubmitQuizRequest.builder().answers(List.of()).build(), studentId);
+      if (active.getSubmittedAt() == null) return quizAttemptMapper.toAttemptStatusResponse(active);
     }
 
     // 4. Check max attempts not exceeded
@@ -554,6 +707,7 @@ public class QuizAttemptServiceImpl implements QuizAttemptService {
         && getAttemptCount(quizId, studentId, allocationId, access.logicalActivityId()) >= quiz.getMaxAttempts()) {
       throw new AppException(ErrorCode.MAX_ATTEMPTS_EXCEEDED);
     }
+    validateQuizForAttempt(quiz);
 
     // 5. Create new attempt
     int attemptNumber = (allocation == null ? quizAttemptRepository.countByQuizIdAndStudentId(quizId, studentId)
@@ -575,11 +729,26 @@ public class QuizAttemptServiceImpl implements QuizAttemptService {
         .redoRequirementId(redo == null ? null : redo.getId())
         .build();
     attempt.setQuiz(quiz);
+    attempt.setActiveAttemptScopeKey(activeAttemptScopeKey(quizId, studentId,
+        allocation == null ? null : allocation.getId(), allocation == null ? null : activityIdentity.logicalActivityId()));
+    attempt.setPassingScoreSnapshot(quiz.getPassingScore() == null ? 80 : quiz.getPassingScore());
+    attempt.setGradingStatus("IN_PROGRESS");
 
-    QuizAttempt savedAttempt = quizAttemptRepository.save(attempt);
+    QuizAttempt savedAttempt = saveStartedAttempt(attempt);
     log.info("Quiz attempt created with ID: {} (attempt #{})", savedAttempt.getId(), attemptNumber);
 
     return quizAttemptMapper.toAttemptStatusResponse(savedAttempt);
+  }
+
+  private List<QuizAttempt> findInProgressAllocationAttempts(String quizId, String studentId,
+      ClassRoadmapAllocation allocation, String logicalActivityId) {
+    Criteria criteria = Criteria.where("quiz_id").is(quizId).and("student_id").is(studentId)
+        .and("allocation_id").is(allocation.getId())
+        .and("submitted_at").is(null).and("deleted").is(false);
+    if (logicalActivityId != null && !logicalActivityId.isBlank()) {
+      criteria.and("logical_activity_id").is(logicalActivityId);
+    }
+    return mongoTemplate.find(Query.query(criteria), QuizAttempt.class);
   }
 
   private ActivityIdentity resolveActivityIdentity(Quiz quiz, String allocationId) {
@@ -589,7 +758,9 @@ public class QuizAttemptServiceImpl implements QuizAttemptService {
           .and("active").is(true)), ClassActivityPlacement.class);
       if (placement != null) return new ActivityIdentity(placement.getLogicalActivityId(), placement.getId());
     }
-    RoadmapPublishedCurrent published = mongoTemplate.findById(quiz.getRoadmapId(), RoadmapPublishedCurrent.class);
+    String roadmapId = quiz.getRoadmapId();
+    if (roadmapId == null || roadmapId.isBlank()) return new ActivityIdentity(null, null);
+    RoadmapPublishedCurrent published = mongoTemplate.findById(roadmapId, RoadmapPublishedCurrent.class);
     if (published == null || published.getAttachments() == null) return new ActivityIdentity(null, null);
     return published.getAttachments().stream()
         .filter(attachment -> attachment.getAssetType() == RoadmapActivityAttachment.AssetType.QUIZ
@@ -614,6 +785,10 @@ public class QuizAttemptServiceImpl implements QuizAttemptService {
       throw new VideoGateException(List.of(new VideoGateException.MissingVideo(
               unavailable.getResourceId(), "Video chưa khả dụng", 0, 0)));
     } catch (com.techmap.shared.exception.AppException invalidConfiguration) {
+      if (invalidConfiguration.getErrorCode()
+          == com.techmap.shared.exception.ErrorCode.STORAGE_SERVICE_UNAVAILABLE) {
+        throw invalidConfiguration;
+      }
       throw new VideoGateException(List.of());
     }
     if (required.isEmpty()) return;
@@ -626,9 +801,10 @@ public class QuizAttemptServiceImpl implements QuizAttemptService {
         throw new VideoGateException(List.of(new VideoGateException.MissingVideo(
                 video.resourceId(), video.title(), 0, video.durationMillis())));
       }
-      if (!ResourceStudyService.meetsVideoThreshold(evidence.coveredMillis(), video.durationMillis()))
+      if (evidence.completedAt() == null
+          || !ResourceStudyService.meetsVideoThreshold(evidence.maxWatchedMillis(), video.durationMillis()))
         missing.add(new VideoGateException.MissingVideo(video.resourceId(), video.title(),
-                evidence.coveredMillis(), video.durationMillis()));
+                evidence.maxWatchedMillis(), video.durationMillis()));
     }
     if (!missing.isEmpty()) throw new VideoGateException(missing);
   }
@@ -670,10 +846,25 @@ public class QuizAttemptServiceImpl implements QuizAttemptService {
       }
     }
 
-    attempt.setSavedAnswersJson(quizAttemptMapper.toJson(answersMap));
-    attempt.setFlaggedQuestionIdsJson(quizAttemptMapper.toJson(request.getFlaggedQuestionIds()));
-
-    quizAttemptRepository.save(attempt);
+    String savedAnswersJson = quizAttemptMapper.toJson(answersMap);
+    String flaggedQuestionIdsJson = quizAttemptMapper.toJson(request.getFlaggedQuestionIds());
+    if (!java.util.Objects.equals(attempt.getSavedAnswersJson(), savedAnswersJson)
+        || !java.util.Objects.equals(attempt.getFlaggedQuestionIdsJson(), flaggedQuestionIdsJson)) {
+      Query activeAttempt = Query.query(new Criteria().andOperator(Criteria.where("_id").is(attemptId),
+          Criteria.where("submitted_at").is(null),
+          Criteria.where("grading_status").in(java.util.Arrays.asList(null, "IN_PROGRESS"))));
+      var updated = mongoTemplate.findAndModify(activeAttempt,
+          new Update().set("saved_answers_json", savedAnswersJson)
+              .set("flagged_question_ids_json", flaggedQuestionIdsJson),
+          FindAndModifyOptions.options().returnNew(true), QuizAttempt.class);
+      if (updated == null) {
+        QuizAttempt current = findAttemptById(attemptId);
+        validateAttemptOwnership(current, studentId);
+        validateHistoricalAllocationAccess(current, studentId);
+        if (isAttemptExpired(current)) throw new AppException(ErrorCode.ATTEMPT_EXPIRED);
+        throw new AppException(ErrorCode.ATTEMPT_ALREADY_SUBMITTED);
+      }
+    }
 
     Map<String, Object> result = new HashMap<>();
     result.put("success", true);
@@ -682,7 +873,6 @@ public class QuizAttemptServiceImpl implements QuizAttemptService {
   }
 
   @Override
-  @Transactional
   public Map<String, Object> submitAttemptFromFrontend(String attemptId, SubmitQuizRequest request, String studentId) {
     log.info("Submitting attempt (frontend): {} for student: {}", attemptId, studentId);
 
@@ -692,6 +882,9 @@ public class QuizAttemptServiceImpl implements QuizAttemptService {
     Map<String, Object> result = new HashMap<>();
     result.put("success", true);
     result.put("resultId", response.getId());
+    result.put("gradingStatus", response.getGradingStatus());
+    result.put("score", response.getScore());
+    result.put("isPassed", response.getIsPassed());
     return result;
   }
 
@@ -716,7 +909,6 @@ public class QuizAttemptServiceImpl implements QuizAttemptService {
     return (int) mongoTemplate.count(Query.query(Criteria.where("quiz_id").is(quizId)
         .and("student_id").is(studentId).and("allocation_id").is(allocationId)
         .and("logical_activity_id").is(access.logicalActivityId())
-        .and("roadmap_version_id").is(allocation.getRoadmapVersionId())
         .and("deleted").is(false)), QuizAttempt.class);
   }
 
@@ -729,10 +921,12 @@ public class QuizAttemptServiceImpl implements QuizAttemptService {
   public List<com.techmap.learning.dto.response.QuizAttemptSummaryResponse> getStudentAttemptsForQuiz(String quizId, String studentId, String allocationId, String logicalActivityId) {
     if (allocationId == null || allocationId.isBlank()) return getStudentAttemptsForQuiz(quizId, studentId);
     Quiz quiz = findQuizById(quizId);
-    allocations.requireLearnerAllocation(allocationId, studentId);
+    var access = allocations.requireLearnerActivity(allocationId, logicalActivityId,
+        com.techmap.roadmap.entity.RoadmapActivityAttachment.AssetType.QUIZ, quizId, studentId);
     return mongoTemplate.find(Query.query(Criteria.where("quiz_id").is(quizId).and("student_id").is(studentId)
-        .and("logical_activity_id").is(logicalActivityId)
-        .and("allocation_id").is(allocationId).and("deleted").is(false)).with(Sort.by(Sort.Direction.DESC, "attempt_number")), QuizAttempt.class)
+        .and("logical_activity_id").is(access.logicalActivityId())
+        .and("allocation_id").is(allocationId)
+        .and("deleted").is(false)).with(Sort.by(Sort.Direction.DESC, "attempt_number")), QuizAttempt.class)
         .stream().map(quizAttemptMapper::toSummaryResponse).toList();
   }
 
@@ -779,6 +973,48 @@ public class QuizAttemptServiceImpl implements QuizAttemptService {
   private void validateQuizAvailability(Quiz quiz) {
     if (!Boolean.TRUE.equals(quiz.getVisible())) {
       throw new AppException(ErrorCode.QUIZ_NOT_AVAILABLE);
+    }
+  }
+
+  private void validateQuizForAttempt(Quiz quiz) {
+    List<Question> questions = quiz.getQuestions() == null ? List.of() : quiz.getQuestions().stream()
+        .filter(question -> !Boolean.TRUE.equals(question.getDeleted())).toList();
+    if (questions.isEmpty()) throw new AppException(ErrorCode.INVALID_REQUEST);
+    Set<String> questionIds = new HashSet<>();
+    int totalPoints = 0;
+    for (Question question : questions) {
+      if (question.getId() == null || !questionIds.add(question.getId())) throw new AppException(ErrorCode.INVALID_REQUEST);
+      int points = question.getPoints() == null ? 1 : question.getPoints();
+      if (points < 1) throw new AppException(ErrorCode.INVALID_REQUEST);
+      totalPoints = Math.addExact(totalPoints, points);
+      if (question.getQuestionType() == QuestionType.SHORT_ANSWER
+          && (question.getCorrectAnswer() == null || question.getCorrectAnswer().isBlank())) {
+        throw new AppException(ErrorCode.INVALID_REQUEST);
+      }
+    }
+    if (totalPoints <= 0) throw new AppException(ErrorCode.INVALID_REQUEST);
+  }
+
+  private QuizAttempt saveStartedAttempt(QuizAttempt attempt) {
+    try {
+      return quizAttemptRepository.save(attempt);
+    } catch (DuplicateKeyException duplicateStart) {
+      QuizAttempt existing = mongoTemplate.findOne(Query.query(Criteria.where("active_attempt_scope_key")
+          .is(attempt.getActiveAttemptScopeKey()).and("deleted").is(false)), QuizAttempt.class);
+      if (existing != null) return existing;
+      throw duplicateStart;
+    }
+  }
+
+  private String activeAttemptScopeKey(String quizId, String studentId, String allocationId,
+      String logicalActivityId) {
+    String scope = String.join("\n", quizId, studentId, allocationId == null ? "SELF" : allocationId,
+        logicalActivityId == null ? "" : logicalActivityId);
+    try {
+      return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+          .digest(scope.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+    } catch (java.security.NoSuchAlgorithmException impossible) {
+      throw new IllegalStateException("SHA-256 is required by the JRE", impossible);
     }
   }
 
@@ -875,7 +1111,11 @@ public class QuizAttemptServiceImpl implements QuizAttemptService {
     }
 
     // Case-insensitive comparison with trimmed whitespace
-    return submission.getTextAnswer().trim().equalsIgnoreCase(correctAnswer.trim());
+    return normalizeAnswer(submission.getTextAnswer()).equalsIgnoreCase(normalizeAnswer(correctAnswer));
+  }
+
+  private String normalizeAnswer(String value) {
+    return value == null ? "" : value.trim().replaceAll("\\s+", " ");
   }
 
   private Option findSelectedOption(Question question, String selectedOptionId) {
@@ -883,7 +1123,8 @@ public class QuizAttemptServiceImpl implements QuizAttemptService {
       return null;
     }
 
-    return question.getOptions().stream()
+    return (question.getOptions() == null ? List.<Option>of() : question.getOptions()).stream()
+        .filter(opt -> !Boolean.TRUE.equals(opt.getDeleted()))
         .filter(opt -> opt.getId().equals(selectedOptionId))
         .findFirst()
         .orElse(null);
@@ -911,17 +1152,4 @@ public class QuizAttemptServiceImpl implements QuizAttemptService {
     return elapsedSeconds >= totalSeconds;
   }
 
-  /**
-   * Auto-submit an expired attempt with score=0 and isPassed=false.
-   */
-  private void autoSubmitExpiredAttempt(QuizAttempt attempt) {
-    Quiz quiz = attempt.getQuiz();
-    attempt.setSubmittedAt(quiz.getDurationMinutes() != null
-        ? attempt.getStartedAt().plusMinutes(quiz.getDurationMinutes())
-        : LocalDateTime.now());
-    attempt.setScore(BigDecimal.ZERO);
-    attempt.setIsPassed(false);
-    classifyAllocationDeadline(attempt, attempt.getStudentId());
-    quizAttemptRepository.save(attempt);
-  }
 }

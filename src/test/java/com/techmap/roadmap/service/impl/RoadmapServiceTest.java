@@ -1,6 +1,8 @@
 package com.techmap.roadmap.service.impl;
 
 import com.techmap.roadmap.dto.request.roadmap.CreateRoadMapRequest;
+import com.techmap.roadmap.dto.request.roadmap.AIGeneratedRoadmapImportRequest;
+import com.techmap.roadmap.dto.request.roadmap.AINodeImportRequest;
 import com.techmap.roadmap.dto.request.roadmap.RoadmapInfoRequest;
 import com.techmap.roadmap.dto.response.payment.PlanLimitsResponse;
 import com.techmap.roadmap.dto.response.roadmap.NodeResponse;
@@ -34,6 +36,7 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.mockito.ArgumentCaptor;
 
@@ -318,6 +321,42 @@ class RoadmapServiceTest {
         assertThat(draft.getValue().getBasePublishEventId()).isEqualTo(published.getValue().getPublishEventId());
         assertThat(draft.getValue().getCategory().getId()).isEqualTo("cat-1");
     }
+
+    @Test
+    void aiImportReleasesReservedQuotaWhenDraftSnapshotInsertFails() {
+        String ownerId = "owner-ai-import";
+        setUpJwtAuthentication(ownerId);
+        String periodId = "period-ai-import";
+        when(paymentRestClient.getPlanLimits()).thenReturn(new PlanLimitsResponse(5, 10, periodId));
+        when(roadMapRepository.countByOwnerIdAndCreationPeriodId(ownerId, periodId)).thenReturn(0L);
+        when(roadMapRepository.save(any())).thenAnswer(invocation -> {
+            RoadMap roadmap = invocation.getArgument(0);
+            roadmap.setId("roadmap-ai-import-failure");
+            return roadmap;
+        });
+        lenient().doThrow(new DuplicateKeyException("simulated Draft insert failure"))
+                .when(mongoTemplate).insert(any(RoadmapDraft.class));
+
+        var request = AIGeneratedRoadmapImportRequest.builder()
+                .name("AI roadmap")
+                .description("Generated roadmap")
+                .nodes(List.of(AINodeImportRequest.builder().nodeId("node-1").label("First node")
+                        .content("Content").style(java.util.Map.of()).build()))
+                .edges(List.of())
+                .build();
+
+        assertThatThrownBy(() -> roadmapService.createFromAiGenerated(request))
+                .isInstanceOf(DuplicateKeyException.class)
+                .hasMessage("simulated Draft insert failure");
+
+        verify(mongoTemplate).insert(any(RoadmapPublishedCurrent.class));
+        verify(mongoTemplate).insert(any(RoadmapDraft.class));
+        var operationId = ArgumentCaptor.forClass(String.class);
+        verify(paymentRestClient).reserveRoadmapCreation(eq(ownerId), eq(periodId), operationId.capture());
+        verify(paymentRestClient).releaseRoadmapCreation(eq(ownerId), eq(periodId), eq(operationId.getValue()));
+        verify(paymentRestClient, never()).commitRoadmapCreation(anyString(), anyString(), anyString());
+    }
+
     @Test
     void paymentUnavailableDoesNotCreateRoadmapOrPublishNotification() {
         setUpJwtAuthentication("user-1");

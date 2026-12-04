@@ -22,6 +22,8 @@ public class NodeProgressTracking extends BaseDocument {
     String userId;
     String allocationId;
     String roadmapVersionId;
+    /** Identifies statuses derived by the server from current learning evidence. */
+    String completionSource;
     @Builder.Default
     ENodeStatus trackingStatus = ENodeStatus.PENDING;
 }

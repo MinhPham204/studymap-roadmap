@@ -60,6 +60,10 @@ public class Quiz extends BaseModel {
     @Field("duration_minutes")
     Integer durationMinutes;
 
+    @Field("passing_score")
+    @Builder.Default
+    Integer passingScore = 80;
+
     @Field("max_attempts")
     Integer maxAttempts;
 

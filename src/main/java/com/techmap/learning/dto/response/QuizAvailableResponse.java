@@ -34,6 +34,7 @@ public class QuizAvailableResponse {
   LocalDateTime endDate;
   Integer questionCount;
   Integer durationMinutes;
+  Integer passingScore;
   Integer maxAttempts;
   LocalDateTime createdAt;
   LocalDateTime updatedAt;

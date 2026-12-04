@@ -13,15 +13,19 @@ public final class ClassDtos {
     public record SaveRequest(
             @NotBlank @Size(max = 200) String name,
             @Size(max = 2000) String description, @Size(max = 100) String academicTerm,
-            String requestId, Long expectedRevision, String bannerId) {
-        public SaveRequest(String name, String description, String academicTerm, String requestId, Long expectedRevision) {
-            this(name, description, academicTerm, requestId, expectedRevision, null);
+            String requestId, Long expectedRevision, String bannerId, String classColor) {
+        public SaveRequest(String name, String description, String academicTerm, String requestId, Long expectedRevision, String bannerId) {
+            this(name, description, academicTerm, requestId, expectedRevision, bannerId, null);
         }
-        public SaveRequest(String name, String description) { this(name, description, null, null, null); }
-        public SaveRequest(String name, String description, String academicTerm) { this(name, description, academicTerm, null, null); }
+        public SaveRequest(String name, String description, String academicTerm, String requestId, Long expectedRevision) {
+            this(name, description, academicTerm, requestId, expectedRevision, null, null);
+        }
+        public SaveRequest(String name, String description) { this(name, description, null, null, null, null, null); }
+        public SaveRequest(String name, String description, String academicTerm) { this(name, description, academicTerm, null, null, null, null); }
     }
     public record RevisionRequest(String requestId, Long expectedRevision) {}
     public record EnrollmentRequest(String requestId, Long expectedRevision, Boolean enrollmentOpen) {}
+    public record StudentLeaderboardRequest(String requestId, Long expectedRevision, Boolean enabled) {}
 
     public record JoinRequest(@NotBlank @Size(max = 100) String code) {}
 
@@ -30,12 +34,27 @@ public final class ClassDtos {
                                 boolean owner, int studentCount, String joinCode,
                                 Instant createdAt, Instant updatedAt, List<Classroom.Student> students, TeacherProfile teacherProfile,
                                 String academicTerm, boolean enrollmentOpen, long settingsRevision, Instant joinedAt, String bannerId,
-                                java.util.Map<String, TeacherProfile> studentProfiles) {
+                                java.util.Map<String, TeacherProfile> studentProfiles, String classColor,
+                                boolean studentLeaderboardEnabled) {
+        public ClassResponse(String classId, String name, String description, String ownerId, boolean owner, int studentCount,
+                String joinCode, Instant createdAt, Instant updatedAt, List<Classroom.Student> students, TeacherProfile teacherProfile,
+                String academicTerm, boolean enrollmentOpen, long settingsRevision, Instant joinedAt, String bannerId,
+                java.util.Map<String, TeacherProfile> studentProfiles) {
+            this(classId, name, description, ownerId, owner, studentCount, joinCode, createdAt, updatedAt,
+                    students, teacherProfile, academicTerm, enrollmentOpen, settingsRevision, joinedAt, bannerId, studentProfiles, null, false);
+        }
+        public ClassResponse(String classId, String name, String description, String ownerId, boolean owner, int studentCount,
+                String joinCode, Instant createdAt, Instant updatedAt, List<Classroom.Student> students, TeacherProfile teacherProfile,
+                String academicTerm, boolean enrollmentOpen, long settingsRevision, Instant joinedAt, String bannerId,
+                java.util.Map<String, TeacherProfile> studentProfiles, String classColor) {
+            this(classId, name, description, ownerId, owner, studentCount, joinCode, createdAt, updatedAt,
+                    students, teacherProfile, academicTerm, enrollmentOpen, settingsRevision, joinedAt, bannerId, studentProfiles, classColor, false);
+        }
         public ClassResponse(String classId, String name, String description, String ownerId, boolean owner, int studentCount,
                 String joinCode, Instant createdAt, Instant updatedAt, List<Classroom.Student> students, TeacherProfile teacherProfile,
                 String academicTerm, boolean enrollmentOpen, long settingsRevision, Instant joinedAt, String bannerId) {
             this(classId, name, description, ownerId, owner, studentCount, joinCode, createdAt, updatedAt,
-                    students, teacherProfile, academicTerm, enrollmentOpen, settingsRevision, joinedAt, bannerId, null);
+                    students, teacherProfile, academicTerm, enrollmentOpen, settingsRevision, joinedAt, bannerId, null, null, false);
         }
         public ClassResponse(String classId, String name, String description, String ownerId, boolean owner, int studentCount,
                 String joinCode, Instant createdAt, Instant updatedAt, List<Classroom.Student> students, TeacherProfile teacherProfile,

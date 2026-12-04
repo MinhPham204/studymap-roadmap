@@ -8,6 +8,7 @@ import com.techmap.roadmap.entity.Node;
 import com.techmap.roadmap.entity.ResourceNode;
 import com.techmap.roadmap.enums.EAccessStatusRoadmap;
 import com.techmap.classes.ClassRoadmapAllocation;
+import com.techmap.classes.ClassActivityPlacement;
 import com.techmap.classes.Classroom;
 import com.techmap.learning.entity.AssignmentSubmission;
 import com.techmap.learning.entity.Quiz;
@@ -251,6 +252,14 @@ public class RoadmapGrpcService extends RoadmapLookupServiceGrpc.RoadmapLookupSe
           && EAccessStatusRoadmap.PUBLIC.equals(roadmap.getScope());
       boolean legacyReference = roadmap != null && roadmap.getResources() != null
           && roadmap.getResources().stream().anyMatch(resource -> fileId.equals(resource.getFileId()));
+      var classResources = mongo.find(Query.query(Criteria.where("roadmapId").is(roadmapId).and("resource.fileId").is(fileId).and("active").is(true)), com.techmap.classes.ClassResourcePlacement.class);
+      boolean classResourceReader = userId != null && !userId.isBlank() && classResources.stream().anyMatch(placement -> {
+        var allocation = mongo.findById(placement.getAllocationId(), ClassRoadmapAllocation.class);
+        var classroom = allocation == null ? null : mongo.findById(allocation.getClassId(), Classroom.class);
+        return classroom != null && (userId.equals(classroom.getOwnerId()) ||
+            com.techmap.classes.ClassAllocationAudience.includes(mongo, allocation, classroom, userId)
+                && (allocation.getStartAt() == null || !java.time.Instant.now().isBefore(allocation.getStartAt())));
+      });
       boolean allocatedLearner = inPublished && userId != null && !userId.isBlank()
           && mongo.find(Query.query(Criteria.where("roadmapId").is(roadmapId)), ClassRoadmapAllocation.class)
               .stream().anyMatch(allocation -> {
@@ -268,10 +277,10 @@ public class RoadmapGrpcService extends RoadmapLookupServiceGrpc.RoadmapLookupSe
                 return classroom != null && userId.equals(classroom.getOwnerId());
               });
       boolean allowed = (inDraft && editor) || (inPublished && (editor || viewer || publicPublished || allocatedLearner))
-          || evidenceReader;
+          || evidenceReader || classResourceReader;
       responseObserver.onNext(CanAccessRoadmapFileResponse.newBuilder().setAllowed(allowed)
           .setScope(evidenceReader ? "EVIDENCE" : inDraft ? "DRAFT" : inPublished ? "PUBLISHED"
-              : legacyReference ? "LEGACY" : "NONE").setVerified(true).build());
+              : !classResources.isEmpty() ? "ALLOCATION" : legacyReference ? "LEGACY" : "NONE").setVerified(true).build());
       responseObserver.onCompleted();
     } catch (Exception exception) {
       log.error("Failed roadmap file permission lookup: {}", exception.getMessage(), exception);
@@ -296,9 +305,16 @@ public class RoadmapGrpcService extends RoadmapLookupServiceGrpc.RoadmapLookupSe
         boolean student = userId.equals(attempt.getStudentId());
         if (student && attempt.getAllocationId() != null && !attempt.getAllocationId().isBlank()) {
           try {
-            if (quiz == null || quiz.getRoadmapId() == null || attempt.getRoadmapVersionId() == null) student = false;
-            else allocations.requireHistoricalLearnerVersion(attempt.getAllocationId(), quiz.getRoadmapId(),
-                attempt.getRoadmapVersionId(), userId);
+            String attemptRoadmapId = attempt.getRoadmapId();
+            String quizId = quiz == null ? attempt.getQuizId() : quiz.getId();
+            boolean attemptMatchesQuiz = matchesQuizAttemptContext(quiz, attempt, quizId, attemptRoadmapId);
+            if (attemptRoadmapId == null || attemptRoadmapId.isBlank() || !attemptMatchesQuiz
+                || attempt.getRoadmapVersionId() == null || attempt.getRoadmapVersionId().isBlank()) {
+              student = false;
+            } else {
+              allocations.requireHistoricalLearnerVersion(attempt.getAllocationId(), attemptRoadmapId,
+                  attempt.getRoadmapVersionId(), userId);
+            }
           } catch (RuntimeException denied) { student = false; }
         }
         boolean teacher = quiz != null && userId.equals(quiz.getTeacherId());
@@ -325,6 +341,26 @@ public class RoadmapGrpcService extends RoadmapLookupServiceGrpc.RoadmapLookupSe
           .setScope("UNKNOWN").setVerified(false).build());
       responseObserver.onCompleted();
     }
+  }
+
+  private boolean matchesQuizAttemptContext(Quiz quiz, QuizAttempt attempt, String quizId, String roadmapId) {
+    if (quizId == null || !quizId.equals(attempt.getAssetId()) || !quizId.equals(attempt.getQuizId())) return false;
+    if (quiz != null && quiz.getRoadmapId() != null && !quiz.getRoadmapId().isBlank()) {
+      return roadmapId.equals(quiz.getRoadmapId());
+    }
+
+    // A class-only Quiz has no roadmapId; its saved placement is the context proof for the attempt.
+    if (attempt.getPlacementId() == null || attempt.getPlacementId().isBlank()) return false;
+    ClassActivityPlacement placement = mongo.findById(attempt.getPlacementId(), ClassActivityPlacement.class);
+    if (placement == null || !attempt.getAllocationId().equals(placement.getAllocationId())
+        || !roadmapId.equals(placement.getRoadmapId())
+        || !java.util.Objects.equals(attempt.getLogicalActivityId(), placement.getLogicalActivityId())
+        || placement.getAssetType() != com.techmap.roadmap.entity.RoadmapActivityAttachment.AssetType.QUIZ) {
+      return false;
+    }
+    if (quizId.equals(placement.getAssetId())) return true;
+    return placement.getEvents() != null && placement.getEvents().stream()
+        .anyMatch(event -> quizId.equals(event.getOldAssetId()));
   }
 
   @Override

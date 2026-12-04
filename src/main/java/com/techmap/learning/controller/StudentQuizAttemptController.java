@@ -42,7 +42,7 @@ import java.util.Map;
 @RequestMapping({"/api/v1", "/learning/api/v1"})
 @RequiredArgsConstructor
 @FieldDefaults(level = AccessLevel.PRIVATE, makeFinal = true)
-@PreAuthorize("hasRole('STUDENT')")
+@PreAuthorize("hasAnyRole('STUDENT', 'TEACHER')")
 public class StudentQuizAttemptController {
 
   QuizAttemptService quizAttemptService;

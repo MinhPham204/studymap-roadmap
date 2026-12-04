@@ -140,6 +140,45 @@ public class RoadmapDraftService {
         return toResponse(draft, roadmap);
     }
 
+    public RoadmapDraftResponse detachNodeQuiz(String roadmapId, String logicalActivityId,
+            com.techmap.roadmap.dto.request.roadmap.DetachDraftQuizRequest request, String actorId) {
+        RoadMap roadmap = RoadmapContext.getRoadmap();
+        if (roadmap == null || !roadmapId.equals(roadmap.getId())) throw new AppException(com.techmap.shared.exception.ErrorCode.ROADMAP_NOT_EXISTED);
+        RoadmapDraft draft = requireDraft(roadmapId);
+        if (!Objects.equals(request.expectedCheckpointId(), draft.getCheckpointId())
+                || request.expectedCheckpointSequence() != draft.getCheckpointSequence()) {
+            throw new AppException(com.techmap.shared.exception.ErrorCode.DRAFT_PUBLISHED_CONFLICT);
+        }
+        RoadmapActivityAttachment current = (draft.getAttachments() == null ? List.<RoadmapActivityAttachment>of() : draft.getAttachments())
+                .stream().filter(item -> Objects.equals(logicalActivityId, item.getLogicalActivityId()))
+                .findFirst().orElseThrow(() -> new AppException(com.techmap.shared.exception.ErrorCode.CANNOT_ACCESS_RESOURCE));
+        if (current.getScope() != RoadmapActivityAttachment.Scope.NODE
+                || current.getAssetType() != RoadmapActivityAttachment.AssetType.QUIZ
+                || !Objects.equals(current.getNodeId(), request.expectedNodeId())
+                || !Objects.equals(current.getAssetId(), request.expectedAssetId())) {
+            throw new AppException(com.techmap.shared.exception.ErrorCode.DRAFT_PUBLISHED_CONFLICT);
+        }
+        assertOwnedAsset(current.getAssetType(), current.getAssetId(), actorId);
+
+        var attachmentMatch = org.springframework.data.mongodb.core.query.Criteria.where("logicalActivityId").is(logicalActivityId)
+                .and("assetId").is(request.expectedAssetId())
+                .and("assetType").is(RoadmapActivityAttachment.AssetType.QUIZ)
+                .and("scope").is(RoadmapActivityAttachment.Scope.NODE)
+                .and("nodeId").is(request.expectedNodeId());
+        Query query = Query.query(org.springframework.data.mongodb.core.query.Criteria.where("_id").is(roadmapId)
+                .and("checkpointId").is(request.expectedCheckpointId())
+                .and("checkpointSequence").is(request.expectedCheckpointSequence())
+                .and("attachments").elemMatch(attachmentMatch));
+        var result = mongoTemplate.updateFirst(query,
+                new Update().pull("attachments", attachmentMatch.getCriteriaObject()).set("updatedAt", Instant.now()),
+                RoadmapDraft.class);
+        if (result.getModifiedCount() == 0) throw new AppException(com.techmap.shared.exception.ErrorCode.DRAFT_PUBLISHED_CONFLICT);
+
+        RoadmapDraft updated = mongoTemplate.findById(roadmapId, RoadmapDraft.class);
+        if (updated == null) throw new AppException(com.techmap.shared.exception.ErrorCode.DRAFT_PUBLISHED_CONFLICT);
+        return toResponse(updated, roadmap);
+    }
+
     private void assertOwnedAsset(RoadmapActivityAttachment.AssetType type, String assetId, String actorId) {
         boolean owned = switch (type) {
             case QUIZ -> { Quiz value = mongoTemplate.findById(assetId, Quiz.class); yield value != null && Objects.equals(actorId, value.getTeacherId()); }

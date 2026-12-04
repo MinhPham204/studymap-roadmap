@@ -22,3 +22,11 @@ The frontend invitation route is `/classes/join?code=<joinCode>`. Opening the li
 Membership writes use single-document conditional MongoDB updates. Repeated/concurrent joins do not duplicate users; editing metadata cannot overwrite the roster. Owner/member authorization does not grant access to the class's future roadmap allocations: C2 will define that contract.
 
 Tests: `mvn -Dtest=ClassControllerTest,ClassServiceIntegrationTest,ClassApiIntegrationTest test`. Set `C1_TEST_MONGO_URI` to an isolated MongoDB test server to enable persistence and API integration tests. Each persistence test uses and drops only its own randomly named `c1_test_*` database. Without the variable those tests are skipped; controller tests still run.
+
+## Soạn và giao assignment
+
+Các API sau dùng tiền tố `/{classId}/allocations/{allocationId}/assignments` và chỉ dành cho giáo viên chủ lớp. `GET /compose` trả `destination: {className, roadmapId, roadmapName, audience}` và `drafts: [{id, revision, content}]`. `content` gồm `title`, `description`, `type` (`TEXT_SUBMISSION` hoặc `FILE_UPLOAD`) và `deadlineAt` (ISO-8601 UTC hoặc null).
+
+`POST /drafts` nhận `{content}` khi lưu lần đầu, hoặc `{draftId, revision, content}` khi sửa. `POST /publish` dùng cùng payload và thêm UUID `requestId`. Bài, placement cấp roadmap, hạn theo vị trí và việc đóng draft được ghi trong một giao dịch. Phản hồi mẫu: `{"code":1000,"result":{"assignmentId":"asset-id","allocationId":"allocation-id","logicalActivityId":"activity-id","effectiveDeadlineAt":"2030-01-01T00:00:00Z"}}`. Gửi lại cùng nội dung với cùng ID trả kết quả cũ. Revision cũ hoặc dùng lại ID với nội dung khác trả 409.
+
+Danh sách assignment giáo viên theo allocation trả `assignmentSource` là `CLASS_PLACEMENT`, `PUBLISHED_ROADMAP` hoặc `LEGACY`. Bản nháp chỉ xuất hiện qua `/compose`, và học sinh tiếp tục truy cập bài đã giao qua allocation và logical activity. Với bài từ thư viện, tiếp tục dùng `POST /{classId}/allocations/{allocationId}/activities` với asset đã Publish.

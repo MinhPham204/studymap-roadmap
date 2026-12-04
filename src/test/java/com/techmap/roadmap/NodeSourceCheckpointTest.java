@@ -13,6 +13,7 @@ import com.techmap.roadmap.entity.RoadmapPublishedVersion;
 import com.techmap.roadmap.service.NodeContentSourceResolver;
 import com.techmap.roadmap.service.impl.RoadmapDraftService;
 import com.techmap.roadmap.service.impl.RoadmapVersionService;
+import com.techmap.learning.mylearning.MyLearningAccess;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import com.techmap.roadmap.event.RoadmapStreamEvent;
 import com.techmap.roadmap.event.RoadmapStreamProcessor;
@@ -82,7 +83,7 @@ class NodeSourceCheckpointTest {
 
         var versions = new RoadmapVersionService(mongo, mock(StringRedisTemplate.class), new ObjectMapper());
         var resolver = new NodeContentSourceResolver(mongo, new RoadmapDraftService(mongo, versions), versions);
-        var chat = new RoadmapNodeChatSourceController(repo, resolver);
+        var chat = new RoadmapNodeChatSourceController(repo, mock(MyLearningAccess.class), resolver);
         when(mongo.findOne(any(Query.class), eq(RoadmapPublishedVersion.class)))
                 .thenReturn(RoadmapPublishedVersion.builder().roadmapId("r").versionNumber(1)
                         .name(root.getName()).nodes(root.getNodes()).edges(root.getEdges()).build());

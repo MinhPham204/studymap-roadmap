@@ -7,6 +7,9 @@ import com.techmap.roadmap.entity.NodeProgressTracking;
 import com.techmap.roadmap.enums.ENodeStatus;
 import com.techmap.roadmap.mapper.RoadmapMapper;
 import com.techmap.roadmap.repository.impl.RoadmapUserNodeStatusRepository;
+import com.techmap.learning.mylearning.MyLearningAccess;
+import com.techmap.roadmap.dto.response.roadmap.RoadmapPublishedResponse;
+import com.techmap.roadmap.entity.Node;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -16,7 +19,8 @@ import static org.mockito.Mockito.*;
 class NodeProgressTrackingAllocationTest {
     private final RoadmapUserNodeStatusRepository repository = mock(RoadmapUserNodeStatusRepository.class);
     private final ClassRoadmapAllocationService allocations = mock(ClassRoadmapAllocationService.class);
-    private final NodeProgressTrackingService service = new NodeProgressTrackingService(repository, mock(RoadmapMapper.class), allocations);
+    private final MyLearningAccess access = mock(MyLearningAccess.class);
+    private final NodeProgressTrackingService service = new NodeProgressTrackingService(repository, mock(RoadmapMapper.class), allocations, access);
 
     @Test
     void classProgressUsesServerResolvedAllocationAndVersion() {
@@ -41,11 +45,25 @@ class NodeProgressTrackingAllocationTest {
 
     @Test
     void legacyProgressQueriesOnlyRowsWithoutAllocation() {
+        when(access.load("student-a", "roadmap-a", null)).thenReturn(new MyLearningAccess.Source(
+                RoadmapPublishedResponse.builder().nodes(java.util.List.of()).build(), null));
         when(repository.findAllByUserIdAndRoadmapIdAndAllocationIdIsNull("student-a", "roadmap-a"))
                 .thenReturn(java.util.List.of());
         service.getTracking("roadmap-a", "student-a");
         verify(repository).findAllByUserIdAndRoadmapIdAndAllocationIdIsNull("student-a", "roadmap-a");
         verify(repository, never()).findAllByUserIdAndRoadmapId("student-a", "roadmap-a");
+    }
+
+    @Test
+    void currentPublishedNodesDefinePersonalProgress() {
+        when(access.load("student-a", "roadmap-a", null)).thenReturn(new MyLearningAccess.Source(
+                RoadmapPublishedResponse.builder().nodes(java.util.List.of(Node.builder().nodeId("new").build())).build(), null));
+        when(repository.findAllByUserIdAndRoadmapIdAndAllocationIdIsNull("student-a", "roadmap-a"))
+                .thenReturn(java.util.List.of(NodeProgressTracking.builder().nodeId("removed").trackingStatus(ENodeStatus.DONE).build()));
+        var result = service.getTracking("roadmap-a", "student-a");
+        assertThat(result.getNodeTrackingStatus()).hasSize(1);
+        assertThat(result.getNodeTrackingStatus().get(0).getNodeId()).isEqualTo("new");
+        assertThat(result.getNodeTrackingStatus().get(0).getTrackingStatus()).isEqualTo(ENodeStatus.PENDING);
     }
 
     @Test

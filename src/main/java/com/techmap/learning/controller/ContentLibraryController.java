@@ -108,7 +108,7 @@ public class ContentLibraryController {
         if (!Objects.equals(source.getTeacherId(), teacherId)) throw new AppException(ErrorCode.CANNOT_ACCESS_RESOURCE);
         Quiz quiz = Quiz.builder().title(request.title().trim()).description(trimToNull(request.description()))
                 .teacherId(teacherId).visible(false).libraryListed(true)
-                .durationMinutes(request.durationMinutes()).maxAttempts(request.maxAttempts()).questions(new java.util.ArrayList<>()).build();
+                .durationMinutes(request.durationMinutes()).maxAttempts(null).questions(new java.util.ArrayList<>()).build();
         Quiz saved = quizRepository.save(quiz);
         var questions = new java.util.ArrayList<Question>();
         for (int index = 0; index < request.questions().size(); index++) {
@@ -271,7 +271,7 @@ public class ContentLibraryController {
             return ApiResponse.<LibraryAsset>builder().result(toAsset(quiz)).build();
         }
         var created = quizzes.createLibraryQuiz(request.title(), request.description(), request.durationMinutes(),
-                request.maxAttempts(), teacherId);
+                request.maxAttempts(), request.passingScore(), teacherId);
         if (request.questions() != null && !request.questions().isEmpty())
             questions.batchCreateQuestions(created.getId(), new BatchCreateQuestionsRequest(request.questions()), teacherId);
         duplicateRequests.complete(reservation, created.getId());
@@ -403,6 +403,7 @@ public class ContentLibraryController {
     public record CreateLibraryQuizWithQuestionsRequest(@NotBlank @Size(max = 100) String requestId,
             @NotBlank @Size(max = 255) String title, @Size(max = 2000) String description,
             @jakarta.validation.constraints.Min(1) Integer durationMinutes,
+            @jakarta.validation.constraints.Min(0) @jakarta.validation.constraints.Max(100) Integer passingScore,
             @jakarta.validation.constraints.Min(1) Integer maxAttempts,
             @Size(max = 50) List<@Valid CreateQuestionRequest> questions) { }
     public record LibraryAsset(String id, String assetType, String title, String description, Boolean listed) { }

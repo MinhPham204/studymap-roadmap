@@ -29,7 +29,7 @@ class ClassActivityPlacementServiceTest {
         when(allocations.requireTeacherAllocation("allocation-1", "teacher-1")).thenReturn(
                 ClassRoadmapAllocation.builder().id("allocation-1").classId("class-1").roadmapId("roadmap-1").build());
         when(versions.getCurrent("roadmap-1")).thenReturn(RoadmapPublishedResponse.builder().roadmapId("roadmap-1").build());
-        when(mongo.findById("draft", Quiz.class)).thenReturn(Quiz.builder().teacherId("teacher-1").visible(false).build());
+        when(mongo.findById("draft", Quiz.class)).thenReturn(Quiz.builder().teacherId("teacher-1").visible(false).libraryListed(false).build());
         assertThatThrownBy(() -> service.place("class-1", "allocation-1", new ClassActivityPlacementRequest("request",
                 RoadmapActivityAttachment.Scope.ROADMAP, null, RoadmapActivityAttachment.AssetType.QUIZ, "draft", 0), "teacher-1"))
                 .isInstanceOf(AppException.class);
@@ -37,14 +37,18 @@ class ClassActivityPlacementServiceTest {
     }
 
     @Test
-    void learnerInventoryDoesNotExposeAnUnpublishedClassDraft() {
+    void learnerCanUsePrivateQuizCopyWhenItIsPlacedInTheirAllocation() {
         when(allocations.requireLearnerAllocation("allocation-1", "student-1")).thenReturn(
                 ClassRoadmapAllocation.builder().id("allocation-1").classId("class-1").roadmapId("roadmap-1").build());
-        when(versions.getCurrent("roadmap-1")).thenReturn(RoadmapPublishedResponse.builder().roadmapId("roadmap-1").build());
         when(mongo.find(any(org.springframework.data.mongodb.core.query.Query.class), eq(ClassActivityPlacement.class)))
-                .thenReturn(List.of(ClassActivityPlacement.builder().assetType(RoadmapActivityAttachment.AssetType.QUIZ).assetId("draft").build()));
-        when(mongo.findById("draft", Quiz.class)).thenReturn(Quiz.builder().visible(false).build());
-        assertThat(service.listForLearner("class-1", "allocation-1", "student-1")).isEmpty();
+                .thenReturn(List.of(ClassActivityPlacement.builder().id("placement-1").allocationId("allocation-1")
+                        .logicalActivityId("logical-1").assetType(RoadmapActivityAttachment.AssetType.QUIZ)
+                        .assetId("private-copy").active(true).build()));
+        when(mongo.findById("private-copy", Quiz.class)).thenReturn(Quiz.builder()
+                .title("New Quiz 2").visible(false).libraryListed(false).build());
+        var placements = service.listForLearner("class-1", "allocation-1", "student-1");
+        assertThat(placements).hasSize(1);
+        assertThat(placements.getFirst().getAssetId()).isEqualTo("private-copy");
     }
 
     @Test
@@ -54,7 +58,7 @@ class ClassActivityPlacementServiceTest {
                         .roadmapId("roadmap-1").build());
         when(versions.getCurrent("roadmap-1")).thenReturn(RoadmapPublishedResponse.builder().roadmapId("roadmap-1")
                 .nodes(List.of(Node.builder().nodeId("published-node").build())).build());
-        when(mongo.findById("quiz-1", Quiz.class)).thenReturn(Quiz.builder().teacherId("teacher-1").build());
+        when(mongo.findById("quiz-1", Quiz.class)).thenReturn(Quiz.builder().teacherId("teacher-1").visible(true).build());
         when(mongo.insert(any(ClassActivityPlacement.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
         var result = service.place("class-1", "allocation-1", new ClassActivityPlacementRequest(
@@ -65,6 +69,43 @@ class ClassActivityPlacementServiceTest {
         assertThat(result.getRoadmapId()).isEqualTo("roadmap-1");
         assertThat(result.getNodeId()).isEqualTo("published-node");
         verify(mongo).insert(any(ClassActivityPlacement.class));
+    }
+
+    @Test
+    void allowsTeacherOwnedLibraryQuizToBeAssignedToPublishedClassNode() {
+        when(allocations.requireTeacherAllocation("allocation-1", "teacher-1"))
+                .thenReturn(ClassRoadmapAllocation.builder().id("allocation-1").classId("class-1")
+                        .roadmapId("roadmap-1").build());
+        when(versions.getCurrent("roadmap-1")).thenReturn(RoadmapPublishedResponse.builder().roadmapId("roadmap-1")
+                .nodes(List.of(Node.builder().nodeId("published-node").build())).build());
+        when(mongo.findById("quiz-library", Quiz.class)).thenReturn(Quiz.builder()
+                .teacherId("teacher-1").visible(false).build());
+        when(mongo.insert(any(ClassActivityPlacement.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        var result = service.place("class-1", "allocation-1", new ClassActivityPlacementRequest(
+                "request-library-quiz", RoadmapActivityAttachment.Scope.NODE, "published-node",
+                RoadmapActivityAttachment.AssetType.QUIZ, "quiz-library", 0), "teacher-1");
+
+        assertThat(result.getAssetId()).isEqualTo("quiz-library");
+        assertThat(result.getNodeId()).isEqualTo("published-node");
+        verify(mongo).insert(any(ClassActivityPlacement.class));
+    }
+
+    @Test
+    void libraryListingDoesNotLetAnotherTeacherAssignTheQuiz() {
+        when(allocations.requireTeacherAllocation("allocation-1", "teacher-1"))
+                .thenReturn(ClassRoadmapAllocation.builder().id("allocation-1").classId("class-1")
+                        .roadmapId("roadmap-1").build());
+        when(versions.getCurrent("roadmap-1")).thenReturn(RoadmapPublishedResponse.builder().roadmapId("roadmap-1")
+                .nodes(List.of(Node.builder().nodeId("published-node").build())).build());
+        when(mongo.findById("quiz-library", Quiz.class)).thenReturn(Quiz.builder()
+                .teacherId("another-teacher").visible(false).libraryListed(true).build());
+
+        assertThatThrownBy(() -> service.place("class-1", "allocation-1", new ClassActivityPlacementRequest(
+                "request-other-quiz", RoadmapActivityAttachment.Scope.NODE, "published-node",
+                RoadmapActivityAttachment.AssetType.QUIZ, "quiz-library", 0), "teacher-1"))
+                .isInstanceOf(AppException.class);
+        verify(mongo, never()).insert(any(ClassActivityPlacement.class));
     }
 
     @Test
@@ -129,8 +170,10 @@ class ClassActivityPlacementServiceTest {
 
         var request = new ClassActivityPlacementRequest("request-replay", RoadmapActivityAttachment.Scope.NODE,
                 "node-1", RoadmapActivityAttachment.AssetType.QUIZ, "quiz-1", 0);
+        when(mongo.findOne(any(org.springframework.data.mongodb.core.query.Query.class), eq(ClassActivityPlacement.class)))
+                .thenReturn(null, null, null);
         var first = service.place("class-1", "allocation-1", request, "teacher-1");
-        when(mongo.findById(first.getId(), ClassActivityPlacement.class)).thenReturn(first);
+        doReturn(first).when(mongo).findOne(any(org.springframework.data.mongodb.core.query.Query.class), eq(ClassActivityPlacement.class));
         var replay = service.place("class-1", "allocation-1", request, "teacher-1");
 
         assertThat(replay.getId()).isEqualTo(first.getId());
@@ -327,5 +370,147 @@ class ClassActivityPlacementServiceTest {
                 .isInstanceOf(AppException.class);
 
         verify(mongo, never()).insert(any(ClassActivityPlacement.class));
+    }
+
+    @Test
+    void removesOnlyTheRequestedNodeQuizPlacementAndWritesOnePendingEvent() {
+        var allocation = ClassRoadmapAllocation.builder().id("allocation-1").classId("class-1").roadmapId("roadmap-1").build();
+        var active = ClassActivityPlacement.builder().id("placement-1").allocationId("allocation-1").roadmapId("roadmap-1")
+                .scope(RoadmapActivityAttachment.Scope.NODE).nodeId("node-1")
+                .assetType(RoadmapActivityAttachment.AssetType.QUIZ).assetId("quiz-1").active(true).events(List.of()).build();
+        var removed = ClassActivityPlacement.builder().id("placement-1").allocationId("allocation-1").roadmapId("roadmap-1")
+                .scope(RoadmapActivityAttachment.Scope.NODE).nodeId("node-1")
+                .assetType(RoadmapActivityAttachment.AssetType.QUIZ).assetId("quiz-1").active(false)
+                .events(List.of(ClassActivityPlacement.ChangeEvent.builder().requestId("remove-event")
+                        .eventType("PLACEMENT_REMOVED").deliveryStatus("PENDING").build())).build();
+        when(allocations.requireTeacherAllocation("allocation-1", "teacher-1")).thenReturn(allocation);
+        when(mongo.findOne(any(org.springframework.data.mongodb.core.query.Query.class), eq(ClassActivityPlacement.class)))
+                .thenReturn(active);
+        when(mongo.findAndModify(any(org.springframework.data.mongodb.core.query.Query.class), any(), any(),
+                eq(ClassActivityPlacement.class))).thenReturn(removed);
+
+        var result = service.removeNodeQuiz("class-1", "allocation-1", "placement-1", "teacher-1");
+
+        assertThat(result.isActive()).isFalse();
+        assertThat(result.getEvents()).singleElement().satisfies(event -> {
+            assertThat(event.getEventType()).isEqualTo("PLACEMENT_REMOVED");
+            assertThat(event.getDeliveryStatus()).isEqualTo("PENDING");
+        });
+        verify(mongo).findAndModify(any(org.springframework.data.mongodb.core.query.Query.class), any(), any(),
+                eq(ClassActivityPlacement.class));
+    }
+
+    @Test
+    void repeatingRemoveForAnInactivePlacementIsIdempotent() {
+        var inactive = ClassActivityPlacement.builder().id("placement-1").allocationId("allocation-1")
+                .scope(RoadmapActivityAttachment.Scope.NODE).assetType(RoadmapActivityAttachment.AssetType.QUIZ)
+                .assetId("quiz-1").active(false).build();
+        when(allocations.requireTeacherAllocation("allocation-1", "teacher-1")).thenReturn(
+                ClassRoadmapAllocation.builder().id("allocation-1").classId("class-1").roadmapId("roadmap-1").build());
+        when(mongo.findOne(any(org.springframework.data.mongodb.core.query.Query.class), eq(ClassActivityPlacement.class)))
+                .thenReturn(inactive);
+
+        var result = service.removeNodeQuiz("class-1", "allocation-1", "placement-1", "teacher-1");
+
+        assertThat(result).isSameAs(inactive);
+        verify(mongo, never()).findAndModify(any(org.springframework.data.mongodb.core.query.Query.class), any(), any(),
+                eq(ClassActivityPlacement.class));
+    }
+
+    @Test
+    void removeSupportsRoadmapActivitiesButNotSharedOverrides() {
+        when(allocations.requireTeacherAllocation("allocation-1", "teacher-1")).thenReturn(
+                ClassRoadmapAllocation.builder().id("allocation-1").classId("class-1").roadmapId("roadmap-1").build());
+        var placement = ClassActivityPlacement.builder().id("placement-1").allocationId("allocation-1")
+                .scope(RoadmapActivityAttachment.Scope.ROADMAP).assetType(RoadmapActivityAttachment.AssetType.FLASHCARD)
+                .assetId("set-1").active(true).build();
+        when(mongo.findOne(any(org.springframework.data.mongodb.core.query.Query.class), eq(ClassActivityPlacement.class))).thenReturn(placement);
+        when(mongo.findAndModify(any(org.springframework.data.mongodb.core.query.Query.class), any(), any(), eq(ClassActivityPlacement.class)))
+                .thenReturn(ClassActivityPlacement.builder().id("placement-1").active(false).build());
+        service.removeNodeQuiz("class-1", "allocation-1", "placement-1", "teacher-1");
+        var query = org.mockito.ArgumentCaptor.forClass(org.springframework.data.mongodb.core.query.Query.class);
+        verify(mongo).findAndModify(query.capture(), any(), any(), eq(ClassActivityPlacement.class));
+        var predicate = query.getValue().getQueryObject();
+        assertThat(predicate.getString("allocationId")).isEqualTo("allocation-1");
+        assertThat(predicate.get("overridesSharedActivity", org.bson.Document.class).getBoolean("$ne")).isTrue();
+        var alternatives = ((List<?>) predicate.get("$or")).stream()
+                .map(value -> (org.bson.Document) value).toList();
+        assertThat(alternatives).anySatisfy(scope -> {
+            assertThat(scope.get("scope")).isEqualTo(RoadmapActivityAttachment.Scope.NODE);
+            assertThat(scope.get("assetType")).isEqualTo(RoadmapActivityAttachment.AssetType.QUIZ);
+        });
+        assertThat(alternatives).anySatisfy(scope -> {
+            assertThat(scope.get("scope")).isEqualTo(RoadmapActivityAttachment.Scope.ROADMAP);
+            assertThat(scope.get("assetType", org.bson.Document.class).getList("$in", Object.class))
+                    .contains(RoadmapActivityAttachment.AssetType.QUIZ,
+                            RoadmapActivityAttachment.AssetType.FLASHCARD,
+                            RoadmapActivityAttachment.AssetType.ASSIGNMENT);
+        });
+    }
+
+    @Test
+    void reassigningAnInactiveNodeQuizRestoresItsPlacementIdentity() {
+        var inactive = ClassActivityPlacement.builder().id("placement-original").logicalActivityId("activity-original")
+                .allocationId("allocation-1").roadmapId("roadmap-1").scope(RoadmapActivityAttachment.Scope.NODE)
+                .nodeId("node-1").assetType(RoadmapActivityAttachment.AssetType.QUIZ).assetId("quiz-1")
+                .createdBy("teacher-1").active(false).events(List.of()).build();
+        var restored = ClassActivityPlacement.builder().id("placement-original").logicalActivityId("activity-original")
+                .allocationId("allocation-1").roadmapId("roadmap-1").scope(RoadmapActivityAttachment.Scope.NODE)
+                .nodeId("node-1").assetType(RoadmapActivityAttachment.AssetType.QUIZ).assetId("quiz-1")
+                .createdBy("teacher-1").active(true).events(List.of(ClassActivityPlacement.ChangeEvent.builder()
+                        .requestId("reassign-request").eventType("PLACEMENT_RESTORED").deliveryStatus("PENDING").build())).build();
+        when(allocations.requireTeacherAllocation("allocation-1", "teacher-1")).thenReturn(
+                ClassRoadmapAllocation.builder().id("allocation-1").classId("class-1").roadmapId("roadmap-1").build());
+        when(mongo.findOne(any(org.springframework.data.mongodb.core.query.Query.class), eq(ClassActivityPlacement.class)))
+                .thenReturn(null, null, inactive);
+        when(versions.getCurrent("roadmap-1")).thenReturn(RoadmapPublishedResponse.builder().roadmapId("roadmap-1")
+                .nodes(List.of(Node.builder().nodeId("node-1").build())).build());
+        when(mongo.findById("quiz-1", Quiz.class)).thenReturn(
+                Quiz.builder().teacherId("teacher-1").visible(true).build());
+        when(mongo.findAndModify(any(org.springframework.data.mongodb.core.query.Query.class), any(), any(),
+                eq(ClassActivityPlacement.class))).thenReturn(restored);
+
+        var result = service.place("class-1", "allocation-1", new ClassActivityPlacementRequest("reassign-request",
+                RoadmapActivityAttachment.Scope.NODE, "node-1", RoadmapActivityAttachment.AssetType.QUIZ, "quiz-1", 4), "teacher-1");
+
+        assertThat(result.getId()).isEqualTo("placement-original");
+        assertThat(result.getLogicalActivityId()).isEqualTo("activity-original");
+        assertThat(result.isActive()).isTrue();
+        verify(mongo, never()).insert(any(ClassActivityPlacement.class));
+    }
+
+    @Test
+    void activeNodeQuizDoesNotCreateAnotherPlacement() {
+        var active = ClassActivityPlacement.builder().id("placement-original").logicalActivityId("activity-original")
+                .allocationId("allocation-1").roadmapId("roadmap-1").scope(RoadmapActivityAttachment.Scope.NODE)
+                .nodeId("node-1").assetType(RoadmapActivityAttachment.AssetType.QUIZ).assetId("quiz-1")
+                .createdBy("teacher-1").active(true).events(List.of()).build();
+        when(allocations.requireTeacherAllocation("allocation-1", "teacher-1")).thenReturn(
+                ClassRoadmapAllocation.builder().id("allocation-1").classId("class-1").roadmapId("roadmap-1").build());
+        when(mongo.findOne(any(org.springframework.data.mongodb.core.query.Query.class), eq(ClassActivityPlacement.class)))
+                .thenReturn(null, null, active);
+        when(versions.getCurrent("roadmap-1")).thenReturn(RoadmapPublishedResponse.builder().roadmapId("roadmap-1")
+                .nodes(List.of(Node.builder().nodeId("node-1").build())).build());
+        when(mongo.findById("quiz-1", Quiz.class)).thenReturn(
+                Quiz.builder().teacherId("teacher-1").visible(true).build());
+        when(mongo.findAndModify(any(org.springframework.data.mongodb.core.query.Query.class), any(), any(),
+                eq(ClassActivityPlacement.class))).thenReturn(active);
+
+        var result = service.place("class-1", "allocation-1", new ClassActivityPlacementRequest("duplicate-request",
+                RoadmapActivityAttachment.Scope.NODE, "node-1", RoadmapActivityAttachment.AssetType.QUIZ, "quiz-1", 2), "teacher-1");
+
+        assertThat(result.getId()).isEqualTo("placement-original");
+        verify(mongo, never()).insert(any(ClassActivityPlacement.class));
+    }
+
+    @Test
+    void cannotRemoveAPlacementFromAnotherClass() {
+        when(allocations.requireTeacherAllocation("allocation-1", "teacher-1")).thenReturn(
+                ClassRoadmapAllocation.builder().id("allocation-1").classId("other-class").roadmapId("roadmap-1").build());
+
+        assertThatThrownBy(() -> service.removeNodeQuiz("class-1", "allocation-1", "placement-1", "teacher-1"))
+                .isInstanceOf(AppException.class);
+        verify(mongo, never()).findOne(any(org.springframework.data.mongodb.core.query.Query.class),
+                eq(ClassActivityPlacement.class));
     }
 }

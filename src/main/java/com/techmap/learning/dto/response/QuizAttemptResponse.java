@@ -39,6 +39,9 @@ public class QuizAttemptResponse {
   Integer completionTimeSeconds;
   Integer attemptNumber;
   Boolean isPassed;
+  String gradingStatus;
+  Integer passingScore;
+  Boolean creditConsumed;
   LocalDateTime startedAt;
   LocalDateTime submittedAt;
   LocalDateTime createdAt;

@@ -73,6 +73,14 @@ public class GlobalExceptionHandler {
         return ResponseEntity.status(errorCode.getStatusCode()).body(apiResponse);
     }
 
+    @ExceptionHandler(com.techmap.shared.exception.AppException.class)
+    ResponseEntity<ApiResponse<Void>> handlingSharedAppException(com.techmap.shared.exception.AppException exception) {
+        var errorCode = exception.getErrorCode();
+        ApiResponse<Void> apiResponse = ApiResponse.<Void>builder()
+                .code(errorCode.getCode()).message(errorCode.getMessage()).build();
+        return ResponseEntity.status(errorCode.getStatusCode()).body(apiResponse);
+    }
+
     @ExceptionHandler(VideoGateException.class)
     ResponseEntity<ApiResponse<java.util.List<VideoGateException.MissingVideo>>> handlingVideoGate(VideoGateException exception) {
         var code = ErrorCode.VIDEO_GATE_NOT_MET;

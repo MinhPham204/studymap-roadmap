@@ -2,6 +2,7 @@ package com.techmap.learning.dto.request;
 
 import com.techmap.learning.dto.validation.ValidSchedule;
 import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Size;
 import lombok.AccessLevel;
 import lombok.AllArgsConstructor;
@@ -41,6 +42,10 @@ public class UpdateQuizRequest {
 
   @Min(value = 1, message = "Duration must be at least 1 minute")
   Integer durationMinutes;
+
+  @Min(value = 0, message = "Passing score must be between 0 and 100")
+  @Max(value = 100, message = "Passing score must be between 0 and 100")
+  Integer passingScore;
 
   @Min(value = 1, message = "Max attempts must be at least 1")
   Integer maxAttempts;

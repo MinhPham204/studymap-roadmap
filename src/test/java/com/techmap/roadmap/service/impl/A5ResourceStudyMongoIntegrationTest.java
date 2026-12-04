@@ -14,6 +14,7 @@ import com.techmap.roadmap.entity.ResourceNode;
 import com.techmap.roadmap.entity.RoadMap;
 import com.techmap.roadmap.entity.ResourceStudyState;
 import com.techmap.roadmap.entity.ResourceStudyEvent;
+import com.techmap.roadmap.entity.ResourceStudySession;
 import com.techmap.roadmap.entity.RoadmapActivityAttachment;
 import com.techmap.roadmap.entity.RoadmapPublishedCurrent;
 import com.techmap.roadmap.enums.EAccessStatusRoadmap;
@@ -52,33 +53,31 @@ class A5ResourceStudyMongoIntegrationTest {
                 String first = service.open("roadmap", "node", "pdf", "class-a", openEvent, "student").sessionId();
                 assertThat(service.open("roadmap", "node", "pdf", "class-a", openEvent, "student").sessionId())
                         .isEqualTo(first);
-                var opened = service.get("roadmap", "node", "pdf", "class-a", "student");
-                fixture.clock().advance(5);
-                service.position("roadmap", "node", "pdf", "class-a", first,
-                        new ResourceStudyService.Position(id(), 1, 2, .5, true, true, true), "student");
-                fixture.clock().advance(5);
-                service.position("roadmap", "node", "pdf", "class-a", first,
-                        new ResourceStudyService.Position(id(), 1, 2, .8, true, true, true), "student");
+                for (int page = 1; page <= 4; page++) service.position("roadmap", "node", "pdf", "class-a", first,
+                        pdfSnapshot(page, 31, 2500), "student");
+                assertThat(service.get("roadmap", "node", "pdf", "class-a", "student").validPdfPages()).isZero();
                 service.close("roadmap", "node", "pdf", "class-a", first, "student");
                 String second = service.open("roadmap", "node", "pdf", "class-a", id(), "student").sessionId();
                 assertThat(second).isNotEqualTo(first);
-                fixture.clock().advance(5);
-                service.position("roadmap", "node", "pdf", "class-a", second,
-                        new ResourceStudyService.Position(id(), 2, 2, 1, true, true, true), "student");
-                fixture.clock().advance(5);
-                service.position("roadmap", "node", "pdf", "class-a", second,
-                        new ResourceStudyService.Position(id(), 2, 2, 1, true, true, true), "student");
-                service.reachedEnd("roadmap", "node", "pdf", "class-a", second, id(), "student");
-                String completeEvent = id();
-                var done = service.complete("roadmap", "node", "pdf", "class-a", second, completeEvent, "student");
-                var retry = service.complete("roadmap", "node", "pdf", "class-a", second, completeEvent, "student");
-                assertThat(done.completedAt()).isEqualTo(retry.completedAt());
-                assertThat(done.openedAt()).isEqualTo(opened.openedAt());
-                assertThat(done.reachedEndAt()).isNotNull();
-                assertThat(done.lastReadPosition()).startsWith("2:2:");
-                assertThat(done.completionEvidenceType()).isEqualTo("READER_VERIFIED");
-                assertThat(done.activeStudyMillis()).isEqualTo(10000);
-                assertThatThrownBy(() -> service.complete("roadmap", "node", "pdf", "class-a", "wrong-session", id(), "student"))
+                service.position("roadmap", "node", "pdf", "class-a", second, pdfSnapshot(1, 992, 5000), "student");
+                service.position("roadmap", "node", "pdf", "class-a", second, pdfSnapshot(1, 992, 5000), "student");
+                for (int page = 2; page <= 9; page++) service.position("roadmap", "node", "pdf", "class-a", second,
+                        pdfSnapshot(page, 1023, 5000), "student");
+                var done = service.get("roadmap", "node", "pdf", "class-a", "student");
+                assertThat(done.completedAt()).isNotNull();
+                assertThat(done.reachedEndAt()).isNull();
+                assertThat(done.lastReadPosition()).isNull();
+                assertThat(done.completionEvidenceType()).isEqualTo("PDF_PAGE_COVERAGE");
+                assertThat(done.validPdfPages()).isEqualTo(9);
+                assertThat(done.pdfPageCount()).isEqualTo(10);
+                assertThat(done.pdfPages().get("1").viewedZones()).isEqualTo(1023);
+                assertThat(done.pdfPages().get("1").qualifiedMillis()).isEqualTo(5000);
+                String stateId = mongo.findById(second, ResourceStudySession.class).getStateId();
+                assertThat(mongo.count(org.springframework.data.mongodb.core.query.Query.query(
+                        org.springframework.data.mongodb.core.query.Criteria.where("stateId").is(stateId)
+                                .and("kind").is("POSITION")), ResourceStudyEvent.class)).isZero();
+                assertThatThrownBy(() -> service.position("roadmap", "node", "pdf", "class-a", "wrong-session",
+                        pdfSnapshot(10, 1023, 5000), "student"))
                         .isInstanceOf(com.techmap.shared.exception.AppException.class);
                 String docxSession = service.open("roadmap", "node", "docx", "class-a", id(), "student").sessionId();
                 var selfConfirmed = service.complete("roadmap", "node", "docx", "class-a", docxSession, id(), "student");
@@ -97,8 +96,13 @@ class A5ResourceStudyMongoIntegrationTest {
         }
     }
 
+    private ResourceStudyService.Position pdfSnapshot(int page, int mask, int millis) {
+        return new ResourceStudyService.Position(null, 0, 0, 0, true, true, false, 10,
+                List.of(new ResourceStudyService.PdfPageSnapshot(page, mask, millis)));
+    }
+
     @Test
-    void videoIntervalsMeetExactBoundaryWithoutCountingSeekOrReplay() {
+    void videoFrontierAdvancesSequentiallyAndCompletesAtEightyPercent() {
         try (MongoClient client = MongoClients.create(System.getenv("A5_TEST_MONGO_URI"))) {
             MongoTemplate mongo = new MongoTemplate(client, "a5_video_" + UUID.randomUUID().toString().replace("-", ""));
             try {
@@ -109,35 +113,57 @@ class A5ResourceStudyMongoIntegrationTest {
                 var below = service.videoPulse("roadmap", "node", "video", "class-a", session,
                         new ResourceStudyService.VideoPulse(id(), 1, 0, 3000, true, true, true, false), "student");
                 assertThat(below.coveredMillis()).isEqualTo(3000);
+                assertThat(below.maxWatchedMillis()).isEqualTo(3000);
                 assertThat(below.completedAt()).isNull();
                 fixture.clock().advance(3);
                 String secondEvent = id();
                 var exact = service.videoPulse("roadmap", "node", "video", "class-a", session,
                         new ResourceStudyService.VideoPulse(secondEvent, 2, 3000, 6000, true, true, true, false), "student");
                 assertThat(exact.coveredMillis()).isEqualTo(6000);
-                assertThat(exact.completedAt()).isNotNull();
+                assertThat(exact.completedAt()).isNull();
                 var duplicate = service.videoPulse("roadmap", "node", "video", "class-a", session,
                         new ResourceStudyService.VideoPulse(secondEvent, 2, 3000, 6000, true, true, true, false), "student");
                 assertThat(duplicate.coveredMillis()).isEqualTo(6000);
                 fixture.clock().advance(3);
-                service.videoPulse("roadmap", "node", "video", "class-a", session,
-                        new ResourceStudyService.VideoPulse(id(), 3, 0, 3000, true, true, true, false), "student");
+                var completed = service.videoPulse("roadmap", "node", "video", "class-a", session,
+                        new ResourceStudyService.VideoPulse(id(), 3, 6000, 7200, true, true, true, false), "student");
+                assertThat(completed.maxWatchedMillis()).isEqualTo(7200);
+                assertThat(completed.completedAt()).isNotNull();
                 fixture.clock().advance(3);
+                service.videoPulse("roadmap", "node", "video", "class-a", session,
+                        new ResourceStudyService.VideoPulse(id(), 4, 0, 3000, true, true, true, false), "student");
                 var replay = service.videoPulse("roadmap", "node", "video", "class-a", session,
-                        new ResourceStudyService.VideoPulse(id(), 4, 3000, 6000, true, true, true, false), "student");
-                assertThat(replay.coveredMillis()).isEqualTo(6000);
+                        new ResourceStudyService.VideoPulse(id(), 5, 6000, 7200, true, true, true, false), "student");
+                assertThat(replay.coveredMillis()).isEqualTo(7200);
                 fixture.clock().advance(1);
                 var hidden = service.videoPulse("roadmap", "node", "video", "class-a", session,
-                        new ResourceStudyService.VideoPulse(id(), 5, 6000, 7000, true, false, false, false), "student");
-                assertThat(hidden.coveredMillis()).isEqualTo(6000);
+                        new ResourceStudyService.VideoPulse(id(), 6, 7200, 8000, true, false, false, false), "student");
+                assertThat(hidden.coveredMillis()).isEqualTo(7200);
                 var outOfOrder = service.videoPulse("roadmap", "node", "video", "class-a", session,
-                        new ResourceStudyService.VideoPulse(id(), 2, 7000, 8000, true, true, true, false), "student");
-                assertThat(outOfOrder.coveredMillis()).isEqualTo(6000);
+                        new ResourceStudyService.VideoPulse(id(), 2, 7200, 8000, true, true, true, false), "student");
+                assertThat(outOfOrder.coveredMillis()).isEqualTo(7200);
                 fixture.clock().advance(1);
                 var tooFast = service.videoPulse("roadmap", "node", "video", "class-a", session,
-                        new ResourceStudyService.VideoPulse(id(), 6, 7000, 9000, true, true, true, false), "student");
-                assertThat(tooFast.coveredMillis()).isEqualTo(6000);
+                        new ResourceStudyService.VideoPulse(id(), 7, 7200, 9000, true, true, true, false), "student");
+                assertThat(tooFast.coveredMillis()).isEqualTo(7200);
                 assertThat(service.get("roadmap", "node", "video", "class-b", "student").coveredMillis()).isZero();
+            } finally { mongo.getDb().drop(); }
+        }
+    }
+
+    @Test
+    void waitingBeforeFirstPlayDoesNotInvalidateOrInflateVideoActivity() {
+        try (MongoClient client = MongoClients.create(System.getenv("A5_TEST_MONGO_URI"))) {
+            MongoTemplate mongo = new MongoTemplate(client, "a5_video_idle_" + UUID.randomUUID().toString().replace("-", ""));
+            try {
+                var fixture = fixture(mongo);
+                var service = fixture.service();
+                String session = service.open("roadmap", "node", "video", "class-a", id(), "student").sessionId();
+                fixture.clock().advance(60);
+                var first = service.videoPulse("roadmap", "node", "video", "class-a", session,
+                        new ResourceStudyService.VideoPulse(id(), 1, 0, 3000, true, true, true, false), "student");
+                assertThat(first.maxWatchedMillis()).isEqualTo(3000);
+                assertThat(first.activeStudyMillis()).isEqualTo(3000);
             } finally { mongo.getDb().drop(); }
         }
     }

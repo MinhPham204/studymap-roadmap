@@ -88,6 +88,16 @@ class ClassAllocationScheduleTest {
         assertThat(service.effectiveSchedule(allocation, "node", "position-one").deadlineAt()).isEqualTo(deadline.plusSeconds(60));
     }
 
+    @Test void genericItemDeadlineUsesExplicitThenNodeThenAllocation() {
+        allocation.setDeadlineAt(deadline);
+        allocation.setNodeDeadlines(Map.of("node", deadline.plusSeconds(60)));
+        assertThat(service.effectiveItemSchedule(allocation, "node", deadline.plusSeconds(120)).deadlineAt()).isEqualTo(deadline.plusSeconds(120));
+        assertThat(service.effectiveItemSchedule(allocation, "node", null).deadlineAt()).isEqualTo(deadline.plusSeconds(60));
+        assertThat(service.effectiveItemSchedule(allocation, null, null).deadlineAt()).isEqualTo(deadline);
+        allocation.setDeadlineAt(null);
+        assertThat(service.effectiveItemSchedule(allocation, null, null).deadlineAt()).isNull();
+    }
+
     @Test void savesEditsAndRemovesPositionDeadlinesWithoutDuplicatingNoOpEvents() {
         when(versions.getCurrent("roadmap")).thenReturn(RoadmapPublishedResponse.builder().roadmapId("roadmap")
                 .nodes(List.of(Node.builder().nodeId("node").build()))

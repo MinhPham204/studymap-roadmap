@@ -75,6 +75,20 @@ public final class KnowledgeCheckDraftService {
         return draft;
     }
 
+    /** Generates quiz questions for the shared quiz editor without persisting a private AI draft. */
+    public KnowledgeCheckDraft generateQuizPreview(Actor actor, SourceRef ref, Set<Type> types,
+                                                   Difficulty difficulty, Map<Type, Object> counts) {
+        if (types == null || types.isEmpty() || types.contains(Type.FLASHCARD)) throw failure(Reason.INVALID_REQUEST);
+        return generated(actor, ref, types, difficulty, counts);
+    }
+
+    /** Generates Flashcards for the shared set editor without persisting a private AI draft. */
+    public KnowledgeCheckDraft generateFlashcardPreview(Actor actor, SourceRef ref, Set<Type> types,
+                                                        Difficulty difficulty, Map<Type, Object> counts) {
+        if (types == null || !types.equals(Set.of(Type.FLASHCARD))) throw failure(Reason.INVALID_REQUEST);
+        return generated(actor, ref, types, difficulty, counts);
+    }
+
     /** Replaces an active draft, including a stale Draft after selecting its current source revision. */
     public KnowledgeCheckDraft regenerate(Actor actor, String id, SourceRef ref, Set<Type> types, Difficulty difficulty) {
         return regenerate(actor, id, ref, types, difficulty, null);

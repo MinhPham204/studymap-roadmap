@@ -224,6 +224,25 @@ class KnowledgeCheckRuntimeTest {
         verify(store, never()).insert(any());
     }
 
+    @Test void httpOwnerGetsQuizPreviewWithoutDraftWrite() throws Exception {
+        roadmap("Text");
+        var store = mock(MongoKnowledgeCheckDraftStore.class);
+        var generator = mock(GenerationPort.class);
+        when(generator.generate(any(), anySet(), any(), anyMap())).thenReturn(List.of(question()));
+        var service = new KnowledgeCheckDraftService(source, generator, store);
+        var mvc = MockMvcBuilders.standaloneSetup(new KnowledgeCheckController(service, source, store)).build();
+        var json = new com.fasterxml.jackson.databind.ObjectMapper().findAndRegisterModules();
+        var request = new KnowledgeCheckController.GenerateRequest(ref(), Set.of(Type.SHORT_ANSWER), Difficulty.EASY);
+
+        login(owner.userId(), true);
+        mvc.perform(post("/api/v1/knowledge-check/quiz-preview").contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(request)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result.items[0].answer").value("A"));
+        verify(generator).generate(any(), anySet(), any(), anyMap());
+        verifyNoInteractions(store);
+    }
+
     @Test void httpOwnerGeneratesSavesEmptyAndReadsAgainWithoutProviderOrDB() throws Exception {
         roadmap("Text");
         var store = mock(MongoKnowledgeCheckDraftStore.class);

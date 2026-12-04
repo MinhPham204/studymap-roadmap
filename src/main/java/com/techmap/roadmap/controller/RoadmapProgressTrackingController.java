@@ -5,6 +5,8 @@ import com.techmap.roadmap.dto.request.roadmap.NodeTrackingUpdateRequest;
 import com.techmap.roadmap.dto.response.roadmap.NodeTrackingResponse;
 import com.techmap.roadmap.dto.response.roadmap.RoadmapTrackingProgressResponse;
 import com.techmap.roadmap.service.INodeProgressTrackingService;
+import com.techmap.classes.ClassRoadmapAllocationService;
+import com.techmap.classes.ClassRoadmapAllocationDtos.LearningProgressResponse;
 import com.techmap.shared.utils.AuthenticationUtil;
 import com.techmap.shared.exception.AppException;
 import com.techmap.shared.exception.ErrorCode;
@@ -16,6 +18,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.experimental.FieldDefaults;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.security.access.prepost.PreAuthorize;
 
 @Slf4j
 @RestController
@@ -23,9 +26,21 @@ import org.springframework.web.bind.annotation.*;
 @FieldDefaults(level = AccessLevel.PRIVATE, makeFinal = true)
 @RequestMapping("api/roadmap-tracking-progress")
 @Tag(name = "Roadmap Tracking Progress Controller")
+@PreAuthorize("hasAnyRole('STUDENT','TEACHER')")
 public class RoadmapProgressTrackingController {
 
         INodeProgressTrackingService trackingService;
+        ClassRoadmapAllocationService allocations;
+
+        @Operation(summary = "Get batch learner outline progress", description = "Returns current Published item and node progress in personal or authorized allocation scope")
+        @GetMapping("/{roadmapId}/learning-progress")
+        @PreAuthorize("hasRole('STUDENT')")
+        public ApiResponse<LearningProgressResponse> getLearningProgress(@PathVariable String roadmapId,
+                        @RequestParam(required = false) String allocationId) {
+                return ApiResponse.<LearningProgressResponse>builder()
+                                .result(allocations.learningProgressForRoadmap(roadmapId, allocationId, AuthenticationUtil.getUserIdFromToken()))
+                                .build();
+        }
 
         /*
          * Lấy toàn bộ progress của user thuộc roadmap

@@ -43,6 +43,47 @@ public class PaymentRestClient {
         mutateUsage(userId, periodId, operationId, "release");
     }
 
+    /** One debit per successfully AI-graded answer; referenceId is stable across retries. */
+    public void consumeQuizAiGrading(String userId, long amount, String referenceId) {
+        var headers = new HttpHeaders();
+        headers.set("X-Internal-Api-Key", internalApiKey);
+        headers.setContentType(org.springframework.http.MediaType.APPLICATION_JSON);
+        var body = java.util.Map.of("userId", userId, "featureType", "QUIZ", "amount", amount,
+                "referenceId", referenceId, "description", "AI grading for quiz short answer");
+        try {
+            var response = paymentRestTemplate.exchange("/api/v1/internal/credits/consume", HttpMethod.POST,
+                    new HttpEntity<>(body, headers), JsonNode.class);
+            JsonNode envelope = response.getBody();
+            if (!response.getStatusCode().is2xxSuccessful() || envelope == null || !isInteger(envelope.get("code"))
+                    || envelope.get("code").intValue() != 1000) {
+                throw new IllegalStateException("Quiz grading credit could not be consumed");
+            }
+        } catch (RestClientResponseException failure) {
+            throw new IllegalStateException("Quiz grading credit could not be consumed", failure);
+        }
+    }
+
+    /** Checks current available credits before spending money on AI grading; this is not a reservation. */
+    public boolean hasCreditsForQuizAiGrading(String userId, long requiredAmount) {
+        if (requiredAmount < 0) throw new IllegalArgumentException("requiredAmount must not be negative");
+        var headers = new HttpHeaders();
+        headers.set("X-Internal-Api-Key", internalApiKey);
+        try {
+            var response = paymentRestTemplate.exchange("/api/v1/internal/credits/balance?userId={userId}",
+                    HttpMethod.GET, new HttpEntity<Void>(headers), JsonNode.class, userId);
+            JsonNode envelope = response.getBody();
+            JsonNode data = envelope == null ? null : envelope.get("data");
+            JsonNode balance = data == null ? null : data.get("balance");
+            if (!response.getStatusCode().is2xxSuccessful() || envelope == null || !isInteger(envelope.get("code"))
+                    || envelope.get("code").intValue() != 1000 || !isLong(balance) || balance.longValue() < 0) {
+                throw new IllegalStateException("Invalid payment credit balance response");
+            }
+            return balance.longValue() >= requiredAmount;
+        } catch (RestClientResponseException failure) {
+            throw new IllegalStateException("Quiz grading credit balance is unavailable", failure);
+        }
+    }
+
     private void mutateUsage(String userId, String periodId, String operationId, String action) {
         var headers = new HttpHeaders();
         headers.set("X-Internal-Api-Key", internalApiKey);

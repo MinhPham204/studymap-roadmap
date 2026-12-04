@@ -3,6 +3,7 @@ package com.techmap.classes;
 import com.techmap.learning.dto.flashcard.FlashcardDtos;
 import com.techmap.learning.dto.request.CreateQuizRequest;
 import com.techmap.learning.dto.request.assignment.CreateAssignmentRequest;
+import com.techmap.learning.dto.request.DuplicateContentRequest;
 import com.techmap.learning.service.FlashcardService;
 import com.techmap.learning.service.IAssignmentService;
 import com.techmap.learning.service.QuizService;
@@ -30,14 +31,21 @@ public class ClassActivityCreationService {
     public ClassActivityPlacement createAndPlace(String classId, String allocationId,
             CreateClassActivityRequest request, String teacherId) {
         if (request == null || request.assetType() == null
-                || (request.assetType() == RoadmapActivityAttachment.AssetType.QUIZ
-                    && (request.nodeId() == null || request.nodeId().isBlank()))
                 || request.title() == null || request.title().isBlank() || request.requestId() == null
                 || request.requestId().isBlank()) throw new AppException(ErrorCode.METHOD_ARGUMENT_NOT_VALID);
         ClassRoadmapAllocation allocation = allocations.requireTeacherAllocation(allocationId, teacherId);
         if (!classId.equals(allocation.getClassId())) throw new AppException(ErrorCode.CANNOT_ACCESS_RESOURCE);
         var published = versions.getCurrent(allocation.getRoadmapId());
-        boolean nodeScoped = request.assetType() == RoadmapActivityAttachment.AssetType.QUIZ;
+        RoadmapActivityAttachment.Scope scope = request.scope() == null
+                ? (request.assetType() == RoadmapActivityAttachment.AssetType.QUIZ
+                    ? RoadmapActivityAttachment.Scope.NODE : RoadmapActivityAttachment.Scope.ROADMAP)
+                : request.scope();
+        boolean nodeScoped = scope == RoadmapActivityAttachment.Scope.NODE;
+        if ((nodeScoped && request.assetType() != RoadmapActivityAttachment.AssetType.QUIZ)
+                || (!nodeScoped && scope != RoadmapActivityAttachment.Scope.ROADMAP)
+                || (nodeScoped && (request.nodeId() == null || request.nodeId().isBlank()))
+                || (request.scope() == RoadmapActivityAttachment.Scope.ROADMAP && request.nodeId() != null))
+            throw new AppException(ErrorCode.METHOD_ARGUMENT_NOT_VALID);
         if (nodeScoped && (published.nodes() == null || published.nodes().stream()
                 .noneMatch(node -> request.nodeId().equals(node.getNodeId()))))
             throw new AppException(ErrorCode.METHOD_ARGUMENT_NOT_VALID);
@@ -50,32 +58,74 @@ public class ClassActivityCreationService {
         String assetId;
         switch (request.assetType()) {
             case QUIZ -> {
-                var created = quizzes.createQuiz(new CreateQuizRequest(request.title().trim(), request.description(),
-                        allocation.getRoadmapId(), nodeId, false, null, null,
-                        request.durationMinutes(), request.maxAttempts()), teacherId);
+                var created = quizzes.createDraftQuiz(CreateQuizRequest.builder().title(request.title().trim())
+                        .description(request.description()).visible(false).durationMinutes(request.durationMinutes())
+                        .passingScore(request.passingScore()).maxAttempts(request.maxAttempts()).build(), teacherId);
                 assetId = created.getId();
             }
             case ASSIGNMENT -> {
                 if (request.assignmentType() == null) throw new AppException(ErrorCode.METHOD_ARGUMENT_NOT_VALID);
-                var created = assignments.createAssignment(allocation.getRoadmapId(),
+                var created = assignments.createClassAssignment(
                         new CreateAssignmentRequest(request.title().trim(), request.description(), request.assignmentType(),
-                                false, null, null, null));
+                                false, null, null, allocationId));
                 assetId = created.getId();
             }
             case FLASHCARD -> {
                 var input = FlashcardDtos.CreateSetRequest.builder().title(request.title().trim())
-                        .description(request.description()).roadmapId(allocation.getRoadmapId())
+                        .description(request.description())
                         .nodeId(null).visible(false).build();
                 assetId = flashcards.createSet(input, teacherId).getId();
             }
             default -> throw new AppException(ErrorCode.METHOD_ARGUMENT_NOT_VALID);
         }
         return placements.placeCreated(classId, allocationId, new ClassActivityPlacementRequest(request.requestId(),
-                nodeScoped ? RoadmapActivityAttachment.Scope.NODE : RoadmapActivityAttachment.Scope.ROADMAP,
+                scope,
                 nodeId, request.assetType(), assetId, 0), teacherId, fingerprint);
     }
 
-    private String fingerprint(CreateClassActivityRequest request) {
+    @Transactional(transactionManager = "mongoTransactionManager")
+    public ClassActivityPlacement placeFromLibrary(String classId, String allocationId,
+            ClassActivityLibraryRequest request, String teacherId) {
+        if (request == null || request.assetType() == null || request.scope() == null
+                || request.sourceAssetId() == null || request.sourceAssetId().isBlank()
+                || request.title() == null || request.title().isBlank()
+                || request.requestId() == null || request.requestId().isBlank())
+            throw new AppException(ErrorCode.METHOD_ARGUMENT_NOT_VALID);
+        ClassRoadmapAllocation allocation = allocations.requireTeacherAllocation(allocationId, teacherId);
+        if (!classId.equals(allocation.getClassId())) throw new AppException(ErrorCode.CANNOT_ACCESS_RESOURCE);
+        boolean nodeScoped = request.scope() == RoadmapActivityAttachment.Scope.NODE;
+        if ((nodeScoped && request.assetType() != RoadmapActivityAttachment.AssetType.QUIZ)
+                || (request.scope() != RoadmapActivityAttachment.Scope.NODE
+                    && request.scope() != RoadmapActivityAttachment.Scope.ROADMAP)
+                || (nodeScoped && (request.nodeId() == null || request.nodeId().isBlank()))
+                || (!nodeScoped && request.nodeId() != null))
+            throw new AppException(ErrorCode.METHOD_ARGUMENT_NOT_VALID);
+        var published = versions.getCurrent(allocation.getRoadmapId());
+        if (nodeScoped && (published.nodes() == null || published.nodes().stream()
+                .noneMatch(node -> request.nodeId().equals(node.getNodeId()))))
+            throw new AppException(ErrorCode.METHOD_ARGUMENT_NOT_VALID);
+
+        String fingerprint = fingerprint(request);
+        ClassActivityPlacement replay = placements.findCreateReplay(allocationId, request.requestId(),
+                request.assetType(), request.nodeId(), teacherId, fingerprint);
+        if (replay != null) return replay;
+
+        String copiedAssetId;
+        switch (request.assetType()) {
+            case QUIZ -> copiedAssetId = quizzes.duplicateQuiz(request.sourceAssetId(),
+                    new DuplicateContentRequest(request.title().trim(), request.requestId()), teacherId).getId();
+            case ASSIGNMENT -> copiedAssetId = assignments.duplicateAssignment(request.sourceAssetId(),
+                    new DuplicateContentRequest(request.title().trim(), request.requestId())).getId();
+            case FLASHCARD -> copiedAssetId = flashcards.duplicateSet(request.sourceAssetId(),
+                    new FlashcardDtos.DuplicateSetRequest(request.title().trim(), request.requestId()), teacherId).getId();
+            default -> throw new AppException(ErrorCode.METHOD_ARGUMENT_NOT_VALID);
+        }
+        return placements.placeCreated(classId, allocationId, new ClassActivityPlacementRequest(request.requestId(),
+                request.scope(), nodeScoped ? request.nodeId() : null, request.assetType(), copiedAssetId, 0),
+                teacherId, fingerprint);
+    }
+
+    private String fingerprint(Object request) {
         try {
             return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(request.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8)));
         } catch (Exception error) {

@@ -63,17 +63,19 @@ public class KnowledgeCheckPublicationService {
         if (receipt != null) {
             if (!actor.userId().equals(receipt.ownerId())) throw new DraftException(Reason.FORBIDDEN);
             sources.current(actor, receipt.source().roadmapId(), receipt.source().nodeId());
-            if (!receipt.settings().equals(settings)) throw new DraftException(Reason.CONFLICT);
+            if (!samePublicationSettings(receipt.settings(), settings)) throw new DraftException(Reason.CONFLICT);
             return receipt;
         }
+        Settings unlimitedSettings = settings == null ? null : new Settings(settings.title(), settings.durationMinutes(),
+                null, settings.quizRequired(), settings.flashcardRequired());
         var draft = checked(actor, id, revision);
-        validateSettings(draft, settings);
+        validateSettings(draft, unlimitedSettings);
         return transactions.write(actor.userId(), draft.source(), () -> {
             var current = checked(actor, id, revision);
             String publicationId = key(id, revision);
             var previous = mongo.findById(publicationId, Publication.class);
             if (previous != null) {
-                if (!actor.userId().equals(previous.ownerId()) || !previous.settings().equals(settings)) throw new DraftException(Reason.CONFLICT);
+                if (!actor.userId().equals(previous.ownerId()) || !samePublicationSettings(previous.settings(), unlimitedSettings)) throw new DraftException(Reason.CONFLICT);
                 return previous;
             }
             var approval = mongo.findById(publicationId, Approval.class);
@@ -84,9 +86,9 @@ public class KnowledgeCheckPublicationService {
             String quizId = null; String cardsId = null;
             if (mapped.quiz() != null) {
                 var quiz = mapped.quiz(); quizId = publicationId + ":quiz";
-                quiz.setId(quizId); quiz.setTitle(settings.title()); quiz.setVisible(true);
-                quiz.setDurationMinutes(settings.durationMinutes()); quiz.setMaxAttempts(settings.maxAttempts());
-                quiz.setKnowledgeCheckPublicationId(publicationId); quiz.setKnowledgeCheckRequired(settings.quizRequired());
+                quiz.setId(quizId); quiz.setTitle(unlimitedSettings.title()); quiz.setVisible(true);
+                quiz.setDurationMinutes(unlimitedSettings.durationMinutes()); quiz.setMaxAttempts(null);
+                quiz.setKnowledgeCheckPublicationId(publicationId); quiz.setKnowledgeCheckRequired(unlimitedSettings.quizRequired());
                 quiz.setCreatedAt(date); quiz.setUpdatedAt(date); quiz.setDeleted(false);
                 int index = 0;
                 for (var question : quiz.getQuestions()) {
@@ -104,15 +106,15 @@ public class KnowledgeCheckPublicationService {
             }
             if (mapped.flashcards() != null) {
                 var cards = mapped.flashcards(); cardsId = publicationId + ":cards";
-                cards.setId(cardsId); cards.setTitle(settings.title()); cards.setVisible(true);
-                cards.setKnowledgeCheckPublicationId(publicationId); cards.setKnowledgeCheckRequired(settings.flashcardRequired());
+                cards.setId(cardsId); cards.setTitle(unlimitedSettings.title()); cards.setVisible(true);
+                cards.setKnowledgeCheckPublicationId(publicationId); cards.setKnowledgeCheckRequired(unlimitedSettings.flashcardRequired());
                 cards.setCreatedAt(date); cards.setUpdatedAt(date); cards.setDeleted(false);
                 int index = 0;
                 for (var card : cards.getCards()) card.setId(cardsId + ":card:" + (++index));
                 mongo.insert(cards);
             }
             return mongo.insert(new Publication(publicationId, actor.userId(), id, revision, current.source(), current,
-                    approval.reviewedAt(), time, settings, quizId, cardsId));
+                    approval.reviewedAt(), time, unlimitedSettings, quizId, cardsId));
         });
     }
     public List<Publication> list(Actor actor, String roadmapId, String nodeId) {
@@ -140,5 +142,15 @@ public class KnowledgeCheckPublicationService {
                 || (s.maxAttempts() != null && s.maxAttempts() < 1)
                 || (draft.quiz().isPresent() && s.quizRequired() == null)
                 || (draft.flashcards().isPresent() && s.flashcardRequired() == null)) throw new DraftException(Reason.INVALID_REQUEST);
+    }
+    private static boolean samePublicationSettings(Settings saved, Settings requested) {
+        if (saved == null) return requested == null;
+        if (saved.equals(requested)) return true;
+        // A request with no attempt limit can replay a publication made by the legacy UI with a finite limit.
+        return requested != null && requested.maxAttempts() == null
+                && java.util.Objects.equals(saved.title(), requested.title())
+                && java.util.Objects.equals(saved.durationMinutes(), requested.durationMinutes())
+                && java.util.Objects.equals(saved.quizRequired(), requested.quizRequired())
+                && java.util.Objects.equals(saved.flashcardRequired(), requested.flashcardRequired());
     }
 }

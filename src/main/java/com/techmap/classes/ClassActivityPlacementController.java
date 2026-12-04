@@ -24,12 +24,28 @@ public class ClassActivityPlacementController {
                 allocationId, request, AuthenticationUtil.getUserIdFromToken())).build();
     }
 
+    @PostMapping("/from-library")
+    @PreAuthorize("hasRole('TEACHER')")
+    public ApiResponse<ClassActivityPlacement> placeFromLibrary(@PathVariable String classId,
+            @PathVariable String allocationId, @Valid @RequestBody ClassActivityLibraryRequest request) {
+        return ApiResponse.<ClassActivityPlacement>builder().result(creationService.placeFromLibrary(classId,
+                allocationId, request, AuthenticationUtil.getUserIdFromToken())).build();
+    }
+
     @PostMapping
     @PreAuthorize("hasRole('TEACHER')")
     public ApiResponse<ClassActivityPlacement> place(@PathVariable String classId, @PathVariable String allocationId,
             @Valid @RequestBody ClassActivityPlacementRequest request) {
         return ApiResponse.<ClassActivityPlacement>builder().result(
                 service.place(classId, allocationId, request, AuthenticationUtil.getUserIdFromToken())).build();
+    }
+
+    @DeleteMapping("/{placementId}")
+    @PreAuthorize("hasRole('TEACHER')")
+    public ApiResponse<ClassActivityPlacement> removeNodeQuiz(@PathVariable String classId,
+            @PathVariable String allocationId, @PathVariable String placementId) {
+        return ApiResponse.<ClassActivityPlacement>builder().result(
+                service.removeNodeQuiz(classId, allocationId, placementId, AuthenticationUtil.getUserIdFromToken())).build();
     }
 
     @PatchMapping("/{placementId}")

@@ -61,14 +61,16 @@ public class LearningActivityHistoryService {
             results.add(new ActivityResultHistoryItem(attempt.getId(), "QUIZ", attempt.getAssetId(),
                     attempt.getQuiz() == null ? null : attempt.getQuiz().getTitle(),
                     attempt.getSubmittedAt() == null ? "IN_PROGRESS" : "SUBMITTED",
-                    attempt.getScore() == null ? null : attempt.getScore().toPlainString(), attempt.getAttemptNumber(),
+                    attempt.getScore() == null ? null : attempt.getScore().toPlainString(),
+                    attempt.getStudentId(), attempt.getStudentName(), attempt.getAttemptNumber(),
                     recorded == null ? null : recorded.toInstant(ZoneOffset.UTC)));
         });
         mongo.find(Query.query(criteria), AssignmentSubmission.class).forEach(submission -> {
             Date recorded = submission.getSubmittedAt();
             results.add(new ActivityResultHistoryItem(submission.getId(), "ASSIGNMENT", submission.getAssetId(),
                     submission.getAssignmentTitleSnapshot(), submission.getStatus() == null ? null : submission.getStatus().name(),
-                    submission.getGrade() == null ? null : submission.getGrade().toString(), submission.getSubmissionRound(),
+                    submission.getGrade() == null ? null : submission.getGrade().toString(),
+                    submission.getStudentId(), submission.getStudentName(), submission.getSubmissionRound(),
                     recorded == null ? null : recorded.toInstant()));
         });
         return results.stream().sorted(Comparator.comparing(ActivityResultHistoryItem::recordedAt,

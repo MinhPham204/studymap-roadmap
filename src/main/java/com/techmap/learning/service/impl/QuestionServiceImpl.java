@@ -407,6 +407,7 @@ public class QuestionServiceImpl implements QuestionService {
     quiz.setTitle(request.getTitle().trim());
     quiz.setDescription(request.getDescription() == null || request.getDescription().isBlank() ? null : request.getDescription().trim());
     quiz.setDurationMinutes(request.getDurationMinutes());
+    if (request.getPassingScore() != null) quiz.setPassingScore(request.getPassingScore());
     quiz.setMaxAttempts(request.getMaxAttempts());
     quiz.setStartDate(request.getStartDate());
     quiz.setEndDate(request.getEndDate());

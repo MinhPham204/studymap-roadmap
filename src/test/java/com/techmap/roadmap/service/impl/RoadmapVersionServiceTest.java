@@ -60,6 +60,11 @@ class RoadmapVersionServiceTest {
 
         var result = service.publishCurrent("r1", "publish-current-1", "teacher-1");
 
+        ArgumentCaptor<Query> visibilityQuery = ArgumentCaptor.forClass(Query.class);
+        ArgumentCaptor<Update> visibilityUpdate = ArgumentCaptor.forClass(Update.class);
+        verify(mongo).updateMulti(visibilityQuery.capture(), visibilityUpdate.capture(), eq(Quiz.class));
+        assertThat(visibilityQuery.getValue().getQueryObject().toJson()).contains("quiz-1");
+        assertThat(visibilityUpdate.getValue().getUpdateObject().toJson()).contains("\"visible\": true");
         assertThat(result.roadmapId()).isEqualTo("r1");
         assertThat(result.publishEventId()).isNotBlank();
         assertThat(result.name()).isEqualTo("Current title");
