@@ -10,6 +10,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.techmap.roadmap.entity.Node;
 import com.techmap.roadmap.entity.RoadMap;
+import com.techmap.roadmap.entity.RoadmapDraft;
+import com.techmap.roadmap.service.NodeContentSourceResolver;
 import com.techmap.roadmap.repository.impl.RoadMapRepository;
 import java.time.Instant;
 import java.util.List;
@@ -30,7 +32,8 @@ import org.springframework.http.MediaType;
 class KnowledgeCheckRuntimeTest {
     private final Actor owner = new Actor("teacher-a", true);
     private final RoadMapRepository repo = mock(RoadMapRepository.class);
-    private final StoredNodeKnowledgeCheckSource source = new StoredNodeKnowledgeCheckSource(repo);
+    private final NodeContentSourceResolver resolver = mock(NodeContentSourceResolver.class);
+    private final StoredNodeKnowledgeCheckSource source = new StoredNodeKnowledgeCheckSource(repo, null, null, resolver);
     @AfterEach void cleanup() { SecurityContextHolder.clearContext(); }
 
     private RoadMap roadmap(String content) {
@@ -38,6 +41,7 @@ class KnowledgeCheckRuntimeTest {
                 .nodes(List.of(Node.builder().nodeId("node").label("Do not use title").content(content).build())).build();
         roadmap.setId("roadmap");
         when(repo.findByIdAndIsDeletedFalse("roadmap")).thenReturn(Optional.of(roadmap));
+        when(resolver.draft(roadmap)).thenReturn(RoadmapDraft.builder().nodes(roadmap.getNodes()).build());
         return roadmap;
     }
     private SourceRef ref() { return source.current(owner, "roadmap", "node"); }
@@ -49,7 +53,7 @@ class KnowledgeCheckRuntimeTest {
     @Test void sourceUsesStoredContentChecksOwnerNodeAndDetectsChangesWithoutWriting() {
         var roadmap = roadmap("<p>String &amp; Java</p><script>ignore()</script>");
         var ref = ref();
-        assertThat(ref.revision()).startsWith("draft-rlegacy:b1-content-sha256:");
+        assertThat(ref.revision()).startsWith("draft-content:b1-content-sha256:");
         assertThat(source.loadForEditing(owner, ref).plainText()).contains("String & Java").doesNotContain("ignore()");
         assertThatThrownBy(() -> source.current(new Actor("teacher-b", true), "roadmap", "node"))
                 .isInstanceOfSatisfying(DraftException.class, e -> assertThat(e.reason()).isEqualTo(Reason.FORBIDDEN));

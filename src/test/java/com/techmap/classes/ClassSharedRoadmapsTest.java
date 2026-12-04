@@ -43,6 +43,33 @@ class ClassSharedRoadmapsTest {
         assertThat(rows).allSatisfy(row -> { assertThat(row.getName()).isEqualTo("Published Python"); assertThat(row.getPermission().name()).isEqualTo("VIEW"); });
         verify(versions, times(1)).getCurrent("roadmap");
     }
+    @Test void allocationOfAClassTeacherWhoDoesNotOwnTheRoadmapStaysListed() {
+        first.setOwnerId("co-editor"); second.setOwnerId("teacher");
+        assertThat(service.listSharedRoadmaps("student", null, null)).extracting(RoadmapResponse::getAllocationId)
+                .containsExactly("a", "b");
+    }
+    @Test void everyRowDescribesItsOwnSourceWithGroupNameScheduleAndProgress() {
+        var start = Instant.parse("2026-12-01T00:00:00Z"); var deadline = Instant.parse("2026-12-15T00:00:00Z");
+        a.setGroupId("group"); a.setStartAt(start); a.setDeadlineAt(deadline);
+        var group = new ClassGroup(); group.setId("group"); group.setClassId("class-1"); group.setName("Team A");
+        group.setMembers(List.of(learner));
+        when(mongo.findById("group", ClassGroup.class)).thenReturn(group);
+        when(mongo.find(any(Query.class), eq(ClassGroup.class))).thenReturn(List.of(group));
+        var rows = service.listSharedRoadmaps("student", null, null);
+        assertThat(rows).allSatisfy(row -> assertThat(row.getSources()).hasSize(1));
+        var first = rows.getFirst().getSources().getFirst();
+        assertThat(first.getKind()).isEqualTo(RoadmapSourceResponse.Kind.CLASS);
+        assertThat(first.getAllocationId()).isEqualTo("a");
+        assertThat(first.getClassName()).isEqualTo("Class One");
+        assertThat(first.getGroupName()).isEqualTo("Team A");
+        assertThat(first.getStartAt()).isEqualTo(start);
+        assertThat(first.getDeadlineAt()).isEqualTo(deadline);
+        assertThat(first.getPublishedAvailable()).isTrue();
+        assertThat(first.getProgress()).isNotNull();
+        var second = rows.get(1).getSources().getFirst();
+        assertThat(second.getGroupName()).isNull();
+        assertThat(second.getDeadlineAt()).isNull();
+    }
     @Test void doesNotGrantAGroupAllocationToANonMemberOrToAnOldEnrollment() {
         a.setGroupId("group"); var group = new ClassGroup(); group.setId("group"); group.setClassId("class-1");
         group.setMembers(List.of(new Classroom.Student("student", "Old enrollment", learner.joinedAt())));

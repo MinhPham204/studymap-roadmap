@@ -216,14 +216,21 @@ public class ClassesDashboardService {
     }
 
     public StudentLearningDetail studentDetail(String classId, String studentId, String teacherId) {
+        return studentDetail(classId, studentId, teacherId, null);
+    }
+
+    public StudentLearningDetail studentDetail(String classId, String studentId, String teacherId, String allocationId) {
         Classroom classroom = mongo.findById(classId, Classroom.class);
         boolean isMember = classroom != null && classroom.getStudents() != null
                 && classroom.getStudents().stream().anyMatch(student -> Objects.equals(student.userId(), studentId));
         if (classroom == null || !Objects.equals(classroom.getOwnerId(), teacherId) || !isMember)
             throw new AppException(ErrorCode.CANNOT_ACCESS_RESOURCE);
         var allocationsForStudent = mongo.find(Query.query(Criteria.where("classId").is(classId)), ClassRoadmapAllocation.class)
-                .stream().filter(allocation -> (allocation.getStartAt() == null || !allocation.getStartAt().isAfter(Instant.now()))
+                .stream().filter(allocation -> (allocationId == null || Objects.equals(allocationId, allocation.getId()))
+                        && (allocation.getStartAt() == null || !allocation.getStartAt().isAfter(Instant.now()))
                         && ClassAllocationAudience.includes(mongo, allocation, classroom, studentId)).toList();
+        if (allocationId != null && allocationsForStudent.isEmpty())
+            throw new AppException(ErrorCode.CANNOT_ACCESS_RESOURCE);
         var done = new HashMap<String, Set<String>>();
         if (!allocationsForStudent.isEmpty()) {
             var query = Query.query(Criteria.where("allocationId").in(allocationsForStudent.stream().map(ClassRoadmapAllocation::getId).toList())
@@ -254,7 +261,8 @@ public class ClassesDashboardService {
         }
         String studentName = classroom.getStudents().stream().filter(student -> Objects.equals(student.userId(), studentId))
                 .map(Classroom.Student::displayName).findFirst().orElse("Student");
-        var studentSubmissions = submissions(classId, teacherId).stream().filter(row -> Objects.equals(studentId, row.studentId())).toList();
+        var studentSubmissions = submissions(classId, teacherId).stream().filter(row -> Objects.equals(studentId, row.studentId())
+                && (allocationId == null || Objects.equals(allocationId, row.allocationId()))).toList();
         var currentActivities = new HashMap<String, ClassRoadmapAllocationDtos.AllocationActivity>();
         for (var allocation : allocationsForStudent) for (var activity : learningItems(allocation))
             currentActivities.put(allocation.getId() + "|" + activity.logicalActivityId(), activity);
@@ -366,9 +374,12 @@ public class ClassesDashboardService {
                 .thenComparing(ClassSubmissionRow::studentName, Comparator.nullsLast(String.CASE_INSENSITIVE_ORDER))).toList();
     }
 
-    public List<LeaderboardEntry> leaderboard(String classId, String teacherId) {
+    public List<LeaderboardEntry> leaderboard(String classId, String callerId) {
         Classroom classroom = mongo.findById(classId, Classroom.class);
-        if (classroom == null || !Objects.equals(classroom.getOwnerId(), teacherId))
+        boolean isOwner = classroom != null && Objects.equals(classroom.getOwnerId(), callerId);
+        boolean isStudent = classroom != null && classroom.getStudents() != null
+                && classroom.getStudents().stream().anyMatch(student -> Objects.equals(student.userId(), callerId));
+        if (!isOwner && !isStudent)
             throw new AppException(ErrorCode.CANNOT_ACCESS_RESOURCE);
         var roster = classroom.getStudents() == null ? List.<Classroom.Student>of() : classroom.getStudents();
         if (roster.isEmpty()) return List.of();
@@ -451,7 +462,7 @@ public class ClassesDashboardService {
                 if (due != null && !due.isAfter(now) && submitted != null && !submitted.isAfter(due)) onTimeByStudent.get(item.userId()).add(activityKey);
             }
         }
-        var assignmentRows = submissions(classId, teacherId);
+        var assignmentRows = submissions(classId, classroom.getOwnerId());
         var latestAssignment = new HashMap<String, ClassSubmissionRow>();
         for (var row : assignmentRows) {
             String key = row.studentId() + "|" + row.allocationId() + "|" + row.logicalActivityId();

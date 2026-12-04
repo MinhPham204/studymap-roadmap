@@ -30,7 +30,8 @@ public class RoadmapLegacyDataMigration {
 
     public MigrationResult apply(String migrationId) {
         if (migrationId == null || migrationId.isBlank()) throw new IllegalArgumentException("migrationId is required");
-        List<RoadmapPublishedVersion> legacy = mongo.findAll(RoadmapPublishedVersion.class);
+        List<RoadmapPublishedVersion> legacy = mongo.find(Query.query(Criteria.where("versionNumber").exists(true)),
+                RoadmapPublishedVersion.class);
         Map<String, RoadmapPublishedVersion> latestByRoadmap = legacy.stream()
                 .filter(version -> version.getRoadmapId() != null)
                 .collect(Collectors.toMap(RoadmapPublishedVersion::getRoadmapId, version -> version,
@@ -75,7 +76,8 @@ public class RoadmapLegacyDataMigration {
         int allocationsBackfilled = 0;
         for (ClassRoadmapAllocation allocation : mongo.find(Query.query(Criteria.where("roadmapId").is(null)
                         .and("roadmapVersionId").ne(null)), ClassRoadmapAllocation.class)) {
-            RoadmapPublishedVersion version = mongo.findOne(Query.query(Criteria.where("_id").is(allocation.getRoadmapVersionId())),
+            RoadmapPublishedVersion version = mongo.findOne(Query.query(Criteria.where("_id").is(allocation.getRoadmapVersionId())
+                            .and("versionNumber").exists(true)),
                     RoadmapPublishedVersion.class);
             if (version == null || version.getRoadmapId() == null) continue;
             allocation.setRoadmapId(version.getRoadmapId());

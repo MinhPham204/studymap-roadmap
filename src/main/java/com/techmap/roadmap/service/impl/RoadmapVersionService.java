@@ -545,7 +545,7 @@ public class RoadmapVersionService {
                 summaries.put(value.getRoadmapId(), toCurrentResponse(value)));
         List<String> missing = roadmapIds.stream().filter(id -> !summaries.containsKey(id)).toList();
         if (!missing.isEmpty()) {
-            Query legacyQuery = Query.query(Criteria.where("roadmapId").in(missing))
+            Query legacyQuery = Query.query(Criteria.where("roadmapId").in(missing).and("versionNumber").exists(true))
                     .with(Sort.by(Sort.Direction.DESC, "versionNumber"));
             legacyQuery.fields().include("roadmapId").include("name").include("description").include("category");
             mongoTemplate.find(legacyQuery, RoadmapPublishedVersion.class).forEach(value ->
@@ -572,7 +572,7 @@ public class RoadmapVersionService {
 
         // Existing version snapshots are only a read fallback for pre-contract data.
         RoadmapPublishedVersion legacy = mongoTemplate.findOne(
-                Query.query(Criteria.where("roadmapId").is(roadmapId))
+                Query.query(Criteria.where("roadmapId").is(roadmapId).and("versionNumber").exists(true))
                         .with(Sort.by(Sort.Direction.DESC, "versionNumber")), RoadmapPublishedVersion.class);
         if (legacy == null) {
             List<LegacyClassPublishedSnapshot> snapshots = mongoTemplate.find(legacyClassPublishedQuery(List.of(roadmapId)).limit(2),
@@ -591,7 +591,8 @@ public class RoadmapVersionService {
 
     public List<com.techmap.learning.entity.FlashcardSet> getLegacyClassFlashcards(String roadmapId) {
         if (mongoTemplate.findById(roadmapId, RoadmapPublishedCurrent.class) != null
-                || mongoTemplate.exists(Query.query(Criteria.where("roadmapId").is(roadmapId)), RoadmapPublishedVersion.class)) {
+                || mongoTemplate.exists(Query.query(Criteria.where("roadmapId").is(roadmapId)
+                        .and("versionNumber").exists(true)), RoadmapPublishedVersion.class)) {
             return List.of();
         }
         var snapshots = mongoTemplate.find(legacyClassPublishedQuery(List.of(roadmapId)).limit(2), LegacyClassPublishedSnapshot.class);
@@ -741,7 +742,7 @@ public class RoadmapVersionService {
 
     public RoadmapVersionResponse getLatest(String roadmapId) {
         RoadmapPublishedVersion version = mongoTemplate.findOne(
-                Query.query(Criteria.where("roadmapId").is(roadmapId))
+                Query.query(Criteria.where("roadmapId").is(roadmapId).and("versionNumber").exists(true))
                         .with(Sort.by(Sort.Direction.DESC, "versionNumber")),
                 RoadmapPublishedVersion.class);
         if (version == null) throw new AppException(ErrorCode.ROADMAP_VERSION_NOT_FOUND);
@@ -750,7 +751,8 @@ public class RoadmapVersionService {
 
     public RoadmapVersionResponse getVersion(String roadmapId, String versionId) {
         RoadmapPublishedVersion version = mongoTemplate.findOne(
-                Query.query(Criteria.where("_id").is(versionId).and("roadmapId").is(roadmapId)),
+                Query.query(Criteria.where("_id").is(versionId).and("roadmapId").is(roadmapId)
+                        .and("versionNumber").exists(true)),
                 RoadmapPublishedVersion.class);
         if (version == null) throw new AppException(ErrorCode.ROADMAP_VERSION_NOT_FOUND);
         return toResponse(version);

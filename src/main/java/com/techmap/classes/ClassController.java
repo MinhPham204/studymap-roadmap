@@ -5,6 +5,7 @@ import com.techmap.shared.utils.AuthenticationUtil;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
@@ -19,6 +20,7 @@ import static com.techmap.classes.ClassDtos.*;
 public class ClassController {
     private final ClassService service;
     private final ClassesDashboardService dashboard;
+    private final ObjectProvider<ClassLearningProgressService> learningProgress;
     private final StudentClassLeaderboardService studentLeaderboard;
 
     @GetMapping
@@ -47,12 +49,13 @@ public class ClassController {
     @GetMapping("/{classId}/students/{studentId}/learning")
     @PreAuthorize("hasRole('TEACHER')")
     public ApiResponse<ClassesDashboardService.StudentLearningDetail> studentLearning(
-            @PathVariable String classId, @PathVariable String studentId) {
-        return success(dashboard.studentDetail(classId, studentId, userId()));
+            @PathVariable String classId, @PathVariable String studentId,
+            @RequestParam(required = false) String allocationId) {
+        return success(dashboard.studentDetail(classId, studentId, userId(), allocationId));
     }
 
     @GetMapping("/{classId}/leaderboard")
-    @PreAuthorize("hasRole('TEACHER')")
+    @PreAuthorize("hasAnyRole('TEACHER', 'STUDENT')")
     public ApiResponse<List<ClassesDashboardService.LeaderboardEntry>> leaderboard(@PathVariable String classId) {
         return success(dashboard.leaderboard(classId, userId()));
     }
@@ -61,6 +64,19 @@ public class ClassController {
     @PreAuthorize("hasRole('TEACHER')")
     public ApiResponse<ClassesDashboardService.ClassDashboard> classDashboard(@PathVariable String classId) {
         return success(dashboard.dashboard(classId, userId()));
+    }
+
+    @GetMapping("/{classId}/learning-progress")
+    @PreAuthorize("hasRole('TEACHER')")
+    public ApiResponse<ClassLearningProgressDtos.LearningProgressResponse> learningProgress(
+            @PathVariable String classId,
+            @RequestParam(required = false) String allocationId,
+            @RequestParam(required = false) String q,
+            @RequestParam(required = false, defaultValue = "ALL") String learningStatus,
+            @RequestParam(required = false) Boolean overdue,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "25") int size) {
+        return success(learningProgress.getObject().get(classId, allocationId, q, learningStatus, overdue, page, size, userId()));
     }
 
     @PutMapping("/{classId}")

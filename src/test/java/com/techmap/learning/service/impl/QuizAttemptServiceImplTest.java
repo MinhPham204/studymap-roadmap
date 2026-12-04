@@ -8,6 +8,7 @@ import com.techmap.learning.entity.QuizAttempt;
 import com.techmap.learning.entity.Question;
 import com.techmap.learning.enums.QuestionType;
 import com.techmap.learning.entity.LearningRedoRequirement;
+import com.techmap.learning.knowledgecheck.AiPublicationAccess;
 import com.techmap.learning.mapper.QuizAttemptMapper;
 import com.techmap.learning.service.LearningRedoRequirementService;
 import com.techmap.learning.repository.QuizAttemptRepository;
@@ -362,6 +363,9 @@ class QuizAttemptServiceImplTest {
   private QuizAttemptMapper quizAttemptMapper;
 
   @Mock
+  private AiPublicationAccess publicationAccess;
+
+  @Mock
   private MongoTemplate mongoTemplate;
 
   @Mock
@@ -452,6 +456,7 @@ class QuizAttemptServiceImplTest {
   @Test
   void allocationPlacementIdentityIsCopiedIntoAttemptSnapshot() {
     Quiz quiz = Quiz.builder().title("Class quiz").roadmapId("roadmap-1").visible(true)
+        .knowledgeCheckPublicationId("publication-1")
         .durationMinutes(20).maxAttempts(3).questions(validQuestions()).build();
     quiz.setId("quiz-class");
     ClassRoadmapAllocation allocation = new ClassRoadmapAllocation();
@@ -474,6 +479,7 @@ class QuizAttemptServiceImplTest {
 
     org.mockito.ArgumentCaptor<QuizAttempt> captor = org.mockito.ArgumentCaptor.forClass(QuizAttempt.class);
     verify(quizAttemptRepository).save(captor.capture());
+    verify(publicationAccess, never()).check(quiz, "student-1");
     assertThat(captor.getValue().getLogicalActivityId()).isEqualTo("activity-class-1");
     assertThat(captor.getValue().getPlacementId()).isEqualTo("placement-1");
     assertThat(captor.getValue().getAllocationId()).isEqualTo("allocation-1");

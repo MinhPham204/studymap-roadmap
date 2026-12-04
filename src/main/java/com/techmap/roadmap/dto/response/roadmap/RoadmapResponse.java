@@ -41,4 +41,6 @@ public class RoadmapResponse {
     RoadmapPreviewResponse preview;
     RoadmapProgressResponse progress;
     Instant updatedAt;
+    /** Set only by the shared list: every class assignment and direct share that reaches this roadmap. */
+    List<RoadmapSourceResponse> sources;
 }

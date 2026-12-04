@@ -74,7 +74,7 @@ class RoadmapServiceTest {
     }
 
     @Test
-    void sharedPaginationIncludesAllocationsWithoutLosingDirectSharesOrRepeatingRows() {
+    void sharedPaginationCountsRoadmapsWithoutLosingDirectSharesOrSplittingAllocations() {
         setUpJwtAuthentication("learner");
         var direct = new RoadMap();
         direct.setId("direct");
@@ -83,17 +83,26 @@ class RoadmapServiceTest {
         when(reactionRepository.countActiveReactionsByRoadmapIdsAndContent(any(), any())).thenReturn(List.of());
         when(roadMapRepository.findSharedRoadmaps("learner", org.springframework.data.domain.Pageable.unpaged()))
                 .thenReturn(new org.springframework.data.domain.PageImpl<>(List.of(direct)));
-        var first = com.techmap.roadmap.dto.response.roadmap.RoadmapResponse.builder().id("same-roadmap").allocationId("a1").build();
-        var second = com.techmap.roadmap.dto.response.roadmap.RoadmapResponse.builder().id("same-roadmap").allocationId("a2").build();
-        when(classRoadmapAllocationService.listSharedRoadmaps("learner", null, null)).thenReturn(List.of(first, second));
+        when(classRoadmapAllocationService.listSharedRoadmaps("learner", null, null))
+                .thenAnswer(call -> List.of(classRow("same-roadmap", "a1"), classRow("same-roadmap", "a2")));
 
-        var pageOne = roadmapService.getAccessibleRoadmaps(1, 2, null, null, null);
-        var pageTwo = roadmapService.getAccessibleRoadmaps(2, 2, null, null, null);
+        var pageOne = roadmapService.getAccessibleRoadmaps(1, 1, null, null, null);
+        var pageTwo = roadmapService.getAccessibleRoadmaps(2, 1, null, null, null);
 
-        assertThat(pageOne.getTotalElements()).isEqualTo(3);
+        assertThat(pageOne.getTotalElements()).isEqualTo(2);
         assertThat(pageOne.getTotalPages()).isEqualTo(2);
-        assertThat(pageOne.getData()).containsExactly(directResponse, first);
-        assertThat(pageTwo.getData()).containsExactly(second);
+        assertThat(pageOne.getData()).containsExactly(directResponse);
+        assertThat(pageTwo.getData()).singleElement().satisfies(item -> assertThat(item.getSources())
+                .extracting(com.techmap.roadmap.dto.response.roadmap.RoadmapSourceResponse::getAllocationId)
+                .containsExactly("a1", "a2"));
+    }
+
+    private static com.techmap.roadmap.dto.response.roadmap.RoadmapResponse classRow(String roadmapId, String allocationId) {
+        return com.techmap.roadmap.dto.response.roadmap.RoadmapResponse.builder().id(roadmapId).allocationId(allocationId)
+                .sources(List.of(com.techmap.roadmap.dto.response.roadmap.RoadmapSourceResponse.builder()
+                        .kind(com.techmap.roadmap.dto.response.roadmap.RoadmapSourceResponse.Kind.CLASS)
+                        .allocationId(allocationId).build()))
+                .build();
     }
 
     @Test

@@ -3,7 +3,11 @@ package com.techmap.learning.knowledgecheck;
 import static com.techmap.learning.knowledgecheck.KnowledgeCheckDraft.*;
 import static com.techmap.learning.knowledgecheck.KnowledgeCheckDraftService.*;
 
+import com.techmap.roadmap.entity.Node;
 import com.techmap.roadmap.entity.RoadMap;
+import com.techmap.roadmap.entity.RoadmapDraft;
+import com.techmap.roadmap.service.NodeContentSourceResolver;
+import java.util.List;
 import com.techmap.roadmap.repository.impl.RoadMapRepository;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -20,11 +24,15 @@ public final class StoredNodeKnowledgeCheckSource implements SourcePort {
     private final org.springframework.data.mongodb.core.MongoTemplate mongo;
     private final KnowledgeCheckSourceTransactions transactions;
 
-    public StoredNodeKnowledgeCheckSource(RoadMapRepository roadmaps) { this(roadmaps, null, null); }
+    private final NodeContentSourceResolver sources;
     @org.springframework.beans.factory.annotation.Autowired
     public StoredNodeKnowledgeCheckSource(RoadMapRepository roadmaps,
-            org.springframework.data.mongodb.core.MongoTemplate mongo, KnowledgeCheckSourceTransactions transactions) {
-        this.roadmaps = roadmaps; this.mongo = mongo; this.transactions = transactions;
+            org.springframework.data.mongodb.core.MongoTemplate mongo, KnowledgeCheckSourceTransactions transactions,
+            NodeContentSourceResolver sources) {
+        this.roadmaps = roadmaps;
+        this.mongo = mongo;
+        this.transactions = transactions;
+        this.sources = sources;
     }
     public SourceRef current(Actor actor, String roadmapId, String nodeId, String versionId) {
         if (versionId == null || versionId.isBlank()) return current(actor, roadmapId, nodeId);
@@ -35,7 +43,8 @@ public final class StoredNodeKnowledgeCheckSource implements SourcePort {
         owned(actor, roadmapId);
         if (mongo == null) return java.util.List.of();
         var query = org.springframework.data.mongodb.core.query.Query.query(
-                org.springframework.data.mongodb.core.query.Criteria.where("roadmapId").is(roadmapId))
+                org.springframework.data.mongodb.core.query.Criteria.where("roadmapId").is(roadmapId)
+                        .and("ownerId").exists(true))
                 .with(org.springframework.data.domain.Sort.by(org.springframework.data.domain.Sort.Direction.DESC, "publishedAt"));
         return mongo.find(query, RoadmapPublishedSource.class).stream().map(RoadmapPublishedSource::summary).toList();
     }
@@ -45,12 +54,13 @@ public final class StoredNodeKnowledgeCheckSource implements SourcePort {
         loadForEditing(actor, expected);
         return transactions.write(actor.userId(), expected, () -> {
             var roadmap = owned(actor, expected.roadmapId());
-            if (!snapshot(actor, expected.roadmapId(), expected.nodeId()).ref().equals(expected))
+            var draft = mongo.findById(expected.roadmapId(), RoadmapDraft.class);
+            if (draft == null || !matchesDraftRevision(draft, expected))
                 throw new DraftException(Reason.SOURCE_CHANGED);
             var version = new RoadmapPublishedSource(java.util.UUID.randomUUID().toString(), expected.roadmapId(),
-                    actor.userId(), roadmap.getName(), roadmap.getDescription(), java.util.List.copyOf(roadmap.getNodes()),
-                    java.util.List.copyOf(roadmap.getEdges()), java.util.List.copyOf(roadmap.getResources()),
-                    roadmap.getSourceRevision(), java.time.Instant.now());
+                    actor.userId(), draft.getName(), draft.getDescription(), List.copyOf(draft.getNodes()),
+                    List.copyOf(Objects.requireNonNullElse(draft.getEdges(), List.of())), List.copyOf(roadmap.getResources()),
+                    draft.getCheckpointSequence(), java.time.Instant.now());
             mongo.insert(version); // only insertion is exposed; Draft changes never update this document
             return version.summary();
         });
@@ -59,7 +69,8 @@ public final class StoredNodeKnowledgeCheckSource implements SourcePort {
         if (mongo == null) throw new DraftException(Reason.SOURCE_UNAVAILABLE);
         owned(actor, roadmapId);
         var query = org.springframework.data.mongodb.core.query.Query.query(
-                org.springframework.data.mongodb.core.query.Criteria.where("_id").is(versionId).and("roadmapId").is(roadmapId));
+                org.springframework.data.mongodb.core.query.Criteria.where("_id").is(versionId).and("roadmapId").is(roadmapId)
+                        .and("ownerId").exists(true));
         var version = mongo.findOne(query, RoadmapPublishedSource.class);
         if (version == null) throw new DraftException(Reason.NOT_FOUND);
         return version;
@@ -100,13 +111,27 @@ public final class StoredNodeKnowledgeCheckSource implements SourcePort {
             throw new DraftException(Reason.INVALID_REQUEST);
         }
         RoadMap roadmap = owned(actor, roadmapId);
-        var node = roadmap.getNodes().stream().filter(n -> nodeId.equals(n.getNodeId())).findFirst()
-                .orElseThrow(() -> new DraftException(Reason.NOT_FOUND));
+        var draft = sources.draft(roadmap);
+        var node = findNode(draft, nodeId);
+        if (node == null) throw new DraftException(Reason.NOT_FOUND);
         String raw = Objects.requireNonNullElse(node.getContent(), "");
-        return new SourceSnapshot(new SourceRef(roadmapId, nodeId, SourceKind.DRAFT,
-                "draft-r" + (roadmap.getSourceRevision() == null ? "legacy" : roadmap.getSourceRevision()) + ":" + fingerprint(raw), null),
+        return new SourceSnapshot(new SourceRef(roadmapId, nodeId, SourceKind.DRAFT, draftRevision(raw), null),
                 plainText(raw), roadmap.getOwnerId());
     }
+    static Node findNode(RoadmapDraft draft, String nodeId) {
+        return Objects.requireNonNullElse(draft.getNodes(), List.<Node>of()).stream()
+                .filter(node -> node != null && nodeId.equals(node.getNodeId())).findFirst().orElse(null);
+    }
+
+    private static boolean matchesDraftRevision(RoadmapDraft draft, SourceRef ref) {
+        var node = findNode(draft, ref.nodeId());
+        return node != null && draftRevision(node.getContent()).equals(ref.revision());
+    }
+
+    static String draftRevision(String content) {
+        return "draft-content:" + fingerprint(Objects.requireNonNullElse(content, ""));
+    }
+
     static String plainText(String raw) {
         return HtmlUtils.htmlUnescape(raw
                 .replaceAll("(?is)<(script|style|iframe)\\b[^>]*>.*?</\\1\\s*>", " ")

@@ -19,6 +19,8 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.web.context.WebApplicationContext;
 import org.springframework.web.servlet.config.annotation.EnableWebMvc;
 
+import java.time.Instant;
+
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
@@ -35,6 +37,9 @@ class ClassControllerTest {
     @Import({ClassController.class, SecurityConfig.class, JwtAuthenticationEntryPoint.class, GlobalExceptionHandler.class})
     static class Config {
         @Bean ClassService classService() { return mock(ClassService.class); }
+        @Bean ClassesDashboardService classesDashboardService() { return mock(ClassesDashboardService.class); }
+        @Bean ClassLearningProgressService classLearningProgressService() { return mock(ClassLearningProgressService.class); }
+        @Bean StudentClassLeaderboardService studentClassLeaderboardService() { return mock(StudentClassLeaderboardService.class); }
         @Bean com.fasterxml.jackson.databind.ObjectMapper objectMapper() {
             return new com.fasterxml.jackson.databind.ObjectMapper().findAndRegisterModules();
         }
@@ -42,10 +47,11 @@ class ClassControllerTest {
 
     @Autowired WebApplicationContext context;
     @Autowired ClassService service;
+    @Autowired ClassLearningProgressService learningProgress;
     MockMvc mvc;
 
     @BeforeEach void setup() {
-        reset(service);
+        reset(service, learningProgress);
         mvc = webAppContextSetup(context).apply(springSecurity()).build();
     }
 
@@ -67,6 +73,22 @@ class ClassControllerTest {
         mvc.perform(delete("/api/classes/c1/students/s1").with(as("STUDENT")))
                 .andExpect(status().isForbidden());
         verifyNoInteractions(service);
+    }
+
+    @Test void classLearningProgressIsTeacherOnlyAndPassesAllocationFilters() throws Exception {
+        mvc.perform(get("/api/classes/c1/learning-progress").with(as("STUDENT")))
+                .andExpect(status().isForbidden());
+        verifyNoInteractions(learningProgress);
+
+        when(learningProgress.get(eq("c1"), eq("a1"), eq("Learner"), eq("IN_PROGRESS"), eq(true), eq(1), eq(10), eq("caller")))
+                .thenReturn(new ClassLearningProgressDtos.LearningProgressResponse("c1", Instant.EPOCH,
+                        new ClassLearningProgressDtos.ProgressSummary(0, 1, "AVAILABLE"), java.util.List.of(), null, 1, 10, 0));
+        mvc.perform(get("/api/classes/c1/learning-progress").with(as("TEACHER"))
+                        .queryParam("allocationId", "a1").queryParam("q", "Learner")
+                        .queryParam("learningStatus", "IN_PROGRESS").queryParam("overdue", "true")
+                        .queryParam("page", "1").queryParam("size", "10"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.result.classId").value("c1"));
+        verify(learningProgress).get("c1", "a1", "Learner", "IN_PROGRESS", true, 1, 10, "caller");
     }
 
     @Test void teachersCannotUseStudentEnrollmentEndpoints() throws Exception {

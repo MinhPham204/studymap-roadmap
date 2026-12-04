@@ -2,6 +2,8 @@ package com.techmap.classes;
 
 import com.techmap.learning.entity.AssignmentSubmission;
 import com.techmap.roadmap.entity.RoadmapActivityAttachment.AssetType;
+import com.techmap.shared.exception.AppException;
+import com.techmap.shared.exception.ErrorCode;
 import com.techmap.roadmap.service.impl.RoadmapVersionService;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.mongodb.core.MongoTemplate;
@@ -13,6 +15,7 @@ import java.util.List;
 import java.util.stream.IntStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -308,6 +311,26 @@ class ClassesDashboardServiceTest {
         assertThat(rows.get(0).rank()).isEqualTo(1);
         assertThat(rows.get(1).provisional()).isTrue();
         assertThat(rows.get(1).rank()).isNull();
+    }
+
+    @Test
+    void classMemberStudentCanReadLeaderboardWhileOutsiderIsRejected() {
+        var classroom = classroom("class-a");
+        classroom.setOwnerId("teacher");
+        classroom.setStudents(List.of(new Classroom.Student("student", "Student", Instant.EPOCH)));
+        when(mongo.findById("class-a", Classroom.class)).thenReturn(classroom);
+        when(mongo.find(any(Query.class), eq(ClassRoadmapAllocation.class))).thenReturn(List.of());
+        when(mongo.find(any(Query.class), eq(com.techmap.roadmap.entity.NodeProgressTracking.class))).thenReturn(List.of());
+        when(mongo.find(any(Query.class), eq(com.techmap.learning.entity.QuizAttempt.class))).thenReturn(List.of());
+        when(mongo.find(any(Query.class), eq(AssignmentSubmission.class))).thenReturn(List.of());
+
+        var rows = service.leaderboard("class-a", "student");
+        assertThat(rows).hasSize(1);
+        assertThat(rows.get(0).studentId()).isEqualTo("student");
+
+        assertThatThrownBy(() -> service.leaderboard("class-a", "outsider"))
+                .isInstanceOf(AppException.class)
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.CANNOT_ACCESS_RESOURCE);
     }
 
     @Test

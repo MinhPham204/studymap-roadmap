@@ -17,6 +17,7 @@ import com.techmap.roadmap.repository.impl.RoadMapRepository;
 import com.techmap.roadmap.dto.response.roadmap.RoadmapPublishedResponse;
 import com.techmap.roadmap.entity.Node;
 import com.techmap.roadmap.controller.RoadmapNodeChatSourceController;
+import com.techmap.roadmap.service.NodeContentSourceResolver;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.annotation.Bean;
@@ -126,8 +127,10 @@ class PersonalLearningSecurityTest {
         @Bean FlashcardStudentController flashcards(FlashcardService service) { return new FlashcardStudentController(service); }
         @Bean StudentAssignmentController assignments(IAssignmentService service, IAssignmentSubmissionService submissions) { return new StudentAssignmentController(service, submissions); }
         @Bean MyLearningController myLearning(MyLearningService service) { return new MyLearningController(service); }
-        @Bean RoadmapNodeChatSourceController nodeChatSource(RoadMapRepository repository, MyLearningAccess access) {
-            return new RoadmapNodeChatSourceController(repository, access);
+        @Bean NodeContentSourceResolver nodeContentSourceResolver() { return mock(NodeContentSourceResolver.class); }
+        @Bean RoadmapNodeChatSourceController nodeChatSource(RoadMapRepository repository, MyLearningAccess access,
+                NodeContentSourceResolver sources) {
+            return new RoadmapNodeChatSourceController(repository, access, sources);
         }
     }
 }

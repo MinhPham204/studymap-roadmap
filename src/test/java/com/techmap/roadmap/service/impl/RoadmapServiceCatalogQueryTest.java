@@ -1,5 +1,9 @@
 package com.techmap.roadmap.service.impl;
 
+import com.techmap.roadmap.dto.response.roadmap.RoadmapProgressResponse;
+import com.techmap.roadmap.dto.response.roadmap.RoadmapResponse;
+import com.techmap.roadmap.dto.response.roadmap.RoadmapSourceResponse;
+import com.techmap.roadmap.dto.response.roadmapcategory.RoadmapCategoryResponse;
 import com.techmap.roadmap.entity.RoadMap;
 import com.techmap.roadmap.enums.EAccessStatusRoadmap;
 import com.techmap.roadmap.mapper.RoadmapMapper;
@@ -31,6 +35,7 @@ import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import java.time.Instant;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -107,20 +112,117 @@ class RoadmapServiceCatalogQueryTest {
 
     // ---- compatibility: no new parameters keeps the old repository path ----
 
-    @Test
-    void classAllocationsAreSortedAndPaginatedTogetherWithDirectShares() {
-        var assigned = List.of(
-                com.techmap.roadmap.dto.response.roadmap.RoadmapResponse.builder().id("same").allocationId("b").name("Beta").build(),
-                com.techmap.roadmap.dto.response.roadmap.RoadmapResponse.builder().id("same").allocationId("a").name("Alpha").build());
-        when(classRoadmapAllocationService.listSharedRoadmaps("user-1", null, null)).thenReturn(assigned);
+    // ---- shared list: one item per roadmap, one source per way of reaching it ----
+
+    private static RoadmapResponse classRow(String roadmapId, String allocationId, String className, String name,
+            int done, String updatedAt) {
+        var progress = RoadmapProgressResponse.builder().done(done).total(8).build();
+        return RoadmapResponse.builder().id(roadmapId).name(name).nodes(List.of()).edges(List.of())
+                .classId("class-" + allocationId).className(className).allocationId(allocationId).progress(progress)
+                .updatedAt(Instant.parse(updatedAt))
+                .category(RoadmapCategoryResponse.builder().id(CATEGORY_ID).build())
+                .sources(List.of(RoadmapSourceResponse.builder().kind(RoadmapSourceResponse.Kind.CLASS)
+                        .classId("class-" + allocationId).className(className).allocationId(allocationId)
+                        .progress(progress).build()))
+                .build();
+    }
+
+    /** One directly shared roadmap whose working name differs from the Published name. */
+    private void directShare(String roadmapId) {
         when(roadMapRepository.findSharedRoadmaps(eq("user-1"), any(Pageable.class)))
-                .thenReturn(new PageImpl<>(List.of(roadmap("direct"))));
-        var result = roadmapService.getAccessibleRoadmaps(2, 1, null, null, "name");
-        assertThat(result.getTotalElements()).isEqualTo(3);
-        assertThat(result.getTotalPages()).isEqualTo(3);
-        assertThat(result.getData()).extracting(com.techmap.roadmap.dto.response.roadmap.RoadmapResponse::getAllocationId)
-                .containsExactly("b");
+                .thenReturn(new PageImpl<>(List.of(roadmap(roadmapId))));
+        when(roadmapMapper.toRoadmapResponse(any(RoadMap.class))).thenAnswer(i -> RoadmapResponse.builder()
+                .id(roadmapId).name("Secret Draft").totalStar(0)
+                .progress(RoadmapProgressResponse.builder().done(1).total(9).build())
+                .updatedAt(Instant.parse("2026-12-31T00:00:00Z")).build());
+    }
+
+    private void assigned(RoadmapResponse... rows) {
+        when(classRoadmapAllocationService.listSharedRoadmaps("user-1", null, null)).thenReturn(List.of(rows));
+    }
+
+    @Test
+    void twoClassesAndADirectShareBecomeOneItemWithSeparateProgress() {
+        directShare("shared");
+        assigned(classRow("shared", "b", "Beta class", "Published name", 3, "2026-11-02T00:00:00Z"),
+                classRow("shared", "a", "Alpha class", "Published name", 0, "2026-11-02T00:00:00Z"));
+
+        var result = roadmapService.getAccessibleRoadmaps(1, 6, null, null, null);
+
+        assertThat(result.getTotalElements()).isEqualTo(1);
+        var item = result.getData().getFirst();
+        assertThat(item.getName()).isEqualTo("Published name");
+        assertThat(item.getSources()).extracting(RoadmapSourceResponse::getKind).containsExactly(
+                RoadmapSourceResponse.Kind.CLASS, RoadmapSourceResponse.Kind.CLASS, RoadmapSourceResponse.Kind.DIRECT);
+        assertThat(item.getSources()).extracting(RoadmapSourceResponse::getAllocationId).containsExactly("a", "b", null);
+        assertThat(item.getSources()).extracting(source -> source.getProgress().getDone()).containsExactly(0, 3, 1);
+        assertThat(item.getProgress()).isNull();
+        assertThat(item.getClassId()).isNull();
+        assertThat(item.getClassName()).isNull();
+        assertThat(item.getAllocationId()).isNull();
+        assertThat(item.getNodes()).isNull();
+        assertThat(item.getUpdatedAt()).isEqualTo(Instant.parse("2026-11-02T00:00:00Z"));
         verify(roadMapRepository).findSharedRoadmaps("user-1", Pageable.unpaged());
+    }
+
+    @Test
+    void totalCountsRoadmapsAndOneRoadmapIsNeverSplitAcrossPages() {
+        when(roadMapRepository.findSharedRoadmaps(eq("user-1"), any(Pageable.class))).thenReturn(Page.empty());
+        when(classRoadmapAllocationService.listSharedRoadmaps("user-1", null, null)).thenAnswer(call -> List.of(
+                classRow("one", "a", "A", "Beta", 0, "2026-11-01T00:00:00Z"),
+                classRow("two", "d", "D", "Alpha", 0, "2026-11-03T00:00:00Z"),
+                classRow("one", "b", "B", "Beta", 0, "2026-11-01T00:00:00Z"),
+                classRow("one", "c", "C", "Beta", 0, "2026-11-01T00:00:00Z")));
+
+        var first = roadmapService.getAccessibleRoadmaps(1, 1, null, null, "name");
+        var second = roadmapService.getAccessibleRoadmaps(2, 1, null, null, "name");
+
+        assertThat(first.getTotalElements()).isEqualTo(2);
+        assertThat(first.getTotalPages()).isEqualTo(2);
+        assertThat(first.getData()).extracting(RoadmapResponse::getId).containsExactly("two");
+        assertThat(second.getData()).singleElement().satisfies(item -> assertThat(item.getSources()).hasSize(3));
+        assertThat(roadmapService.getAccessibleRoadmaps(1, 6, null, null, "updated").getData())
+                .extracting(RoadmapResponse::getId).containsExactly("two", "one");
+    }
+
+    @Test
+    void aSingleAssignmentKeepsItsClassContextOnTheItem() {
+        when(roadMapRepository.findSharedRoadmaps(eq("user-1"), any(Pageable.class))).thenReturn(Page.empty());
+        assigned(classRow("one", "a", "A", "Published name", 2, "2026-11-01T00:00:00Z"));
+
+        var item = roadmapService.getAccessibleRoadmaps(1, 6, null, null, null).getData().getFirst();
+
+        assertThat(item.getClassId()).isEqualTo("class-a");
+        assertThat(item.getAllocationId()).isEqualTo("a");
+        assertThat(item.getProgress().getDone()).isEqualTo(2);
+        assertThat(item.getSources()).hasSize(1);
+    }
+
+    @Test
+    void searchAndCategoryMatchThePublishedPartAndKeepEverySource() {
+        directShare("shared");
+        when(classRoadmapAllocationService.listSharedRoadmaps("user-1", null, null)).thenAnswer(call -> List.of(
+                classRow("shared", "a", "A", "Published name", 0, "2026-11-01T00:00:00Z")));
+
+        assertThat(roadmapService.getAccessibleRoadmaps(1, 6, "Secret Draft", null, null).getData()).isEmpty();
+        assertThat(roadmapService.getAccessibleRoadmaps(1, 6, ".*", null, null).getData()).isEmpty();
+        assertThat(roadmapService.getAccessibleRoadmaps(1, 6, " published ", CATEGORY_ID, null).getData())
+                .singleElement().satisfies(item -> assertThat(item.getSources()).hasSize(2));
+        assertThat(roadmapService.getAccessibleRoadmaps(1, 6, null, "another", null).getData()).isEmpty();
+    }
+
+    @Test
+    void withoutAssignmentsEveryDirectShareCarriesItsOwnSingleSource() {
+        directShare("direct");
+
+        var item = roadmapService.getAccessibleRoadmaps(1, 6, null, null, null).getData().getFirst();
+
+        assertThat(item.getSources()).singleElement().satisfies(source -> {
+            assertThat(source.getKind()).isEqualTo(RoadmapSourceResponse.Kind.DIRECT);
+            assertThat(source.getAllocationId()).isNull();
+            assertThat(source.getProgress().getDone()).isEqualTo(1);
+        });
+        assertThat(item.getProgress().getDone()).isEqualTo(1);
     }
 
     @Test

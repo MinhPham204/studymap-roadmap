@@ -29,6 +29,7 @@ import com.techmap.roadmap.entity.RoadmapActivityAttachment;
 import com.techmap.roadmap.entity.Node;
 import com.techmap.roadmap.entity.RoadMap;
 import com.techmap.roadmap.entity.RoadMapAccessPermission;
+import com.techmap.roadmap.enums.EAccessStatusRoadmap;
 import com.techmap.roadmap.enums.ERoadMapPermission;
 import com.techmap.roadmap.grpc.client.IProfileGrpcClient;
 import com.techmap.roadmap.repository.impl.RoadMapRepository;
@@ -792,7 +793,8 @@ public class QuizServiceImpl implements QuizService {
   private List<RoadMap> resolveStudentScopedRoadmaps(List<RoadMap> accessibleRoadmaps, String roadmapId, String nodeId) {
     if (StringUtils.hasText(roadmapId)) {
       RoadMap roadmap = getRoadMapById(roadmapId);
-      boolean hasAccess = accessibleRoadmaps.stream().anyMatch(item -> Objects.equals(item.getId(), roadmapId));
+      boolean hasAccess = roadmap.getScope() == EAccessStatusRoadmap.PUBLIC
+          || accessibleRoadmaps.stream().anyMatch(item -> Objects.equals(item.getId(), roadmapId));
       if (!hasAccess) {
         throw new AppException(ErrorCode.ACCESS_DENIED);
       }

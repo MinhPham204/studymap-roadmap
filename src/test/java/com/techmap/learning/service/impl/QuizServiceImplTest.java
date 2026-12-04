@@ -21,6 +21,7 @@ import com.techmap.learning.repository.QuizAttemptRepository;
 import com.techmap.learning.repository.QuizRepository;
 import com.techmap.roadmap.entity.Node;
 import com.techmap.roadmap.entity.RoadMap;
+import com.techmap.roadmap.enums.EAccessStatusRoadmap;
 import com.techmap.roadmap.repository.impl.RoadMapRepository;
 import com.techmap.roadmap.service.impl.RoadmapVersionService;
 import org.junit.jupiter.api.Test;
@@ -322,6 +323,69 @@ class QuizServiceImplTest {
     assertThat(results.getFirst().getUserStatus().getHighestScore()).isEqualByComparingTo("90");
     assertThat(results.getFirst().getUserStatus().getAttemptsCount()).isEqualTo(3);
     assertThat(results.getFirst().getUserStatus().getAttemptsLeft()).isEqualTo(2);
+  }
+
+  @Test
+  void studentCanListPublishedNodeQuizFromPublicRoadmapWithoutAllocation() {
+    String studentId = "student-1";
+    String roadmapId = "roadmap-1";
+    RoadMap roadmap = RoadMap.builder().ownerId("teacher-1").scope(EAccessStatusRoadmap.PUBLIC).build();
+    roadmap.setId(roadmapId);
+    var attachment = com.techmap.roadmap.entity.RoadmapActivityAttachment.builder()
+        .logicalActivityId("activity-1").scope(com.techmap.roadmap.entity.RoadmapActivityAttachment.Scope.NODE)
+        .nodeId("node-1").assetType(com.techmap.roadmap.entity.RoadmapActivityAttachment.AssetType.QUIZ)
+        .assetId("quiz-1").build();
+    var published = com.techmap.roadmap.dto.response.roadmap.RoadmapPublishedResponse.builder()
+        .roadmapId(roadmapId).name("Public roadmap")
+        .nodes(List.of(Node.builder().nodeId("node-1").label("Node 1").build()))
+        .attachments(List.of(attachment)).build();
+    Quiz quiz = Quiz.builder().title("Published quiz").build();
+    quiz.setId("quiz-1");
+    QuizDetailResponse detail = QuizDetailResponse.builder().id("quiz-1").title("Published quiz").build();
+    when(roadMapRepository.findByPermissions_UserIdAndIsDeletedFalse(studentId)).thenReturn(List.of());
+    when(roadMapRepository.findByIdAndIsDeletedFalse(roadmapId)).thenReturn(Optional.of(roadmap));
+    when(roadmapVersionService.getCurrent(roadmapId)).thenReturn(published);
+    when(quizRepository.findByIdAndNotDeleted("quiz-1")).thenReturn(Optional.of(quiz));
+    when(quizMapper.toDetailResponse(quiz)).thenReturn(detail);
+    when(quizAttemptRepository.findQuizIdsWithInProgressAttempt(List.of("quiz-1"), studentId)).thenReturn(List.of());
+    when(quizAttemptRepository.findSubmittedAttemptsForQuizIds(List.of("quiz-1"), studentId)).thenReturn(List.of());
+
+    var result = quizService.getVisibleQuizzesByNode("node-1", studentId, roadmapId, null, null);
+
+    assertThat(result).extracting(QuizDetailResponse::getId).containsExactly("quiz-1");
+    assertThat(result.getFirst().getRoadmapName()).isEqualTo("Public roadmap");
+  }
+
+  @Test
+  void studentCanListPublishedNodeQuizWithValidAllocation() {
+    String studentId = "student-1";
+    String roadmapId = "roadmap-1";
+    String allocationId = "allocation-1";
+    var allocation = ClassRoadmapAllocation.builder().id(allocationId).classId("class-1").roadmapId(roadmapId).build();
+    var attachment = com.techmap.roadmap.entity.RoadmapActivityAttachment.builder()
+        .logicalActivityId("activity-1").scope(com.techmap.roadmap.entity.RoadmapActivityAttachment.Scope.NODE)
+        .nodeId("node-1").assetType(com.techmap.roadmap.entity.RoadmapActivityAttachment.AssetType.QUIZ)
+        .assetId("quiz-1").build();
+    var published = com.techmap.roadmap.dto.response.roadmap.RoadmapPublishedResponse.builder()
+        .roadmapId(roadmapId).name("Allocated roadmap")
+        .nodes(List.of(Node.builder().nodeId("node-1").label("Node 1").build()))
+        .attachments(List.of(attachment)).build();
+    Quiz quiz = Quiz.builder().title("Published quiz").build();
+    quiz.setId("quiz-1");
+    when(classRoadmapAllocationService.requireLearnerAllocationForRoadmap(allocationId, roadmapId, studentId))
+        .thenReturn(allocation);
+    when(roadmapVersionService.getCurrent(roadmapId)).thenReturn(published);
+    when(classActivityPlacementService.listForLearner("class-1", allocationId, studentId)).thenReturn(List.of());
+    when(quizRepository.findByIdAndNotDeleted("quiz-1")).thenReturn(Optional.of(quiz));
+    when(quizMapper.toDetailResponse(quiz)).thenReturn(QuizDetailResponse.builder().id("quiz-1").build());
+    when(quizAttemptRepository.findQuizIdsWithInProgressAttempt(List.of("quiz-1"), studentId)).thenReturn(List.of());
+    when(quizAttemptRepository.findSubmittedAttemptsForQuizIds(List.of("quiz-1"), studentId)).thenReturn(List.of());
+
+    var result = quizService.getVisibleQuizzesByNode("node-1", studentId, roadmapId, allocationId, null);
+
+    assertThat(result).extracting(QuizDetailResponse::getId).containsExactly("quiz-1");
+    verify(classRoadmapAllocationService, times(2))
+        .requireLearnerAllocationForRoadmap(allocationId, roadmapId, studentId);
   }
 
   @Test
