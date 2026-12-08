@@ -88,7 +88,7 @@ docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build roa
 docker compose -f docker-compose.yml -f docker-compose.dev.yml logs --tail 100 roadmap-service
 ```
 
-Root Compose overrides MongoDB to `mongodb:27017/roadmap-db` and Storage HTTP to its container address. See [StudyMap setup](https://github.com/MinhPham204/StudyMap#readme) for databases/Keycloak. Payment and other integration dependencies must be reachable for the operations using them, even when not declared as startup dependencies.
+Root Compose overrides MongoDB to `mongodb:27017/roadmap-db` and Storage HTTP to its container address. See [StudyMap setup](https://github.com/MinhPham204/studymap-platform#readme) for databases/Keycloak. Payment and other integration dependencies must be reachable for the operations using them, even when not declared as startup dependencies.
 
 From **roadmap-service**, with Java 21 and infrastructure available:
 
@@ -117,4 +117,4 @@ Multipart defaults are 5 MB per file/request in the current YAML; this is separa
 
 [notify-studymap.yml](.github/workflows/notify-studymap.yml) sends `roadmap-service-main-updated` on `main` pushes or manual runs when `STUDYMAP_DISPATCH_TOKEN` is configured. Otherwise it warns/skips.
 
-StudyMap's published updater tracks Roadmap `main`, records the gitlink on its default branch, and supports 15-minute scheduled checks/manual runs. [Roadmap main](https://github.com/MinhPham204/roadmap-service/tree/main) opens the branch directly.
+StudyMap's published updater tracks Roadmap `main`, records the gitlink on its default branch, and supports 15-minute scheduled checks/manual runs. [Roadmap main](https://github.com/MinhPham204/studymap-roadmap/tree/main) opens the branch directly.

@@ -67,3 +67,8 @@ skills-lock.json
 roadmap_service.js
 seed_*.js
 *.mongodb.js
+
+# Local environment files (examples are tracked)
+.env
+.env.*
+!.env.example
