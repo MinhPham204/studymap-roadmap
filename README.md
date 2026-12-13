@@ -1,120 +1,110 @@
-# Roadmap Service
+# studymap-roadmap
 
-StudyMap's roadmap and learning backend. Two contexts share this deployable: `com.techmap.roadmap` for roadmap graphs, sharing, progress, notes, interactions, focus/glossary; and `com.techmap.learning` for quizzes, attempts, assignments, submissions, and flashcards.
+Core service of [StudyMap](https://github.com/MinhPham204/studymap-platform), a learning platform built around visual roadmaps. It owns the roadmaps and everything that happens on them: versions, learning activities, classes and the community forum.
 
-HTTP **8083**, servlet context **`/road-map`**; gRPC **9083**. Current stack: Java 21, Spring Boot **3.5.4**, Spring Data MongoDB, Redis, gRPC, OpenFeign/HTTP clients, Apache POI, and SpringDoc. This README was checked against workspace source on 2026-10-22.
+**Stack:** Java 21 · Spring Boot 3.5.4 · MongoDB · Redis (cache, Streams, Pub/Sub) · RabbitMQ · gRPC · Apache POI · jsoup · Caffeine
 
-## Persistence and communication
+## Modules
 
-- MongoDB database **`roadmap-db`** in StudyMap's `memap-mongo`, also used by Hocuspocus. Graph nodes/edges are embedded in roadmap documents; learning and collaboration-related records use their own collections.
-- The configured Spring cache manager is **Redis**, with 10-minute TTL and null caching disabled. Caffeine imports/dependencies do not make the current configuration an automatic two-layer cache.
-- Hocuspocus publishes `DOCUMENT_UPDATED` snapshots to Redis stream **`roadmap-document-updates`**; Roadmap's consumer persists changes. The Hocuspocus WebSocket server itself listens on 1234 as a separate process.
-- Notification events use Redis stream **`notification_stream`**. This service does not implement RabbitMQ notification publishing.
-- gRPC clients reach Profile (9082) and Storage (9088); this service exposes Roadmap gRPC on 9083 for AI/Storage clients.
-- HTTP integrations call Payment for subscription lookup, Profile for user lookup, and Storage for file operations. Roadmap does not connect directly to MinIO; object-store credentials belong in Storage.
+The service is one deployable application divided into three modules:
 
-## HTTP paths
-
-Direct base: `http://localhost:8083/road-map`. Gateway base: `http://localhost:8090/roadmap`. Gateway rewrites `/roadmap/...` to `/road-map/...`; append the relative paths below once.
-
-| API area | Actual relative paths / examples |
+| Package | Responsibility |
 | --- | --- |
-| Roadmap creation | POST `/api/roadmap`; POST `/api/roadmap/ai-generated` |
-| Lists and reads | GET `/api/roadmap/my-roadmap`, `/api/roadmap/accessible`, `/api/roadmap/{roadmapId}` |
-| Public-content reads | GET `/api/roadmap/public`, `/api/roadmap/public/{roadmapId}` |
-| Graph/info updates | PATCH `/api/roadmap/node/{roadmapId}`, `/api/roadmap/node/status/{roadmapId}`, `/api/roadmap/edge/{roadmapId}`, `/api/roadmap/info/{roadmapId}` |
-| Scope/image/resources | `/api/roadmap/{roadmapId}/scope`, `/api/roadmap/image/{roadmapId}`, `/api/roadmap/{roadmapId}/resources` |
+| `com.techmap.roadmap` | Roadmap graph, drafts and published versions, categories, permissions, comments, glossary, notes, progress, study time |
+| `com.techmap.learning` | Quizzes and attempts, assignments and grading, flashcards, content library, AI knowledge checks, My Learning, Community |
+| `com.techmap.classes` | Classes, groups, announcements, roadmap allocations, deadlines, class dashboard, audit log |
+
+### Features
+
+- **Draft and publish.** Teachers edit one shared draft. Publishing creates an immutable version, and classes stay on the version they were assigned.
+- **Learning activities on nodes.** Quizzes, assignments and flashcards are attached to roadmap nodes. A video can require a quiz before the student continues.
+- **AI knowledge checks.** The [AI service](https://github.com/MinhPham204/studymap-ai) drafts questions or flashcards from a lesson; the teacher edits, approves and publishes them.
+- **Assessment analytics.** Student scores and per-question results for one class or for self-study, limited to the students the teacher may see.
+- **Class allocation.** A roadmap is assigned to a class or group with a schedule, required items and redo requests. Deadline reminders go out as notifications.
+- **Community.** Topics, posts, replies, reactions, accent-insensitive search, images and clips, reports and admin moderation.
+- **Spreadsheet import** of roadmap members and flashcards.
+
+## How it works with other services
+
+```mermaid
+flowchart LR
+    Collab[studymap-collab] -->|draft checkpoints| Stream[(Redis Streams)] --> Roadmap[studymap-roadmap]
+    Roadmap -->|save confirmed| Collab
+    Roadmap -->|notification_stream| Notification[studymap-notification]
+    Roadmap -->|generate questions| AI[studymap-ai]
+    Roadmap -.->|embedding sync, optional| Rabbit[[RabbitMQ]] -.-> AI
+    Roadmap -->|gRPC| Profile[studymap-profile]
+    Roadmap <-->|gRPC| Storage[studymap-storage]
+    Roadmap -->|plan limits| Payment[studymap-payment]
+    Roadmap --> Mongo[(MongoDB)]
+```
+
+1. [studymap-collab](https://github.com/MinhPham204/studymap-collab) sends draft checkpoints to the `roadmap-document-updates` stream. This service writes the draft to MongoDB, then confirms the save. Unprocessed checkpoints are picked up again.
+2. When embedding sync is enabled (`app.embedding-sync.dispatcher-enabled`, off by default), lesson changes go through an outbox to RabbitMQ so the AI service can update its vectors.
+3. The storage service asks this service over gRPC whether a user may open a file used in a roadmap, quiz attempt or community post.
+4. Creating a roadmap checks the limit of the owner's plan in the payment service.
+
+## API
+
+Base URL: `http://localhost:8083/road-map`, or `http://localhost:8090/roadmap` through the [gateway](https://github.com/MinhPham204/studymap-gateway).
+
+| Area | Base paths |
+| --- | --- |
+| Roadmaps, permissions, comments, glossary, notes | `/api/roadmap` |
+| Draft and versions | `/api/roadmap/{roadmapId}/draft`, `/publish`, `/published`, `/versions` |
 | Categories | `/api/roadmap-category` |
-| Sharing/permissions | `/api/roadmap/scope/user/{roadmapId}`, `/api/roadmap/{roadmapId}/teachers`, `/students`, `/permissions` |
-| Spreadsheet membership import | POST `/api/roadmap/{roadmapId}/permissions/import`; import-job status endpoints |
-| Notes/comments/reactions/glossary | Under `/api/roadmap/{roadmapId}/notes`, `/comments`, `/reactions`, `/glossary`, plus node/comment-specific routes |
-| Progress | `/api/roadmap-tracking-progress/{roadmapId}` and node/reset/done variants |
-| Focus sessions | `/api/roadmap/{roadmapId}/focus-tracking/sessions`, `/api/roadmap/focus-tracking/sessions`, `/api/roadmap/focus-tracking/statistics` |
-| Teacher quiz management | `/api/v1/quizzes`, `/api/v1/quizzes/{quizId}/questions` |
-| Student quiz lifecycle | `/api/v1/quizzes/{quizId}/attempts/start`, `/api/v1/quiz-attempts/{attemptId}/auto-save`, `/api/v1/quiz-attempts/{attemptId}/submit` |
-| Other attempt APIs | `/api/v1/quizzes/{quizId}/attempts`, `/api/v1/attempts/{attemptId}`, statistics and result routes |
-| Assignments | `/api/roadmap/{roadmapId}/assignments`, `/api/assignment/{id}`, `/api/assignment/workspace`, submit/submission/grading routes |
-| Teacher flashcards | `/api/v1/flashcard-sets` |
-| Student flashcards | `/api/v1/student/flashcards` |
+| Progress and study time | `/api/roadmap-tracking-progress`, `/api/roadmap/{roadmapId}/focus-tracking`, `/api/roadmaps/{roadmapId}/nodes/{nodeId}/resources/{resourceId}/study` |
+| Quizzes and attempts | `/api/v1/quizzes`, `/api/v1/quiz-attempts` |
+| Assignments | `/api/roadmap/{roadmapId}/assignments`, `/api/assignment` |
+| Flashcards | `/api/v1/flashcard-sets`, `/api/v1/student/flashcards` |
+| AI knowledge checks | `/api/v1/knowledge-check` |
+| Content library, My Learning | `/api/v1/content-library`, `/api/v1/my-learning` |
+| Community | `/api/v1/community`, `/api/admin/community` |
+| Classes | `/api/classes`, with `/groups`, `/announcements`, `/allocations`, `/audit` |
 
-Quiz/flashcard controllers also declare `/learning/api/v1/...` aliases inside the same servlet context. They do not create a separate gateway `/learning/**` route. For complete methods, parameters, and DTOs, use current controller source and Swagger rather than inferring endpoints from feature names.
+gRPC on port 9083: `RoadmapLookupService`, defined in [roadmap_lookup.proto](src/main/proto/roadmap/roadmap_lookup.proto).
 
-## Access and plan behavior
-
-- The service uses `TrustedGatewayJwtDecoder`, parsing forwarded JWT claims without independently verifying signature/issuer/expiry. External users rely on Gateway's Keycloak validation.
-- Controller method roles and service-level ownership/sharing checks vary by operation. For example, manual creation requires TEACHER; AI import allows TEACHER or STUDENT. A feature's presence does not grant every authenticated user access.
-- Roadmap's direct security filter permits its `/api/roadmap/public/**` reads anonymously, but the current Gateway filter still requires authentication for their `/roadmap/...` equivalents.
-- Node statuses are `PENDING`, `IN_PROGRESS`, `DONE`, **`SKIP`**.
-- Manual creation and AI import consult Payment's **GET `/api/v1/subscriptions/current`**, forwarding the caller's bearer token and reading `data.planType`.
-- Local roadmap-count defaults are FREE **5**, PRO **50**, ENTERPRISE **unlimited (-1)**. Only owned, non-deleted roadmaps count. Payment failures, missing payloads, or unknown plans are rejected rather than treated as unlimited access.
-
-See [plan-limits.md](docs/plan-limits.md) for the policy and [PaymentRestClient.java](src/main/java/com/techmap/roadmap/service/PaymentRestClient.java) for the actual contract. These limits govern roadmap count, not storage capacity or automatic credit charging.
+Full models are in Swagger UI: http://localhost:8083/road-map/swagger-ui.html
 
 ## Configuration
 
-[application.yaml](src/main/resources/application.yaml) imports `optional:file:.env[.properties]` relative to the process working directory.
+Copy `.env.example` to `.env`. The main variables are:
 
-| Variable | Application default / role |
+| Variable | Default / purpose |
 | --- | --- |
 | `MONGODB_URL` | `mongodb://localhost:27017/roadmap-db?directConnection=true` |
 | `REDIS_HOST`, `REDIS_PORT` | `localhost`, `6382` |
-| `PROFILE_GRPC_ADDRESS` | `static://profile-service:9082` |
-| `STORAGE_GRPC_ADDRESS` | `static://storage-service:9088` |
-| `STORAGE_GRPC_DEADLINE_MS` | `5000` |
-| `STORAGE_REST_URL` | `http://localhost:8088/storage` |
-| `STORAGE_INTERNAL_API_KEY` | Shared key matching Storage; default `changeme-local-dev-only` |
-| `PROFILE_REST_URL` | `http://profile-service:8082/profile` |
-| `PROFILE_INTERNAL_API_KEY` | Configured Profile client header; does not by itself replace Profile's JWT authentication |
-| `PAYMENT_REST_URL` | `http://payment-service:8087/payment` |
-| `ROADMAP_LIMIT_FREE`, `ROADMAP_LIMIT_PRO`, `ROADMAP_LIMIT_ENTERPRISE` | `5`, `50`, `-1` |
-| `REDIS_STREAM_KEY` | `roadmap-document-updates` |
-| `REDIS_CONSUMER_GROUP` | `roadmap-group` |
-| `REDIS_CONSUMER_NAME` | `roadmap-consumer-${random.uuid}` |
-| `NOTIFICATION_STREAM_KEY` | `notification_stream` |
-| `GATEWAY_URL` | `http://localhost:8090`; advertised OpenAPI server uses `/roadmap` |
-| `SPRING_BOOT_ADMIN_URL` | `http://localhost:8095` |
-| `ROADMAP_SERVICE_URL` | `http://localhost:8083/road-map` |
+| `PROFILE_GRPC_ADDRESS`, `STORAGE_GRPC_ADDRESS` | gRPC addresses of the profile and storage services |
+| `PROFILE_REST_URL`, `STORAGE_REST_URL`, `PAYMENT_REST_URL` | HTTP addresses of the same services and payment |
+| `APP_KNOWLEDGE_CHECK_AI_BASE_URL`, `APP_KNOWLEDGE_CHECK_INTERNAL_API_KEY` | AI service used to draft questions |
+| `STORAGE_INTERNAL_API_KEY`, `INTERNAL_API_KEY` | Shared keys for service-to-service calls |
+| `ROADMAP_PUBLISH_CHECKPOINT_TIMEOUT_MS` | `15000`; how long Publish waits for the latest edits |
 
-For host-run services, override Docker-only Profile/Storage/Payment addresses to reachable hosts. StudyMap root does not publish Profile/Storage gRPC ports, so running only Roadmap on the host requires explicit access to those ports or different service deployment settings.
+All other settings are in [application.yaml](src/main/resources/application.yaml).
 
-Roadmap does not read `KEYCLOAK_ISSUER_URI` / `KEYCLOAK_JWK_SET_URI` in its current decoder/configuration. MinIO root variables are not Roadmap settings. Match stream names with Hocuspocus and Notification publishers/consumers.
+## Run
 
-## Run and verify
+With the whole stack, follow the [platform setup guide](https://github.com/MinhPham204/studymap-platform#getting-started). To run only this service you need Java 21, MongoDB as a replica set, Redis and RabbitMQ, plus the other services for the features that call them:
 
-From **StudyMap root**, after configuring the environment and initial shared infrastructure:
-
-```powershell
-docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build roadmap-service
-docker compose -f docker-compose.yml -f docker-compose.dev.yml logs --tail 100 roadmap-service
+```bash
+./mvnw spring-boot:run   # ./mvnw.cmd on Windows
+./mvnw test
 ```
 
-Root Compose overrides MongoDB to `mongodb:27017/roadmap-db` and Storage HTTP to its container address. See [StudyMap setup](https://github.com/MinhPham204/studymap-platform#readme) for databases/Keycloak. Payment and other integration dependencies must be reachable for the operations using them, even when not declared as startup dependencies.
+Some tests load a full Spring context and need that infrastructure.
 
-From **roadmap-service**, with Java 21 and infrastructure available:
+Health: http://localhost:8083/road-map/actuator/health
 
-```powershell
-./mvnw.cmd spring-boot:run
-./mvnw.cmd -Dtest=PaymentRestClientTest test
-./mvnw.cmd test
-./mvnw.cmd package -DskipTests
+## Project structure
+
+```text
+src/main/java/com/techmap/
+├── roadmap/     # Roadmaps, versions, embedding outbox, gRPC, security
+├── learning/    # Assessment, flashcards, community, my learning, knowledge checks
+├── classes/     # Classes, allocations, announcements, dashboard
+└── shared/      # Common response types
+src/main/proto/  # gRPC contracts
+docs/            # Allocation contract, class management, content library, plan limits
 ```
 
-On Unix use `./mvnw`. [Service Compose](docker-compose.yml) joins external network `studymap_memap-network`; it does not create shared databases/cache. It also publishes 8099, but current application configuration does not establish an HTTP listener on that port. Do not run a duplicate root-managed service on the same ports/container name.
-
-Tests include Payment client, roadmap/glossary, quiz/attempt, assignment/submission, flashcard, and Spring context coverage. Some load infrastructure-backed contexts; the list of test files does not imply an isolated environment or a passing full suite. Dockerfile builds skip tests.
-
-## Database and API documentation
-
-- [roadmap-db.js](src/main/resources/db/mongo/roadmap-db.js) documents MongoDB collections, fields, relationships, and index observations. It is a readable snapshot, not a data export or automatic migration; newly added source entities can exceed that snapshot.
-- [Service documentation index](docs/README.md)
-- [Health](http://localhost:8083/road-map/actuator/health)
-- [Swagger UI](http://localhost:8083/road-map/swagger-ui.html)
-- [OpenAPI JSON](http://localhost:8083/road-map/api-docs)
-
-Multipart defaults are 5 MB per file/request in the current YAML; this is separate from Storage's larger limit. Responses vary between roadmap/learning controllers; inspect their DTOs before assuming one global pagination/envelope format.
-
-## StudyMap automation
-
-[notify-studymap.yml](.github/workflows/notify-studymap.yml) sends `roadmap-service-main-updated` on `main` pushes or manual runs when `STUDYMAP_DISPATCH_TOKEN` is configured. Otherwise it warns/skips.
-
-StudyMap's published updater tracks Roadmap `main`, records the gitlink on its default branch, and supports 15-minute scheduled checks/manual runs. [Roadmap main](https://github.com/MinhPham204/studymap-roadmap/tree/main) opens the branch directly.
+More detail: [service documentation](docs/README.md), [MongoDB collections](src/main/resources/db/mongo/roadmap-db.js).
